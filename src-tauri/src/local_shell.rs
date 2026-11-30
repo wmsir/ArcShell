@@ -3,10 +3,14 @@ use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex as StdMutex};
-use tokio::sync::Mutex;
+use std::time::Duration;
+use tokio::sync::{mpsc, Mutex};
 
 pub type LocalDataCallback = Arc<dyn Fn(String, Vec<u8>) + Send + Sync>;
 pub type LocalCloseCallback = Arc<dyn Fn(String, Option<String>) + Send + Sync>;
+
+const TERMINAL_COALESCE_BYTES: usize = 16 * 1024;
+const TERMINAL_COALESCE_MS: u64 = 12;
 
 struct LocalPaneHandle {
     master: StdMutex<Box<dyn MasterPty + Send>>,
@@ -71,25 +75,69 @@ impl LocalShellManager {
         });
         self.panes.lock().await.insert(pane_id.to_string(), handle);
 
+        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(512);
         let pid = pane_id.to_string();
         let panes_ref = self.panes.clone();
-        let rt = tokio::runtime::Handle::current();
+
+        tokio::spawn(async move {
+            let mut pending: Vec<u8> = Vec::with_capacity(TERMINAL_COALESCE_BYTES);
+            let mut flush_deadline: Option<tokio::time::Instant> = None;
+
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = async {
+                        if let Some(deadline) = flush_deadline {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    } => {
+                        if !pending.is_empty() {
+                            on_data(pid.clone(), std::mem::take(&mut pending));
+                        }
+                        flush_deadline = None;
+                    }
+                    chunk_opt = rx.recv() => {
+                        match chunk_opt {
+                            Some(chunk) => {
+                                pending.extend_from_slice(&chunk);
+                                if pending.len() >= TERMINAL_COALESCE_BYTES {
+                                    on_data(pid.clone(), std::mem::take(&mut pending));
+                                    flush_deadline = None;
+                                } else if flush_deadline.is_none() {
+                                    flush_deadline = Some(
+                                        tokio::time::Instant::now()
+                                            + Duration::from_millis(TERMINAL_COALESCE_MS),
+                                    );
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                }
+            }
+            if !pending.is_empty() {
+                on_data(pid.clone(), pending);
+            }
+            panes_ref.lock().await.remove(&pid);
+            on_close(pid, None);
+        });
+
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
-                    Ok(n) => on_data(pid.clone(), buf[..n].to_vec()),
+                    Ok(n) => {
+                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
                     Err(_) => break,
                 }
             }
             let _ = child.wait();
-            let panes_inner = panes_ref.clone();
-            let pid_inner = pid.clone();
-            rt.spawn(async move {
-                panes_inner.lock().await.remove(&pid_inner);
-            });
-            on_close(pid, None);
         });
 
         Ok(())

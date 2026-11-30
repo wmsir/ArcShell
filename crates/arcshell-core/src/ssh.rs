@@ -14,6 +14,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, Mutex, RwLock};
 use uuid::Uuid;
+use zeroize::Zeroize;
+
+const TERMINAL_COALESCE_BYTES: usize = 16 * 1024;
+const TERMINAL_COALESCE_MS: u64 = 12;
 
 pub type TerminalDataCallback = Arc<dyn Fn(String, Vec<u8>) + Send + Sync>;
 pub type TerminalCloseCallback = Arc<dyn Fn(String, Option<String>) + Send + Sync>;
@@ -124,7 +128,7 @@ impl client::Handler for ClientHandler {
             return Ok(trusted);
         }
 
-        Ok(true)
+        Ok(false)
     }
 }
 
@@ -340,24 +344,53 @@ impl SshManager {
         let shells_ref = self.shells.clone();
         tokio::spawn(async move {
             let mut close_reason: Option<String> = None;
-            while let Some(msg) = read_half.wait().await {
-                match msg {
-                    ChannelMsg::Data { data } => {
-                        on_data(pane_key.clone(), data.to_vec());
+            let mut pending: Vec<u8> = Vec::with_capacity(TERMINAL_COALESCE_BYTES);
+            let mut flush_deadline: Option<tokio::time::Instant> = None;
+
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = async {
+                        if let Some(deadline) = flush_deadline {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    } => {
+                        if !pending.is_empty() {
+                            on_data(pane_key.clone(), std::mem::take(&mut pending));
+                        }
+                        flush_deadline = None;
                     }
-                    ChannelMsg::ExtendedData { data, .. } => {
-                        on_data(pane_key.clone(), data.to_vec());
-                    }
-                    ChannelMsg::ExitStatus { exit_status } => {
-                        if exit_status != 0 {
-                            close_reason = Some(format!("exited with status {exit_status}"));
+                    msg_opt = read_half.wait() => {
+                        match msg_opt {
+                            Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                                pending.extend_from_slice(&data);
+                                if pending.len() >= TERMINAL_COALESCE_BYTES {
+                                    on_data(pane_key.clone(), std::mem::take(&mut pending));
+                                    flush_deadline = None;
+                                } else if flush_deadline.is_none() {
+                                    flush_deadline = Some(
+                                        tokio::time::Instant::now()
+                                            + Duration::from_millis(TERMINAL_COALESCE_MS),
+                                    );
+                                }
+                            }
+                            Some(ChannelMsg::ExitStatus { exit_status }) => {
+                                if exit_status != 0 {
+                                    close_reason = Some(format!("exited with status {exit_status}"));
+                                }
+                            }
+                            Some(ChannelMsg::Close | ChannelMsg::Eof) | None => {
+                                break;
+                            }
+                            _ => {}
                         }
                     }
-                    ChannelMsg::Close | ChannelMsg::Eof => {
-                        break;
-                    }
-                    _ => {}
                 }
+            }
+            if !pending.is_empty() {
+                on_data(pane_key.clone(), pending);
             }
             shells_ref.write().await.remove(&pane_key);
             on_close(pane_key, close_reason);
@@ -470,9 +503,10 @@ async fn authenticate_handle(
 ) -> Result<()> {
     match host.auth_type {
         AuthType::Password => {
-            let pw = host.password.clone().unwrap_or_default();
+            let mut pw = host.password.clone().unwrap_or_default();
             let res = handle.authenticate_password(&host.username, &pw).await?;
             if res.success() {
+                pw.zeroize();
                 return Ok(());
             }
             // Fallback to keyboard-interactive for servers disabling plain password
@@ -482,9 +516,13 @@ async fn authenticate_handle(
             {
                 for _ in 0..4 {
                     match ki {
-                        KeyboardInteractiveAuthResponse::Success => return Ok(()),
+                        KeyboardInteractiveAuthResponse::Success => {
+                            pw.zeroize();
+                            return Ok(());
+                        }
                         KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                            let responses = prompts.iter().map(|_| pw.clone()).collect();
+                            let responses: Vec<String> =
+                                prompts.iter().map(|_| pw.clone()).collect();
                             ki = handle
                                 .authenticate_keyboard_interactive_respond(responses)
                                 .await?;
@@ -493,6 +531,7 @@ async fn authenticate_handle(
                     }
                 }
             }
+            pw.zeroize();
             Err(anyhow!(
                 "authentication failed for {}@{}",
                 host.username,
@@ -531,5 +570,57 @@ async fn authenticate_handle(
                 )),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use russh::client::Handler;
+    use russh::keys::ssh_key::public::{Ed25519PublicKey, KeyData};
+    use russh::keys::PublicKey;
+
+    #[tokio::test]
+    async fn tofu_strict_default_rejects_unknown_key_without_prompt_and_detects_mismatch() {
+        let dir = std::env::temp_dir().join(format!("arcshell_tofu_{}", Uuid::new_v4()));
+        let storage = Arc::new(StorageManager::init(dir.clone()).unwrap());
+        let pub1 = PublicKeyOrCertificate::from(PublicKey::new(
+            KeyData::Ed25519(Ed25519PublicKey([1u8; 32])),
+            "test1",
+        ));
+
+        // Without callback and default auto_accept_unknown_host_key=false, unknown key is rejected
+        let mut handler = ClientHandler {
+            host: "192.168.1.50".into(),
+            port: 22,
+            storage: storage.clone(),
+            pending_prompts: Arc::new(Mutex::new(HashMap::new())),
+            on_host_key_prompt: None,
+        };
+        assert!(!handler.check_server_key(&pub1).await.unwrap());
+
+        // With callback accepting prompt, key is saved and subsequent match succeeds
+        let prompts = handler.pending_prompts.clone();
+        let mgr_prompts = prompts.clone();
+        handler.on_host_key_prompt = Some(Arc::new(move |evt| {
+            let p = mgr_prompts.clone();
+            tokio::spawn(async move {
+                if let Some(tx) = p.lock().await.remove(&evt.prompt_id) {
+                    let _ = tx.send(true);
+                }
+            });
+        }));
+        assert!(handler.check_server_key(&pub1).await.unwrap());
+        assert!(storage.find_known_host("192.168.1.50", 22).await.is_some());
+
+        // Different key triggers mismatch and fails if no callback
+        let pub2 = PublicKeyOrCertificate::from(PublicKey::new(
+            KeyData::Ed25519(Ed25519PublicKey([2u8; 32])),
+            "test2",
+        ));
+        handler.on_host_key_prompt = None;
+        assert!(!handler.check_server_key(&pub2).await.unwrap());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

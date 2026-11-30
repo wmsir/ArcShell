@@ -7,9 +7,11 @@ use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use tokio::sync::RwLock;
 use uuid::Uuid;
+use zeroize::Zeroize;
 
 pub struct StorageManager {
     data_dir: PathBuf,
@@ -84,7 +86,7 @@ impl StorageManager {
         Ok(host)
     }
 
-    pub async fn upsert_host(&self, input: HostInput) -> Result<HostPublicView> {
+    pub async fn upsert_host(&self, mut input: HostInput) -> Result<HostPublicView> {
         let mut guard = self.hosts.write().await;
         let now = Utc::now().timestamp();
         let existing_idx = input
@@ -103,42 +105,70 @@ impl StorageManager {
             prev.host = input.host.trim().to_string();
             prev.port = if input.port == 0 { 22 } else { input.port };
             prev.username = input.username.trim().to_string();
-            prev.auth_type = input.auth_type;
-            if let Some(pw) = input.password {
+            prev.auth_type = input.auth_type.clone();
+            if let Some(mut pw) = input.password.take() {
                 if !pw.is_empty() {
                     prev.password = Some(self.vault.encrypt(&pw)?);
                 }
+                pw.zeroize();
             }
-            if let Some(kp) = input.private_key_path {
+            if let Some(kp) = input.private_key_path.take() {
                 prev.private_key_path = if kp.trim().is_empty() { None } else { Some(kp) };
             }
-            if let Some(pem) = input.private_key_pem {
+            if let Some(mut pem) = input.private_key_pem.take() {
                 if !pem.is_empty() {
                     prev.private_key_pem = Some(self.vault.encrypt(&pem)?);
                 }
+                pem.zeroize();
             }
-            if let Some(pp) = input.passphrase {
+            if let Some(mut pp) = input.passphrase.take() {
                 if !pp.is_empty() {
                     prev.passphrase = Some(self.vault.encrypt(&pp)?);
                 }
+                pp.zeroize();
             }
-            prev.jump_host_id = input.jump_host_id.filter(|s| !s.trim().is_empty());
-            if let Some(c) = input.color_tag {
+            prev.jump_host_id = input.jump_host_id.take().filter(|s| !s.trim().is_empty());
+            if let Some(c) = input.color_tag.take() {
                 prev.color_tag = c;
             }
-            if let Some(tags) = input.tags {
+            if let Some(tags) = input.tags.take() {
                 prev.tags = tags;
             }
             if let Some(ka) = input.keepalive_sec {
                 prev.keepalive_sec = ka;
             }
-            prev.notes = input.notes;
+            prev.notes = input.notes.take();
             guard[idx] = prev.clone();
             prev
         } else {
+            let enc_pw = match input.password.take() {
+                Some(mut pw) if !pw.is_empty() => {
+                    let res = self.vault.encrypt(&pw)?;
+                    pw.zeroize();
+                    Some(res)
+                }
+                _ => None,
+            };
+            let enc_pem = match input.private_key_pem.take() {
+                Some(mut pem) if !pem.is_empty() => {
+                    let res = self.vault.encrypt(&pem)?;
+                    pem.zeroize();
+                    Some(res)
+                }
+                _ => None,
+            };
+            let enc_pp = match input.passphrase.take() {
+                Some(mut pp) if !pp.is_empty() => {
+                    let res = self.vault.encrypt(&pp)?;
+                    pp.zeroize();
+                    Some(res)
+                }
+                _ => None,
+            };
             let new_host = HostConfig {
                 id: input
                     .id
+                    .take()
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or_else(|| Uuid::new_v4().to_string()),
                 name: input.name.trim().to_string(),
@@ -150,25 +180,19 @@ impl StorageManager {
                 host: input.host.trim().to_string(),
                 port: if input.port == 0 { 22 } else { input.port },
                 username: input.username.trim().to_string(),
-                auth_type: input.auth_type,
-                password: match input.password {
-                    Some(pw) if !pw.is_empty() => Some(self.vault.encrypt(&pw)?),
-                    _ => None,
-                },
-                private_key_path: input.private_key_path.filter(|s| !s.trim().is_empty()),
-                private_key_pem: match input.private_key_pem {
-                    Some(pem) if !pem.is_empty() => Some(self.vault.encrypt(&pem)?),
-                    _ => None,
-                },
-                passphrase: match input.passphrase {
-                    Some(pp) if !pp.is_empty() => Some(self.vault.encrypt(&pp)?),
-                    _ => None,
-                },
-                jump_host_id: input.jump_host_id.filter(|s| !s.trim().is_empty()),
-                color_tag: input.color_tag.unwrap_or_else(|| "#38BDF8".to_string()),
-                tags: input.tags.unwrap_or_default(),
+                auth_type: input.auth_type.clone(),
+                password: enc_pw,
+                private_key_path: input.private_key_path.take().filter(|s| !s.trim().is_empty()),
+                private_key_pem: enc_pem,
+                passphrase: enc_pp,
+                jump_host_id: input.jump_host_id.take().filter(|s| !s.trim().is_empty()),
+                color_tag: input
+                    .color_tag
+                    .take()
+                    .unwrap_or_else(|| "#38BDF8".to_string()),
+                tags: input.tags.take().unwrap_or_default(),
                 keepalive_sec: input.keepalive_sec.unwrap_or(15),
-                notes: input.notes,
+                notes: input.notes.take(),
                 created_at: now,
                 last_connected_at: None,
             };
@@ -221,6 +245,49 @@ impl StorageManager {
         Ok(())
     }
 
+    pub async fn export_snippets_json(&self) -> Result<String> {
+        let guard = self.snippets.read().await;
+        Ok(serde_json::to_string_pretty(&*guard)?)
+    }
+
+    pub async fn import_snippets_json(&self, json_str: &str, merge: bool) -> Result<Vec<Snippet>> {
+        let raw_items: Vec<Snippet> = serde_json::from_str(json_str)
+            .context("invalid snippets JSON: expected an array of Snippet objects")?;
+
+        let mut normalized = Vec::with_capacity(raw_items.len());
+        for mut item in raw_items {
+            item.title = item.title.trim().to_string();
+            item.command = item.command.trim().to_string();
+            if item.title.is_empty() || item.command.is_empty() {
+                return Err(anyhow!(
+                    "each imported snippet must have non-empty title and command"
+                ));
+            }
+            if item.id.trim().is_empty() {
+                item.id = Uuid::new_v4().to_string();
+            }
+            if item.category.trim().is_empty() {
+                item.category = "General".to_string();
+            }
+            normalized.push(item);
+        }
+
+        let mut guard = self.snippets.write().await;
+        if merge {
+            for item in normalized {
+                if let Some(pos) = guard.iter().position(|s| s.id == item.id) {
+                    guard[pos] = item;
+                } else {
+                    guard.push(item);
+                }
+            }
+        } else {
+            *guard = normalized;
+        }
+        save_json(&self.data_dir.join("snippets.json"), &*guard)?;
+        Ok(guard.clone())
+    }
+
     pub async fn get_settings(&self) -> AppSettings {
         self.settings.read().await.clone()
     }
@@ -230,6 +297,22 @@ impl StorageManager {
         *guard = settings.clone();
         save_json(&self.data_dir.join("settings.json"), &*guard)?;
         Ok(settings)
+    }
+
+    pub async fn list_known_hosts(&self) -> Vec<KnownHostRecord> {
+        let mut guard = self.known_hosts.read().await.clone();
+        guard.sort_by(|a, b| b.trusted_at.cmp(&a.trusted_at));
+        guard
+    }
+
+    pub async fn remove_known_host(&self, host: &str, port: u16) -> Result<()> {
+        let mut guard = self.known_hosts.write().await;
+        let before = guard.len();
+        guard.retain(|k| !(k.host == host && k.port == port));
+        if guard.len() != before {
+            save_json(&self.data_dir.join("known_hosts.json"), &*guard)?;
+        }
+        Ok(())
     }
 
     pub async fn find_known_host(&self, host: &str, port: u16) -> Option<KnownHostRecord> {
@@ -448,12 +531,58 @@ fn load_json_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -
 }
 
 fn save_json<T: serde::Serialize>(path: &Path, data: &T) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    let mut json = serde_json::to_string_pretty(data)?;
+    let res = write_atomic_bytes(path, json.as_bytes(), true);
+    json.zeroize();
+    res
+}
+
+pub fn save_text_atomic(path: &Path, content: &str) -> Result<()> {
+    if path.as_os_str().is_empty() {
+        return Err(anyhow!("target path cannot be empty"));
     }
-    let json = serde_json::to_string_pretty(data)?;
-    fs::write(path, json)?;
-    Ok(())
+    write_atomic_bytes(path, content.as_bytes(), false)
+}
+
+pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8], restrict_permissions: bool) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("arcshell");
+    let tmp_path = parent.join(format!(".{}.{}.tmp", file_name, Uuid::new_v4()));
+
+    let write_res = (|| -> Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .with_context(|| format!("failed creating temp file {}", tmp_path.display()))?;
+        #[cfg(unix)]
+        if restrict_permissions {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+        }
+        #[cfg(not(unix))]
+        let _ = restrict_permissions;
+
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, path)
+            .with_context(|| format!("failed renaming {} -> {}", tmp_path.display(), path.display()))?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_res
 }
 
 fn default_snippets() -> Vec<Snippet> {
@@ -635,6 +764,86 @@ Host *
 
         let dec = mgr.get_host_decrypted(&view.id).await.unwrap();
         assert_eq!(dec.password.as_deref(), Some("my_secret_pw"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn atomic_write_replaces_cleanly_without_leftover_tmp() {
+        let dir = std::env::temp_dir().join(format!("arcshell_atomic_{}", Uuid::new_v4()));
+        let target = dir.join("config.json");
+        save_text_atomic(&target, r#"{"v":1}"#).unwrap();
+        save_text_atomic(&target, r#"{"v":2}"#).unwrap();
+
+        let content = fs::read_to_string(&target).unwrap();
+        assert_eq!(content, r#"{"v":2}"#);
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn known_hosts_list_and_remove_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("arcshell_kh_{}", Uuid::new_v4()));
+        let mgr = StorageManager::init(dir.clone()).unwrap();
+        mgr.save_known_host(
+            "10.0.0.5".into(),
+            22,
+            "ssh-ed25519".into(),
+            "SHA256:abc".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mgr.list_known_hosts().await.len(), 1);
+        assert!(mgr.find_known_host("10.0.0.5", 22).await.is_some());
+
+        mgr.remove_known_host("10.0.0.5", 22).await.unwrap();
+        assert!(mgr.list_known_hosts().await.is_empty());
+        assert!(mgr.find_known_host("10.0.0.5", 22).await.is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn snippets_json_export_and_import_validation() {
+        let dir = std::env::temp_dir().join(format!("arcshell_snp_{}", Uuid::new_v4()));
+        let mgr = StorageManager::init(dir.clone()).unwrap();
+        let initial_count = mgr.list_snippets().await.len();
+        assert!(initial_count > 0);
+
+        let exported = mgr.export_snippets_json().await.unwrap();
+        let import_payload = r#"[
+          {
+            "id": "custom-1",
+            "title": "Check Memory",
+            "category": "System",
+            "command": "free -m",
+            "description": "Memory in MB",
+            "autoEnter": true,
+            "tags": ["mem"],
+            "favorite": false
+          }
+        ]"#;
+        let merged = mgr.import_snippets_json(import_payload, true).await.unwrap();
+        assert_eq!(merged.len(), initial_count + 1);
+        assert!(merged.iter().any(|s| s.id == "custom-1"));
+
+        // Invalid JSON or missing command is rejected without corrupting state
+        assert!(mgr.import_snippets_json("{bad json", true).await.is_err());
+        assert!(mgr
+            .import_snippets_json(
+                r#"[{"id":"x","title":"NoCmd","category":"Ops","command":"  "}]"#,
+                true
+            )
+            .await
+            .is_err());
+        assert_eq!(mgr.list_snippets().await.len(), initial_count + 1);
+
+        // Replace mode
+        let replaced = mgr.import_snippets_json(&exported, false).await.unwrap();
+        assert_eq!(replaced.len(), initial_count);
         let _ = fs::remove_dir_all(dir);
     }
 }

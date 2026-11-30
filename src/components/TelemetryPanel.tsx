@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ChevronDown,
@@ -101,28 +101,48 @@ export const TelemetryPanel: React.FC = () => {
   const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
   const sessionId = activeSession?.sessionId ?? "";
   const kind = activeSession?.kind ?? "ssh";
+  const isConnected = activeSession?.status !== "disconnected";
   const isRemote = Boolean(activeSession && (kind === "ssh" || kind === "demo"));
 
   const [procFilter, setProcFilter] = useState("");
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
-    if (!isRemote || !sessionId) return;
+    if (!isRemote || !sessionId || !isConnected) return;
     let alive = true;
+
     const poll = async () => {
+      if (!alive || document.hidden || inFlightRef.current) return;
+      inFlightRef.current = true;
       try {
         const m = await bridge.pollMetrics(kind, sessionId);
         if (alive) pushTelemetry(sessionId, m);
       } catch {
         // silent transient telemetry failure
+      } finally {
+        inFlightRef.current = false;
       }
     };
-    void poll();
+
+    const onVisibility = () => {
+      if (!document.hidden && alive) {
+        void poll();
+      }
+    };
+
+    if (!document.hidden) {
+      void poll();
+    }
     const timer = setInterval(poll, Math.max(1200, settings.telemetryIntervalMs || 2000));
+    document.addEventListener("visibilitychange", onVisibility);
+
     return () => {
       alive = false;
+      inFlightRef.current = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [isRemote, sessionId, kind, settings.telemetryIntervalMs, pushTelemetry]);
+  }, [isRemote, sessionId, kind, isConnected, settings.telemetryIntervalMs, pushTelemetry]);
 
   if (!isRemote) return null;
 

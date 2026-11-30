@@ -1,18 +1,21 @@
 mod local_shell;
 
 use arcshell_core::models::{
-    AppSettings, ConnectResult, ExecResult, HostConfig, HostInput, HostPublicView, LocalFsEntry,
-    QuickConnectRequest, ServerMetrics, SftpEntry, Snippet,
+    AppSettings, ConnectResult, CreateTunnelRequest, ExecResult, HostInput,
+    HostPublicView, KnownHostRecord, LocalFsEntry, QuickConnectRequest, ServerMetrics, SftpEntry,
+    Snippet, TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
-use arcshell_core::storage::list_local_dir;
+use arcshell_core::storage::{list_local_dir, save_text_atomic};
+use arcshell_core::tunnel::TunnelUpdateCallback;
 use arcshell_core::ArcShellCore;
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use local_shell::LocalShellManager;
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
-use uuid::Uuid;
 
 pub struct AppState {
     pub core: Arc<ArcShellCore>,
@@ -23,7 +26,7 @@ pub struct AppState {
 #[serde(rename_all = "camelCase")]
 struct TerminalDataPayload {
     pane_id: String,
-    data: Vec<u8>,
+    data_b64: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -108,6 +111,62 @@ async fn delete_snippet(state: State<'_, AppState>, snippet_id: String) -> Resul
 }
 
 #[tauri::command]
+async fn export_snippets_json(state: State<'_, AppState>) -> Result<String, String> {
+    state
+        .core
+        .storage
+        .export_snippets_json()
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn import_snippets_json(
+    state: State<'_, AppState>,
+    json_str: String,
+    merge: Option<bool>,
+) -> Result<Vec<Snippet>, String> {
+    state
+        .core
+        .storage
+        .import_snippets_json(&json_str, merge.unwrap_or(true))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn list_known_hosts(state: State<'_, AppState>) -> Result<Vec<KnownHostRecord>, String> {
+    Ok(state.core.storage.list_known_hosts().await)
+}
+
+#[tauri::command]
+async fn remove_known_host(
+    state: State<'_, AppState>,
+    host: String,
+    port: u16,
+) -> Result<(), String> {
+    state
+        .core
+        .storage
+        .remove_known_host(&host, port)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn save_text_to_path(path: String, content: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("target path cannot be empty".to_string());
+    }
+    let pb = PathBuf::from(trimmed);
+    tokio::task::spawn_blocking(move || save_text_atomic(&pb, &content))
+        .await
+        .map_err(|e| format!("save task join failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     Ok(state.core.storage.get_settings().await)
 }
@@ -165,26 +224,7 @@ async fn quick_connect(
     state: State<'_, AppState>,
     req: QuickConnectRequest,
 ) -> Result<ConnectResult, String> {
-    let cfg = HostConfig {
-        id: format!("quick-{}", Uuid::new_v4()),
-        name: format!("{}@{}", req.username, req.host),
-        group: "Quick".into(),
-        host: req.host,
-        port: if req.port == 0 { 22 } else { req.port },
-        username: req.username,
-        auth_type: req.auth_type,
-        password: req.password,
-        private_key_path: req.private_key_path,
-        private_key_pem: req.private_key_pem,
-        passphrase: req.passphrase,
-        jump_host_id: req.jump_host_id,
-        color_tag: "#38BDF8".into(),
-        tags: vec![],
-        keepalive_sec: req.keepalive_sec.unwrap_or(15),
-        notes: None,
-        created_at: 0,
-        last_connected_at: None,
-    };
+    let cfg = req.into_host_config();
     state
         .core
         .ssh
@@ -195,11 +235,48 @@ async fn quick_connect(
 
 #[tauri::command]
 async fn disconnect_session(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
-    state.core.clear_telemetry_state(&session_id).await;
     state
         .core
-        .ssh
         .disconnect_session(&session_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn list_tunnels(
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Result<Vec<TunnelInfo>, String> {
+    Ok(state
+        .core
+        .tunnels
+        .list_tunnels(session_id.as_deref())
+        .await)
+}
+
+#[tauri::command]
+async fn create_tunnel(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: CreateTunnelRequest,
+) -> Result<TunnelInfo, String> {
+    let on_update: TunnelUpdateCallback = Arc::new(move |info| {
+        let _ = app.emit("tunnel-update", info);
+    });
+    state
+        .core
+        .tunnels
+        .create_tunnel(req, Some(on_update))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn stop_tunnel(state: State<'_, AppState>, tunnel_id: String) -> Result<(), String> {
+    state
+        .core
+        .tunnels
+        .stop_tunnel(&tunnel_id)
         .await
         .map_err(map_err)
 }
@@ -215,7 +292,13 @@ async fn open_shell_pane(
 ) -> Result<(), String> {
     let app_data = app.clone();
     let on_data: TerminalDataCallback = Arc::new(move |pid, data| {
-        let _ = app_data.emit("terminal-data", TerminalDataPayload { pane_id: pid, data });
+        let _ = app_data.emit(
+            "terminal-data",
+            TerminalDataPayload {
+                pane_id: pid,
+                data_b64: B64.encode(&data),
+            },
+        );
     });
     let app_close = app;
     let on_close: TerminalCloseCallback = Arc::new(move |pid, reason| {
@@ -298,7 +381,13 @@ async fn open_local_pane(
 ) -> Result<(), String> {
     let app_data = app.clone();
     let on_data = Arc::new(move |pid: String, data: Vec<u8>| {
-        let _ = app_data.emit("terminal-data", TerminalDataPayload { pane_id: pid, data });
+        let _ = app_data.emit(
+            "terminal-data",
+            TerminalDataPayload {
+                pane_id: pid,
+                data_b64: B64.encode(&data),
+            },
+        );
     });
     let app_close = app;
     let on_close = Arc::new(move |pid: String, reason: Option<String>| {
@@ -585,12 +674,20 @@ pub fn run() {
             list_snippets,
             upsert_snippet,
             delete_snippet,
+            export_snippets_json,
+            import_snippets_json,
+            list_known_hosts,
+            remove_known_host,
+            save_text_to_path,
             get_settings,
             save_settings,
             resolve_host_key_prompt,
             connect_host,
             quick_connect,
             disconnect_session,
+            list_tunnels,
+            create_tunnel,
+            stop_tunnel,
             open_shell_pane,
             write_shell_pane,
             resize_shell_pane,

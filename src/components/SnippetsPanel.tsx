@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Code2,
+  Download,
   Edit3,
   Play,
   Plus,
@@ -8,9 +9,11 @@ import {
   Search,
   Star,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { bridge, isTauriRuntime } from "../lib/bridge";
 import { applyTemplateVariables, extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { Snippet } from "../types";
@@ -23,6 +26,8 @@ export const SnippetsPanel: React.FC = () => {
     sendCommandToActive,
     saveSnippet,
     removeSnippet,
+    exportSnippetsJson,
+    importSnippetsJson,
     snippetModalOpen,
     editingSnippet,
     openSnippetModal,
@@ -33,6 +38,39 @@ export const SnippetsPanel: React.FC = () => {
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("ALL");
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const handleExportJson = async () => {
+    try {
+      const jsonStr = await exportSnippetsJson();
+      const defaultName = `arcshell-snippets-${new Date().toISOString().slice(0, 10)}.json`;
+      if (isTauriRuntime()) {
+        const picked = await bridge.pickSaveFile(defaultName, [
+          { name: "JSON", extensions: ["json"] },
+        ]);
+        if (!picked) return;
+        await bridge.saveTextToPath(picked, jsonStr);
+        toast.success(`已导出命令片段 → ${picked}`);
+      } else {
+        await bridge.saveTextToPath(defaultName, jsonStr);
+        toast.success(`已导出命令片段 ${defaultName}`);
+      }
+    } catch (err) {
+      toast.error(`导出失败: ${String(err)}`);
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await importSnippetsJson(text, true);
+    } catch (err) {
+      toast.error(`导入失败: ${String(err)}`);
+    }
+  };
 
   const categories = useMemo(() => {
     const set = new Set<string>(["ALL", "★ 收藏"]);
@@ -80,6 +118,29 @@ export const SnippetsPanel: React.FC = () => {
             </span>
           </div>
           <div className="flex items-center gap-1">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="导入 JSON 命令片段"
+            >
+              <Upload className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportJson()}
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="导出 JSON 命令片段"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => openSnippetModal(null)}

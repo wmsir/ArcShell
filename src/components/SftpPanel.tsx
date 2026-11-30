@@ -17,10 +17,13 @@ import {
   FolderPlus,
   HardDriveDownload,
   RefreshCw,
+  Search,
   ShieldCheck,
+  Terminal,
   Trash2,
   Upload,
   X,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
@@ -37,12 +40,31 @@ interface TreeNodeProps {
   selectedPath: string | null;
   dropHoverDir: string | null;
   showHidden: boolean;
+  nameFilter: string;
   onToggleDir: (path: string) => void;
   onSelect: (entry: SftpEntry) => void;
   onOpenFile: (entry: SftpEntry) => void;
   onContextMenu: (e: React.MouseEvent, entry: SftpEntry) => void;
   onMoveRemote: (oldPath: string, targetDir: string) => void;
   setDropHoverDir: (dir: string | null) => void;
+}
+
+function entryMatchesFilter(
+  entry: SftpEntry,
+  q: string,
+  entriesByDir: Record<string, SftpEntry[]>,
+  expandedDirs: Record<string, boolean>,
+  showHidden: boolean
+): boolean {
+  if (!q) return true;
+  if (entry.name.toLowerCase().includes(q)) return true;
+  if (entry.isDir && expandedDirs[entry.path]) {
+    const kids = (entriesByDir[entry.path] ?? []).filter(
+      (c) => showHidden || !c.name.startsWith(".")
+    );
+    return kids.some((k) => entryMatchesFilter(k, q, entriesByDir, expandedDirs, showHidden));
+  }
+  return false;
 }
 
 const RemoteTreeRow: React.FC<TreeNodeProps> = ({
@@ -54,6 +76,7 @@ const RemoteTreeRow: React.FC<TreeNodeProps> = ({
   selectedPath,
   dropHoverDir,
   showHidden,
+  nameFilter,
   onToggleDir,
   onSelect,
   onOpenFile,
@@ -68,8 +91,12 @@ const RemoteTreeRow: React.FC<TreeNodeProps> = ({
 
   const children = useMemo(() => {
     const raw = entriesByDir[entry.path] ?? [];
-    return showHidden ? raw : raw.filter((c) => !c.name.startsWith("."));
-  }, [entriesByDir, entry.path, showHidden]);
+    const visible = showHidden ? raw : raw.filter((c) => !c.name.startsWith("."));
+    if (!nameFilter) return visible;
+    return visible.filter((c) =>
+      entryMatchesFilter(c, nameFilter, entriesByDir, expandedDirs, showHidden)
+    );
+  }, [entriesByDir, entry.path, showHidden, nameFilter, expandedDirs]);
 
   return (
     <div>
@@ -171,6 +198,7 @@ const RemoteTreeRow: React.FC<TreeNodeProps> = ({
               selectedPath={selectedPath}
               dropHoverDir={dropHoverDir}
               showHidden={showHidden}
+              nameFilter={nameFilter}
               onToggleDir={onToggleDir}
               onSelect={onSelect}
               onOpenFile={onOpenFile}
@@ -206,7 +234,9 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     transfers,
     transferDrawerOpen,
     setTransferDrawerOpen,
+    cancelTransfer,
     clearCompletedTransfers,
+    sendCommandToActive,
     setEditorState,
     setChmodState,
     sftpRefreshTick,
@@ -220,6 +250,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
 
   const [rootPath, setRootPath] = useState("/");
   const [pathInput, setPathInput] = useState("/");
+  const [nameFilter, setNameFilter] = useState("");
   const [entriesByDir, setEntriesByDir] = useState<Record<string, SftpEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({});
@@ -433,10 +464,22 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     }
   };
 
+  const handleCdInTerminal = async (dirPath: string) => {
+    const escaped = dirPath.replace(/'/g, "'\\''");
+    await sendCommandToActive(`cd '${escaped}'`, true, false);
+    toast.success(`已在终端执行 cd ${dirPath}`);
+  };
+
+  const normalizedFilter = nameFilter.trim().toLowerCase();
+
   const rootEntries = useMemo(() => {
     const raw = entriesByDir[rootPath] ?? [];
-    return settings.sftpShowHidden ? raw : raw.filter((c) => !c.name.startsWith("."));
-  }, [entriesByDir, rootPath, settings.sftpShowHidden]);
+    const visible = settings.sftpShowHidden ? raw : raw.filter((c) => !c.name.startsWith("."));
+    if (!normalizedFilter) return visible;
+    return visible.filter((c) =>
+      entryMatchesFilter(c, normalizedFilter, entriesByDir, expandedDirs, settings.sftpShowHidden)
+    );
+  }, [entriesByDir, rootPath, settings.sftpShowHidden, normalizedFilter, expandedDirs]);
 
   if (!canSftp) {
     return (
@@ -555,7 +598,37 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           >
             跳转
           </button>
+          <button
+            type="button"
+            onClick={() => void handleCdInTerminal(rootPath)}
+            className="h-[24px] px-1.5 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer flex items-center"
+            title="在终端中 cd 到当前目录"
+          >
+            <Terminal className="w-3 h-3" />
+          </button>
         </form>
+
+        {/* Filename Search Filter */}
+        <div className="relative">
+          <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={nameFilter}
+            onChange={(e) => setNameFilter(e.target.value)}
+            placeholder="过滤文件名..."
+            className="w-full h-[23px] pl-6 pr-6 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+          {nameFilter && (
+            <button
+              type="button"
+              onClick={() => setNameFilter("")}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="清除过滤"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Inline input prompt for mkdir / mkfile / rename */}
@@ -630,6 +703,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
               selectedPath={selectedEntry?.path ?? null}
               dropHoverDir={dropHoverDir}
               showHidden={settings.sftpShowHidden}
+              nameFilter={normalizedFilter}
               onToggleDir={handleToggleDir}
               onSelect={setSelectedEntry}
               onOpenFile={(en) => void handleOpenFile(en)}
@@ -820,19 +894,37 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
                       <span className="truncate font-medium text-[var(--text-primary)]">
                         {tx.direction === "upload" ? "↑" : "↓"} {tx.fileName}
                       </span>
-                      <span className="tabular-nums text-[10px] font-mono-code text-[var(--text-secondary)] shrink-0">
-                        {tx.status === "running"
-                          ? `${pct}% · ${formatSpeed(tx.speedBps)}`
-                          : tx.status === "completed"
-                          ? `完成 · ${formatBytes(tx.totalBytes)}`
-                          : tx.status}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="tabular-nums text-[10px] font-mono-code text-[var(--text-secondary)]">
+                          {tx.status === "running"
+                            ? `${pct}% · ${formatSpeed(tx.speedBps)}`
+                            : tx.status === "queued"
+                            ? "排队中"
+                            : tx.status === "completed"
+                            ? `完成 · ${formatBytes(tx.totalBytes)}`
+                            : tx.status === "cancelled"
+                            ? "已取消"
+                            : tx.status}
+                        </span>
+                        {(tx.status === "running" || tx.status === "queued") && (
+                          <button
+                            type="button"
+                            onClick={() => void cancelTransfer(tx.taskId)}
+                            className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
+                            title="取消传输"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="h-1 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                       <div
                         className={`h-full transition-all ${
                           tx.status === "failed"
                             ? "bg-[var(--sig-crimson)]"
+                            : tx.status === "cancelled"
+                            ? "bg-[var(--sig-amber)]"
                             : tx.status === "completed"
                             ? "bg-[var(--sig-emerald)]"
                             : "bg-[var(--accent)]"
@@ -900,6 +992,19 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           >
             <ShieldCheck className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
             <span>权限修改 ({ctxMenu.entry.permissionsOctal})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const dir = ctxMenu.entry.isDir
+                ? ctxMenu.entry.path
+                : parentPosix(ctxMenu.entry.path);
+              void handleCdInTerminal(dir);
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>在终端中 cd 至此</span>
           </button>
           <button
             type="button"

@@ -3,24 +3,51 @@ use crate::ssh::SshManager;
 use anyhow::{anyhow, Context, Result};
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, FilePermissions};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify, Semaphore};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
 pub type ProgressCallback = Arc<dyn Fn(TransferProgressEvent) + Send + Sync>;
 
-const CHUNK_SIZE: usize = 64 * 1024;
+const CHUNK_SIZE: usize = 256 * 1024;
+const MAX_CONCURRENT_TRANSFERS: usize = 3;
+const MAX_RECURSION_DEPTH: usize = 64;
 const MAX_EDITABLE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone)]
+struct CancelHandle {
+    flag: Arc<AtomicBool>,
+    notify: Arc<Notify>,
+}
+
+impl CancelHandle {
+    fn new() -> Self {
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+            notify: Arc::new(Notify::new()),
+        }
+    }
+
+    fn cancel(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+}
 
 pub struct SftpManager {
     ssh: Arc<SshManager>,
-    cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    cancels: Arc<Mutex<HashMap<String, CancelHandle>>>,
+    semaphore: Arc<Semaphore>,
 }
 
 impl SftpManager {
@@ -28,6 +55,7 @@ impl SftpManager {
         Self {
             ssh,
             cancels: Arc::new(Mutex::new(HashMap::new())),
+            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSFERS)),
         }
     }
 
@@ -53,26 +81,28 @@ impl SftpManager {
     }
 
     pub async fn cancel_transfer(&self, task_id: &str) {
-        let guard = self.cancels.lock().await;
-        if let Some(flag) = guard.get(task_id) {
-            flag.store(true, Ordering::Relaxed);
+        let handle = {
+            let guard = self.cancels.lock().await;
+            guard.get(task_id).cloned()
+        };
+        if let Some(h) = handle {
+            h.cancel();
         }
     }
 
-    async fn register_cancel(&self, task_id: &str) -> Arc<AtomicBool> {
-        let flag = Arc::new(AtomicBool::new(false));
+    async fn register_cancel(&self, task_id: &str) -> CancelHandle {
+        let handle = CancelHandle::new();
         self.cancels
             .lock()
             .await
-            .insert(task_id.to_string(), flag.clone());
-        flag
-    }
-
-    async fn clear_cancel(&self, task_id: &str) {
-        self.cancels.lock().await.remove(task_id);
+            .insert(task_id.to_string(), handle.clone());
+        handle
     }
 
     pub async fn list_dir(&self, session_id: &str, path: &str) -> Result<(String, Vec<SftpEntry>)> {
+        if path.contains('\0') {
+            return Err(anyhow!("invalid remote path containing NUL byte"));
+        }
         let sftp = self.get_sftp(session_id).await?;
         let query = if path.trim().is_empty() || path.trim() == "~" {
             "."
@@ -92,6 +122,9 @@ impl SftpManager {
         let mut entries = Vec::new();
         for item in read_dir {
             let name = item.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
             let meta = item.metadata();
             let file_type = item.file_type();
             let perms_raw = meta.permissions.unwrap_or(0);
@@ -138,26 +171,37 @@ impl SftpManager {
     }
 
     pub async fn create_dir(&self, session_id: &str, path: &str) -> Result<()> {
+        let clean = sanitize_remote_path(path)?;
         let sftp = self.get_sftp(session_id).await?;
-        ensure_remote_dir_recursive(&sftp, path).await
+        ensure_remote_dir_recursive(&sftp, &clean).await
     }
 
     pub async fn create_empty_file(&self, session_id: &str, path: &str) -> Result<()> {
+        let clean = sanitize_remote_path(path)?;
+        if clean == "/" {
+            return Err(anyhow!("cannot create file at '/'"));
+        }
         let sftp = self.get_sftp(session_id).await?;
-        let mut f = sftp.create(path).await?;
+        let mut f = sftp.create(&clean).await?;
         f.shutdown().await?;
         Ok(())
     }
 
     pub async fn rename(&self, session_id: &str, old_path: &str, new_path: &str) -> Result<()> {
+        let clean_old = validate_delete_target(old_path)?;
+        let clean_new = sanitize_remote_path(new_path)?;
+        if clean_new == "/" {
+            return Err(anyhow!("invalid target path '/'"));
+        }
         let sftp = self.get_sftp(session_id).await?;
-        sftp.rename(old_path, new_path)
+        sftp.rename(&clean_old, &clean_new)
             .await
-            .with_context(|| format!("failed moving/renaming '{old_path}' -> '{new_path}'"))?;
+            .with_context(|| format!("failed moving/renaming '{clean_old}' -> '{clean_new}'"))?;
         Ok(())
     }
 
     pub async fn chmod(&self, session_id: &str, path: &str, mode_octal: &str) -> Result<()> {
+        let clean = sanitize_remote_path(path)?;
         let sftp = self.get_sftp(session_id).await?;
         let mode = u32::from_str_radix(mode_octal.trim(), 8)
             .with_context(|| format!("invalid octal mode: {mode_octal}"))?;
@@ -165,26 +209,28 @@ impl SftpManager {
             permissions: Some(mode),
             ..Default::default()
         };
-        sftp.set_metadata(path, attrs)
+        sftp.set_metadata(&clean, attrs)
             .await
-            .with_context(|| format!("failed chmod {mode_octal} on '{path}'"))?;
+            .with_context(|| format!("failed chmod {mode_octal} on '{clean}'"))?;
         Ok(())
     }
 
     pub async fn delete_entry(&self, session_id: &str, path: &str, is_dir: bool) -> Result<()> {
+        let clean = validate_delete_target(path)?;
         let sftp = self.get_sftp(session_id).await?;
         if !is_dir {
-            sftp.remove_file(path)
+            sftp.remove_file(&clean)
                 .await
-                .with_context(|| format!("failed removing file '{path}'"))?;
+                .with_context(|| format!("failed removing file '{clean}'"))?;
             return Ok(());
         }
-        delete_remote_dir_recursive(&sftp, path).await
+        delete_remote_dir_recursive(&sftp, &clean).await
     }
 
     pub async fn read_text_file(&self, session_id: &str, path: &str) -> Result<String> {
+        let clean = sanitize_remote_path(path)?;
         let sftp = self.get_sftp(session_id).await?;
-        let meta = sftp.metadata(path).await?;
+        let meta = sftp.metadata(&clean).await?;
         if let Some(sz) = meta.size {
             if sz as usize > MAX_EDITABLE_BYTES {
                 return Err(anyhow!(
@@ -193,7 +239,7 @@ impl SftpManager {
                 ));
             }
         }
-        let bytes = sftp.read(path).await?;
+        let bytes = sftp.read(&clean).await?;
         if bytes.len() > MAX_EDITABLE_BYTES {
             return Err(anyhow!("file exceeds 2 MB inline editor limit"));
         }
@@ -201,8 +247,12 @@ impl SftpManager {
     }
 
     pub async fn write_text_file(&self, session_id: &str, path: &str, content: &str) -> Result<()> {
+        let clean = sanitize_remote_path(path)?;
+        if clean == "/" {
+            return Err(anyhow!("cannot write file to '/'"));
+        }
         let sftp = self.get_sftp(session_id).await?;
-        sftp.write(path, content.as_bytes()).await?;
+        sftp.write(&clean, content.as_bytes()).await?;
         Ok(())
     }
 
@@ -213,8 +263,9 @@ impl SftpManager {
         remote_dir: &str,
         on_progress: ProgressCallback,
     ) -> Result<Vec<String>> {
+        let clean_remote_dir = sanitize_remote_path(remote_dir)?;
         let sftp = self.get_sftp(session_id).await?;
-        let mut task_ids = Vec::new();
+        let mut pending_files: Vec<(PathBuf, String, u64)> = Vec::new();
 
         for raw_local in local_paths {
             let local_root = PathBuf::from(&raw_local);
@@ -225,20 +276,28 @@ impl SftpManager {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| "upload".to_string());
+            let clean_root_name = sanitize_entry_name(&root_name)?;
 
             if local_root.is_file() {
-                let remote_file = join_posix(remote_dir, &root_name);
-                let tid = self
-                    .upload_single_file(&sftp, session_id, &local_root, &remote_file, &on_progress)
-                    .await?;
-                task_ids.push(tid);
+                let remote_file = join_posix(&clean_remote_dir, &clean_root_name);
+                let size = tokio::fs::metadata(&local_root)
+                    .await
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                pending_files.push((local_root, remote_file, size));
             } else if local_root.is_dir() {
-                let remote_base = join_posix(remote_dir, &root_name);
+                let remote_base = join_posix(&clean_remote_dir, &clean_root_name);
                 ensure_remote_dir_recursive(&sftp, &remote_base).await?;
 
-                // Collect files & directories via WalkDir
-                let mut files: Vec<(PathBuf, String)> = Vec::new();
-                for entry in WalkDir::new(&local_root).into_iter().filter_map(|e| e.ok()) {
+                for entry in WalkDir::new(&local_root)
+                    .follow_links(false)
+                    .max_depth(MAX_RECURSION_DEPTH)
+                    .into_iter()
+                    .filter_map(|e| e.ok())
+                {
+                    if entry.file_type().is_symlink() {
+                        continue;
+                    }
                     let rel = match entry.path().strip_prefix(&local_root) {
                         Ok(r) => r,
                         Err(_) => continue,
@@ -246,154 +305,81 @@ impl SftpManager {
                     if rel.as_os_str().is_empty() {
                         continue;
                     }
-                    let rel_posix = rel
-                        .components()
-                        .map(|c| c.as_os_str().to_string_lossy().to_string())
-                        .collect::<Vec<_>>()
-                        .join("/");
+                    let mut clean_parts = Vec::new();
+                    for c in rel.components() {
+                        if let Component::Normal(os) = c {
+                            let part = sanitize_entry_name(&os.to_string_lossy())?;
+                            clean_parts.push(part);
+                        }
+                    }
+                    if clean_parts.is_empty() {
+                        continue;
+                    }
+                    let rel_posix = clean_parts.join("/");
                     let target_remote = join_posix(&remote_base, &rel_posix);
                     if entry.file_type().is_dir() {
-                        let _ = ensure_remote_dir_recursive(&sftp, &target_remote).await;
+                        ensure_remote_dir_recursive(&sftp, &target_remote).await?;
                     } else if entry.file_type().is_file() {
-                        files.push((entry.path().to_path_buf(), target_remote));
+                        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        pending_files.push((entry.path().to_path_buf(), target_remote, size));
                     }
                 }
-
-                for (lp, rp) in files {
-                    let tid = self
-                        .upload_single_file(&sftp, session_id, &lp, &rp, &on_progress)
-                        .await?;
-                    task_ids.push(tid);
-                }
             }
+        }
+
+        let mut task_ids = Vec::with_capacity(pending_files.len());
+        for (local_path, remote_path, total_bytes) in pending_files {
+            let task_id = Uuid::new_v4().to_string();
+            let cancel_handle = self.register_cancel(&task_id).await;
+            let file_name = local_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".into());
+            let local_str = local_path.to_string_lossy().to_string();
+
+            on_progress(TransferProgressEvent {
+                task_id: task_id.clone(),
+                session_id: session_id.to_string(),
+                direction: TransferDirection::Upload,
+                local_path: local_str.clone(),
+                remote_path: remote_path.clone(),
+                file_name: file_name.clone(),
+                bytes_transferred: 0,
+                total_bytes,
+                speed_bps: 0,
+                status: TransferStatus::Queued,
+                error: None,
+            });
+
+            let sftp_cloned = sftp.clone();
+            let sem = self.semaphore.clone();
+            let cancels_map = self.cancels.clone();
+            let cb = on_progress.clone();
+            let sid = session_id.to_string();
+            let tid = task_id.clone();
+
+            tokio::spawn(async move {
+                run_upload_task(
+                    sftp_cloned,
+                    sem,
+                    cancels_map,
+                    cancel_handle,
+                    tid,
+                    sid,
+                    local_path,
+                    local_str,
+                    remote_path,
+                    file_name,
+                    total_bytes,
+                    cb,
+                )
+                .await;
+            });
+
+            task_ids.push(task_id);
         }
 
         Ok(task_ids)
-    }
-
-    async fn upload_single_file(
-        &self,
-        sftp: &Arc<SftpSession>,
-        session_id: &str,
-        local_path: &Path,
-        remote_path: &str,
-        on_progress: &ProgressCallback,
-    ) -> Result<String> {
-        let task_id = Uuid::new_v4().to_string();
-        let cancel_flag = self.register_cancel(&task_id).await;
-        let file_name = local_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".into());
-        let local_str = local_path.to_string_lossy().to_string();
-
-        let meta = tokio::fs::metadata(local_path).await?;
-        let total_bytes = meta.len();
-
-        on_progress(TransferProgressEvent {
-            task_id: task_id.clone(),
-            session_id: session_id.to_string(),
-            direction: TransferDirection::Upload,
-            local_path: local_str.clone(),
-            remote_path: remote_path.to_string(),
-            file_name: file_name.clone(),
-            bytes_transferred: 0,
-            total_bytes,
-            speed_bps: 0,
-            status: TransferStatus::Running,
-            error: None,
-        });
-
-        let result: Result<()> = async {
-            let mut local_file = tokio::fs::File::open(local_path).await?;
-            let mut remote_file = sftp.create(remote_path).await?;
-            let mut buf = vec![0u8; CHUNK_SIZE];
-            let mut transferred = 0u64;
-            let started = Instant::now();
-            let mut last_emit = Instant::now();
-
-            loop {
-                if cancel_flag.load(Ordering::Relaxed) {
-                    let _ = remote_file.shutdown().await;
-                    return Err(anyhow!("cancelled"));
-                }
-                let n = local_file.read(&mut buf).await?;
-                if n == 0 {
-                    break;
-                }
-                remote_file.write_all(&buf[..n]).await?;
-                transferred += n as u64;
-
-                if last_emit.elapsed().as_millis() >= 80 {
-                    let elapsed = started.elapsed().as_secs_f64().max(0.05);
-                    let speed_bps = (transferred as f64 / elapsed) as u64;
-                    on_progress(TransferProgressEvent {
-                        task_id: task_id.clone(),
-                        session_id: session_id.to_string(),
-                        direction: TransferDirection::Upload,
-                        local_path: local_str.clone(),
-                        remote_path: remote_path.to_string(),
-                        file_name: file_name.clone(),
-                        bytes_transferred: transferred,
-                        total_bytes,
-                        speed_bps,
-                        status: TransferStatus::Running,
-                        error: None,
-                    });
-                    last_emit = Instant::now();
-                }
-            }
-            remote_file.flush().await?;
-            remote_file.shutdown().await?;
-            Ok(())
-        }
-        .await;
-
-        self.clear_cancel(&task_id).await;
-
-        match result {
-            Ok(()) => {
-                on_progress(TransferProgressEvent {
-                    task_id: task_id.clone(),
-                    session_id: session_id.to_string(),
-                    direction: TransferDirection::Upload,
-                    local_path: local_str,
-                    remote_path: remote_path.to_string(),
-                    file_name,
-                    bytes_transferred: total_bytes,
-                    total_bytes,
-                    speed_bps: 0,
-                    status: TransferStatus::Completed,
-                    error: None,
-                });
-                Ok(task_id)
-            }
-            Err(e) => {
-                let is_cancel = e.to_string() == "cancelled";
-                on_progress(TransferProgressEvent {
-                    task_id: task_id.clone(),
-                    session_id: session_id.to_string(),
-                    direction: TransferDirection::Upload,
-                    local_path: local_str,
-                    remote_path: remote_path.to_string(),
-                    file_name,
-                    bytes_transferred: 0,
-                    total_bytes,
-                    speed_bps: 0,
-                    status: if is_cancel {
-                        TransferStatus::Cancelled
-                    } else {
-                        TransferStatus::Failed
-                    },
-                    error: if is_cancel { None } else { Some(e.to_string()) },
-                });
-                if is_cancel {
-                    Ok(task_id)
-                } else {
-                    Err(e)
-                }
-            }
-        }
     }
 
     pub async fn download_entry(
@@ -404,176 +390,563 @@ impl SftpManager {
         is_dir: bool,
         on_progress: ProgressCallback,
     ) -> Result<Vec<String>> {
+        let clean_remote = sanitize_remote_path(remote_path)?;
+        if clean_remote == "/" {
+            return Err(anyhow!("refusing to download entire root directory '/'"));
+        }
         let sftp = self.get_sftp(session_id).await?;
         let local_base = PathBuf::from(local_dir);
         tokio::fs::create_dir_all(&local_base).await?;
 
-        let name = remote_path
+        let raw_name = clean_remote
             .rsplit('/')
             .find(|s| !s.is_empty())
-            .unwrap_or("download")
-            .to_string();
+            .ok_or_else(|| anyhow!("invalid remote path '{clean_remote}'"))?;
+        let clean_name = sanitize_entry_name(raw_name)?;
+
+        let mut pending_files: Vec<(String, PathBuf, u64)> = Vec::new();
 
         if !is_dir {
-            let dest = local_base.join(&name);
-            let tid = self
-                .download_single_file(&sftp, session_id, remote_path, &dest, &on_progress)
-                .await?;
-            return Ok(vec![tid]);
-        }
+            let dest = safe_join_local(&local_base, &clean_name)?;
+            let meta = sftp.metadata(&clean_remote).await?;
+            let total_bytes = meta.size.unwrap_or(0);
+            pending_files.push((clean_remote, dest, total_bytes));
+        } else {
+            let target_root = safe_join_local(&local_base, &clean_name)?;
+            tokio::fs::create_dir_all(&target_root).await?;
 
-        // Iterative traversal of remote directory tree
-        let mut task_ids = Vec::new();
-        let target_root = local_base.join(&name);
-        tokio::fs::create_dir_all(&target_root).await?;
-        let mut stack: Vec<(String, PathBuf)> = vec![(remote_path.to_string(), target_root)];
+            let mut stack: Vec<(String, PathBuf, usize)> = vec![(clean_remote, target_root, 0)];
+            let mut visited_dirs: HashSet<String> = HashSet::new();
 
-        while let Some((r_dir, l_dir)) = stack.pop() {
-            let entries = sftp.read_dir(&r_dir).await?;
-            for entry in entries {
-                let entry_name = entry.file_name();
-                let child_remote = join_posix(&r_dir, &entry_name);
-                let child_local = l_dir.join(&entry_name);
-                if entry.file_type().is_dir() {
-                    tokio::fs::create_dir_all(&child_local).await?;
-                    stack.push((child_remote, child_local));
-                } else if entry.file_type().is_file() {
-                    let tid = self
-                        .download_single_file(&sftp, session_id, &child_remote, &child_local, &on_progress)
-                        .await?;
-                    task_ids.push(tid);
+            while let Some((r_dir, l_dir, depth)) = stack.pop() {
+                if depth > MAX_RECURSION_DEPTH {
+                    return Err(anyhow!(
+                        "maximum SFTP recursion depth ({MAX_RECURSION_DEPTH}) exceeded at '{r_dir}'"
+                    ));
+                }
+                let canon = sftp
+                    .canonicalize(&r_dir)
+                    .await
+                    .unwrap_or_else(|_| r_dir.clone());
+                if !visited_dirs.insert(canon) {
+                    continue;
+                }
+
+                let entries = sftp.read_dir(&r_dir).await?;
+                for entry in entries {
+                    let raw_entry_name = entry.file_name();
+                    if raw_entry_name == "." || raw_entry_name == ".." {
+                        continue;
+                    }
+                    // Reject Zip-Slip / path-traversal names from malicious servers
+                    let entry_name = sanitize_entry_name(&raw_entry_name)?;
+                    let child_remote = join_posix(&r_dir, &entry_name);
+                    let child_local = safe_join_local(&l_dir, &entry_name)?;
+
+                    // Never follow symlinks during recursive download
+                    if entry.file_type().is_symlink() {
+                        continue;
+                    }
+                    if entry.file_type().is_dir() {
+                        tokio::fs::create_dir_all(&child_local).await?;
+                        stack.push((child_remote, child_local, depth + 1));
+                    } else if entry.file_type().is_file() {
+                        let sz = entry.metadata().size.unwrap_or(0);
+                        pending_files.push((child_remote, child_local, sz));
+                    }
                 }
             }
+        }
+
+        let mut task_ids = Vec::with_capacity(pending_files.len());
+        for (remote_file, local_file, known_size) in pending_files {
+            let task_id = Uuid::new_v4().to_string();
+            let cancel_handle = self.register_cancel(&task_id).await;
+            let file_name = local_file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".into());
+            let local_str = local_file.to_string_lossy().to_string();
+
+            on_progress(TransferProgressEvent {
+                task_id: task_id.clone(),
+                session_id: session_id.to_string(),
+                direction: TransferDirection::Download,
+                local_path: local_str.clone(),
+                remote_path: remote_file.clone(),
+                file_name: file_name.clone(),
+                bytes_transferred: 0,
+                total_bytes: known_size,
+                speed_bps: 0,
+                status: TransferStatus::Queued,
+                error: None,
+            });
+
+            let sftp_cloned = sftp.clone();
+            let sem = self.semaphore.clone();
+            let cancels_map = self.cancels.clone();
+            let cb = on_progress.clone();
+            let sid = session_id.to_string();
+            let tid = task_id.clone();
+
+            tokio::spawn(async move {
+                run_download_task(
+                    sftp_cloned,
+                    sem,
+                    cancels_map,
+                    cancel_handle,
+                    tid,
+                    sid,
+                    remote_file,
+                    local_file,
+                    local_str,
+                    file_name,
+                    known_size,
+                    cb,
+                )
+                .await;
+            });
+
+            task_ids.push(task_id);
         }
 
         Ok(task_ids)
     }
+}
 
-    async fn download_single_file(
-        &self,
-        sftp: &Arc<SftpSession>,
-        session_id: &str,
-        remote_path: &str,
-        local_path: &Path,
-        on_progress: &ProgressCallback,
-    ) -> Result<String> {
-        let task_id = Uuid::new_v4().to_string();
-        let cancel_flag = self.register_cancel(&task_id).await;
-        let file_name = local_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".into());
-        let local_str = local_path.to_string_lossy().to_string();
+#[allow(clippy::too_many_arguments)]
+async fn run_upload_task(
+    sftp: Arc<SftpSession>,
+    semaphore: Arc<Semaphore>,
+    cancels: Arc<Mutex<HashMap<String, CancelHandle>>>,
+    cancel_handle: CancelHandle,
+    task_id: String,
+    session_id: String,
+    local_path: PathBuf,
+    local_str: String,
+    remote_path: String,
+    file_name: String,
+    total_bytes: u64,
+    on_progress: ProgressCallback,
+) {
+    let permit = tokio::select! {
+        biased;
+        _ = cancel_handle.notify.notified() => {
+            cancels.lock().await.remove(&task_id);
+            on_progress(TransferProgressEvent {
+                task_id,
+                session_id,
+                direction: TransferDirection::Upload,
+                local_path: local_str,
+                remote_path,
+                file_name,
+                bytes_transferred: 0,
+                total_bytes,
+                speed_bps: 0,
+                status: TransferStatus::Cancelled,
+                error: None,
+            });
+            return;
+        }
+        res = semaphore.acquire_owned() => {
+            match res {
+                Ok(p) => p,
+                Err(_) => return,
+            }
+        }
+    };
 
-        let meta = sftp.metadata(remote_path).await?;
-        let total_bytes = meta.size.unwrap_or(0);
-
+    if cancel_handle.is_cancelled() {
+        drop(permit);
+        cancels.lock().await.remove(&task_id);
         on_progress(TransferProgressEvent {
-            task_id: task_id.clone(),
-            session_id: session_id.to_string(),
-            direction: TransferDirection::Download,
-            local_path: local_str.clone(),
-            remote_path: remote_path.to_string(),
-            file_name: file_name.clone(),
+            task_id,
+            session_id,
+            direction: TransferDirection::Upload,
+            local_path: local_str,
+            remote_path,
+            file_name,
             bytes_transferred: 0,
             total_bytes,
             speed_bps: 0,
-            status: TransferStatus::Running,
+            status: TransferStatus::Cancelled,
             error: None,
         });
+        return;
+    }
 
-        let result: Result<u64> = async {
-            if let Some(parent) = local_path.parent() {
-                tokio::fs::create_dir_all(parent).await?;
+    on_progress(TransferProgressEvent {
+        task_id: task_id.clone(),
+        session_id: session_id.clone(),
+        direction: TransferDirection::Upload,
+        local_path: local_str.clone(),
+        remote_path: remote_path.clone(),
+        file_name: file_name.clone(),
+        bytes_transferred: 0,
+        total_bytes,
+        speed_bps: 0,
+        status: TransferStatus::Running,
+        error: None,
+    });
+
+    let result: Result<u64> = async {
+        let mut local_file = tokio::fs::File::open(&local_path).await?;
+        let mut remote_file = sftp.create(&remote_path).await?;
+        let mut buf = vec![0u8; CHUNK_SIZE];
+        let mut transferred = 0u64;
+        let started = Instant::now();
+        let mut last_emit = Instant::now();
+
+        loop {
+            if cancel_handle.is_cancelled() {
+                let _ = remote_file.shutdown().await;
+                return Err(anyhow!("cancelled"));
             }
-            let mut remote_file = sftp.open(remote_path).await?;
-            let mut local_file = tokio::fs::File::create(local_path).await?;
-            let mut buf = vec![0u8; CHUNK_SIZE];
-            let mut transferred = 0u64;
-            let started = Instant::now();
-            let mut last_emit = Instant::now();
 
-            loop {
-                if cancel_flag.load(Ordering::Relaxed) {
+            let read_res = tokio::select! {
+                biased;
+                _ = cancel_handle.notify.notified() => {
+                    let _ = remote_file.shutdown().await;
                     return Err(anyhow!("cancelled"));
                 }
-                let n = remote_file.read(&mut buf).await?;
-                if n == 0 {
-                    break;
-                }
-                local_file.write_all(&buf[..n]).await?;
-                transferred += n as u64;
-
-                if last_emit.elapsed().as_millis() >= 80 {
-                    let elapsed = started.elapsed().as_secs_f64().max(0.05);
-                    let speed_bps = (transferred as f64 / elapsed) as u64;
-                    on_progress(TransferProgressEvent {
-                        task_id: task_id.clone(),
-                        session_id: session_id.to_string(),
-                        direction: TransferDirection::Download,
-                        local_path: local_str.clone(),
-                        remote_path: remote_path.to_string(),
-                        file_name: file_name.clone(),
-                        bytes_transferred: transferred,
-                        total_bytes: total_bytes.max(transferred),
-                        speed_bps,
-                        status: TransferStatus::Running,
-                        error: None,
-                    });
-                    last_emit = Instant::now();
-                }
+                r = local_file.read(&mut buf) => r?,
+            };
+            if read_res == 0 {
+                break;
             }
-            local_file.flush().await?;
-            Ok(transferred)
-        }
-        .await;
 
-        self.clear_cancel(&task_id).await;
+            tokio::select! {
+                biased;
+                _ = cancel_handle.notify.notified() => {
+                    let _ = remote_file.shutdown().await;
+                    return Err(anyhow!("cancelled"));
+                }
+                w = remote_file.write_all(&buf[..read_res]) => w?,
+            }
 
-        match result {
-            Ok(final_bytes) => {
+            transferred += read_res as u64;
+
+            if last_emit.elapsed().as_millis() >= 80 {
+                let elapsed = started.elapsed().as_secs_f64().max(0.05);
+                let speed_bps = (transferred as f64 / elapsed) as u64;
                 on_progress(TransferProgressEvent {
                     task_id: task_id.clone(),
-                    session_id: session_id.to_string(),
-                    direction: TransferDirection::Download,
-                    local_path: local_str,
-                    remote_path: remote_path.to_string(),
-                    file_name,
-                    bytes_transferred: final_bytes,
-                    total_bytes: total_bytes.max(final_bytes),
-                    speed_bps: 0,
-                    status: TransferStatus::Completed,
+                    session_id: session_id.clone(),
+                    direction: TransferDirection::Upload,
+                    local_path: local_str.clone(),
+                    remote_path: remote_path.clone(),
+                    file_name: file_name.clone(),
+                    bytes_transferred: transferred,
+                    total_bytes: total_bytes.max(transferred),
+                    speed_bps,
+                    status: TransferStatus::Running,
                     error: None,
                 });
-                Ok(task_id)
-            }
-            Err(e) => {
-                let is_cancel = e.to_string() == "cancelled";
-                on_progress(TransferProgressEvent {
-                    task_id: task_id.clone(),
-                    session_id: session_id.to_string(),
-                    direction: TransferDirection::Download,
-                    local_path: local_str,
-                    remote_path: remote_path.to_string(),
-                    file_name,
-                    bytes_transferred: 0,
-                    total_bytes,
-                    speed_bps: 0,
-                    status: if is_cancel {
-                        TransferStatus::Cancelled
-                    } else {
-                        TransferStatus::Failed
-                    },
-                    error: if is_cancel { None } else { Some(e.to_string()) },
-                });
-                if is_cancel {
-                    Ok(task_id)
-                } else {
-                    Err(e)
-                }
+                last_emit = Instant::now();
             }
         }
+        remote_file.flush().await?;
+        remote_file.shutdown().await?;
+        Ok(transferred)
     }
+    .await;
+
+    drop(permit);
+    cancels.lock().await.remove(&task_id);
+
+    match result {
+        Ok(final_bytes) => {
+            on_progress(TransferProgressEvent {
+                task_id,
+                session_id,
+                direction: TransferDirection::Upload,
+                local_path: local_str,
+                remote_path,
+                file_name,
+                bytes_transferred: final_bytes,
+                total_bytes: total_bytes.max(final_bytes),
+                speed_bps: 0,
+                status: TransferStatus::Completed,
+                error: None,
+            });
+        }
+        Err(e) => {
+            let is_cancel = e.to_string() == "cancelled";
+            on_progress(TransferProgressEvent {
+                task_id,
+                session_id,
+                direction: TransferDirection::Upload,
+                local_path: local_str,
+                remote_path,
+                file_name,
+                bytes_transferred: 0,
+                total_bytes,
+                speed_bps: 0,
+                status: if is_cancel {
+                    TransferStatus::Cancelled
+                } else {
+                    TransferStatus::Failed
+                },
+                error: if is_cancel { None } else { Some(e.to_string()) },
+            });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_download_task(
+    sftp: Arc<SftpSession>,
+    semaphore: Arc<Semaphore>,
+    cancels: Arc<Mutex<HashMap<String, CancelHandle>>>,
+    cancel_handle: CancelHandle,
+    task_id: String,
+    session_id: String,
+    remote_path: String,
+    local_path: PathBuf,
+    local_str: String,
+    file_name: String,
+    known_size: u64,
+    on_progress: ProgressCallback,
+) {
+    let permit = tokio::select! {
+        biased;
+        _ = cancel_handle.notify.notified() => {
+            cancels.lock().await.remove(&task_id);
+            on_progress(TransferProgressEvent {
+                task_id,
+                session_id,
+                direction: TransferDirection::Download,
+                local_path: local_str,
+                remote_path,
+                file_name,
+                bytes_transferred: 0,
+                total_bytes: known_size,
+                speed_bps: 0,
+                status: TransferStatus::Cancelled,
+                error: None,
+            });
+            return;
+        }
+        res = semaphore.acquire_owned() => {
+            match res {
+                Ok(p) => p,
+                Err(_) => return,
+            }
+        }
+    };
+
+    if cancel_handle.is_cancelled() {
+        drop(permit);
+        cancels.lock().await.remove(&task_id);
+        on_progress(TransferProgressEvent {
+            task_id,
+            session_id,
+            direction: TransferDirection::Download,
+            local_path: local_str,
+            remote_path,
+            file_name,
+            bytes_transferred: 0,
+            total_bytes: known_size,
+            speed_bps: 0,
+            status: TransferStatus::Cancelled,
+            error: None,
+        });
+        return;
+    }
+
+    let total_bytes = if known_size > 0 {
+        known_size
+    } else {
+        sftp.metadata(&remote_path)
+            .await
+            .ok()
+            .and_then(|m| m.size)
+            .unwrap_or(0)
+    };
+
+    on_progress(TransferProgressEvent {
+        task_id: task_id.clone(),
+        session_id: session_id.clone(),
+        direction: TransferDirection::Download,
+        local_path: local_str.clone(),
+        remote_path: remote_path.clone(),
+        file_name: file_name.clone(),
+        bytes_transferred: 0,
+        total_bytes,
+        speed_bps: 0,
+        status: TransferStatus::Running,
+        error: None,
+    });
+
+    let result: Result<u64> = async {
+        if let Some(parent) = local_path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let mut remote_file = sftp.open(&remote_path).await?;
+        let mut local_file = tokio::fs::File::create(&local_path).await?;
+        let mut buf = vec![0u8; CHUNK_SIZE];
+        let mut transferred = 0u64;
+        let started = Instant::now();
+        let mut last_emit = Instant::now();
+
+        loop {
+            if cancel_handle.is_cancelled() {
+                return Err(anyhow!("cancelled"));
+            }
+            let n = tokio::select! {
+                biased;
+                _ = cancel_handle.notify.notified() => {
+                    return Err(anyhow!("cancelled"));
+                }
+                r = remote_file.read(&mut buf) => r?,
+            };
+            if n == 0 {
+                break;
+            }
+            local_file.write_all(&buf[..n]).await?;
+            transferred += n as u64;
+
+            if last_emit.elapsed().as_millis() >= 80 {
+                let elapsed = started.elapsed().as_secs_f64().max(0.05);
+                let speed_bps = (transferred as f64 / elapsed) as u64;
+                on_progress(TransferProgressEvent {
+                    task_id: task_id.clone(),
+                    session_id: session_id.clone(),
+                    direction: TransferDirection::Download,
+                    local_path: local_str.clone(),
+                    remote_path: remote_path.clone(),
+                    file_name: file_name.clone(),
+                    bytes_transferred: transferred,
+                    total_bytes: total_bytes.max(transferred),
+                    speed_bps,
+                    status: TransferStatus::Running,
+                    error: None,
+                });
+                last_emit = Instant::now();
+            }
+        }
+        local_file.flush().await?;
+        Ok(transferred)
+    }
+    .await;
+
+    drop(permit);
+    cancels.lock().await.remove(&task_id);
+
+    match result {
+        Ok(final_bytes) => {
+            on_progress(TransferProgressEvent {
+                task_id,
+                session_id,
+                direction: TransferDirection::Download,
+                local_path: local_str,
+                remote_path,
+                file_name,
+                bytes_transferred: final_bytes,
+                total_bytes: total_bytes.max(final_bytes),
+                speed_bps: 0,
+                status: TransferStatus::Completed,
+                error: None,
+            });
+        }
+        Err(e) => {
+            let is_cancel = e.to_string() == "cancelled";
+            if is_cancel {
+                let _ = tokio::fs::remove_file(&local_path).await;
+            }
+            on_progress(TransferProgressEvent {
+                task_id,
+                session_id,
+                direction: TransferDirection::Download,
+                local_path: local_str,
+                remote_path,
+                file_name,
+                bytes_transferred: 0,
+                total_bytes,
+                speed_bps: 0,
+                status: if is_cancel {
+                    TransferStatus::Cancelled
+                } else {
+                    TransferStatus::Failed
+                },
+                error: if is_cancel { None } else { Some(e.to_string()) },
+            });
+        }
+    }
+}
+
+pub fn sanitize_remote_path(path: &str) -> Result<String> {
+    if path.contains('\0') {
+        return Err(anyhow!("remote path contains NUL byte"));
+    }
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("remote path cannot be empty"));
+    }
+    if trimmed.contains('\\') {
+        return Err(anyhow!("remote POSIX path cannot contain backslash"));
+    }
+    let is_abs = trimmed.starts_with('/');
+    let mut parts = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(anyhow!(
+                "path traversal segment '..' is not allowed in remote path '{path}'"
+            ));
+        }
+        parts.push(seg);
+    }
+    if is_abs {
+        if parts.is_empty() {
+            Ok("/".to_string())
+        } else {
+            Ok(format!("/{}", parts.join("/")))
+        }
+    } else if parts.is_empty() {
+        Ok(".".to_string())
+    } else {
+        Ok(parts.join("/"))
+    }
+}
+
+pub fn validate_delete_target(path: &str) -> Result<String> {
+    let clean = sanitize_remote_path(path)?;
+    if clean == "/" || clean == "." || clean == ".." {
+        return Err(anyhow!("refusing destructive delete on '{clean}'"));
+    }
+    Ok(clean)
+}
+
+pub fn sanitize_entry_name(name: &str) -> Result<String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return Err(anyhow!("unsafe or invalid entry name: '{name}'"));
+    }
+    let mut comps = Path::new(name).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => Ok(name.to_string()),
+        _ => Err(anyhow!("unsafe path component in entry name: '{name}'")),
+    }
+}
+
+pub fn safe_join_local(base_dir: &Path, entry_name: &str) -> Result<PathBuf> {
+    let clean = sanitize_entry_name(entry_name)?;
+    let joined = base_dir.join(&clean);
+    if joined.parent() != Some(base_dir) {
+        return Err(anyhow!(
+            "Zip-Slip protection blocked path escape: '{}'",
+            joined.display()
+        ));
+    }
+    Ok(joined)
 }
 
 fn join_posix(base: &str, name: &str) -> String {
@@ -611,20 +984,44 @@ async fn ensure_remote_dir_recursive(sftp: &SftpSession, path: &str) -> Result<(
 }
 
 async fn delete_remote_dir_recursive(sftp: &SftpSession, root: &str) -> Result<()> {
-    let mut stack = vec![(root.to_string(), false)];
-    while let Some((dir, visited)) = stack.pop() {
+    let clean_root = validate_delete_target(root)?;
+    let mut stack: Vec<(String, bool, usize)> = vec![(clean_root, false, 0)];
+    let mut visited_dirs: HashSet<String> = HashSet::new();
+
+    while let Some((dir, visited, depth)) = stack.pop() {
         if visited {
             sftp.remove_dir(&dir)
                 .await
                 .with_context(|| format!("failed removing directory '{dir}'"))?;
             continue;
         }
-        stack.push((dir.clone(), true));
+        if depth > MAX_RECURSION_DEPTH {
+            return Err(anyhow!(
+                "maximum SFTP delete recursion depth ({MAX_RECURSION_DEPTH}) exceeded at '{dir}'"
+            ));
+        }
+        let canon = sftp
+            .canonicalize(&dir)
+            .await
+            .unwrap_or_else(|_| dir.clone());
+        if !visited_dirs.insert(canon) {
+            continue;
+        }
+        stack.push((dir.clone(), true, depth));
         let entries = sftp.read_dir(&dir).await?;
         for entry in entries {
-            let child = join_posix(&dir, &entry.file_name());
-            if entry.file_type().is_dir() {
-                stack.push((child, false));
+            let name = entry.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let clean_name = sanitize_entry_name(&name)?;
+            let child = join_posix(&dir, &clean_name);
+            if entry.file_type().is_symlink() {
+                sftp.remove_file(&child)
+                    .await
+                    .with_context(|| format!("failed unlinking symlink '{child}'"))?;
+            } else if entry.file_type().is_dir() {
+                stack.push((child, false, depth + 1));
             } else {
                 sftp.remove_file(&child)
                     .await
@@ -633,4 +1030,50 @@ async fn delete_remote_dir_recursive(sftp: &SftpSession, root: &str) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_zip_slip_and_path_traversal() {
+        assert!(sanitize_entry_name("../etc/passwd").is_err());
+        assert!(sanitize_entry_name("..\\evil.exe").is_err());
+        assert!(sanitize_entry_name("sub/file.txt").is_err());
+        assert!(sanitize_entry_name("..").is_err());
+        assert!(sanitize_entry_name(".").is_err());
+        assert!(sanitize_entry_name("").is_err());
+        assert!(sanitize_entry_name("good\0bad").is_err());
+        assert_eq!(sanitize_entry_name("archive.tar.gz").unwrap(), "archive.tar.gz");
+
+        let base = PathBuf::from("downloads");
+        assert!(safe_join_local(&base, "../escape.txt").is_err());
+        assert!(safe_join_local(&base, "nested/escape.txt").is_err());
+        assert_eq!(
+            safe_join_local(&base, "ok.log").unwrap(),
+            base.join("ok.log")
+        );
+    }
+
+    #[test]
+    fn sanitizes_remote_paths_and_blocks_root_delete() {
+        assert_eq!(
+            sanitize_remote_path("/var//log/./nginx/").unwrap(),
+            "/var/log/nginx"
+        );
+        assert!(sanitize_remote_path("/var/log/../../etc/shadow").is_err());
+        assert!(sanitize_remote_path("  ").is_err());
+        assert!(sanitize_remote_path("/tmp/\0evil").is_err());
+        assert!(sanitize_remote_path(r"\windows\path").is_err());
+
+        assert!(validate_delete_target("/").is_err());
+        assert!(validate_delete_target("///").is_err());
+        assert!(validate_delete_target("/./").is_err());
+        assert!(validate_delete_target(".").is_err());
+        assert_eq!(
+            validate_delete_target("/var/log/old/").unwrap(),
+            "/var/log/old"
+        );
+    }
 }

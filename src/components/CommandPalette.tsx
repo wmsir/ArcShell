@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Code2, Play, Search, Server, Sparkles, Terminal, X } from "lucide-react";
+import { Cable, Code2, Play, Search, Server, Sparkles, Terminal, X } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 
@@ -16,6 +16,7 @@ export const CommandPalette: React.FC = () => {
     setSnippetVarPrompt,
     splitActivePane,
     toggleTelemetry,
+    setSidebarView,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
@@ -67,6 +68,14 @@ export const CommandPalette: React.FC = () => {
       icon: <Play className="w-4 h-4 text-[var(--sig-emerald)]" />,
       run: () => toggleTelemetry(),
     });
+    list.push({
+      id: "act-tunnels",
+      kind: "View",
+      title: "打开 SSH 本地端口转发面板 (-L)",
+      subtitle: "管理 SSH 隧道映射、实时连接数与吞吐量",
+      icon: <Cable className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => setSidebarView("tunnels"),
+    });
 
     for (const h of hosts) {
       list.push({
@@ -114,6 +123,7 @@ export const CommandPalette: React.FC = () => {
     setSnippetVarPrompt,
     splitActivePane,
     toggleTelemetry,
+    setSidebarView,
   ]);
 
   if (!commandPaletteOpen) return null;

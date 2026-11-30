@@ -2,6 +2,7 @@ import React from "react";
 import {
   Activity,
   ArrowLeftRight,
+  Cable,
   Code2,
   FolderTree,
   Radio,
@@ -74,6 +75,12 @@ export const ActivityRail: React.FC = () => {
           "本地 + 远程 SFTP 双栏传输",
           <ArrowLeftRight className="w-[18px] h-[18px]" />,
           () => setSidebarView("dual_sftp")
+        )}
+        {navBtn(
+          sidebarView === "tunnels",
+          "SSH 端口转发隧道 (-L)",
+          <Cable className="w-[18px] h-[18px]" />,
+          () => setSidebarView("tunnels")
         )}
 
         <div className="w-5 h-px bg-[var(--border-hairline)] my-1" />

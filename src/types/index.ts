@@ -171,6 +171,42 @@ export interface AppSettings {
   sftpShowHidden: boolean;
   autoFollowCwd: boolean;
   autoAcceptUnknownHostKey: boolean;
+  rightClickPaste: boolean;
+}
+
+export interface KnownHostRecord {
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  trustedAt: number;
+}
+
+export type TunnelStatus = "active" | "stopped" | "error";
+
+export interface TunnelInfo {
+  id: string;
+  sessionId: string;
+  name: string;
+  localHost: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  activeConnections: number;
+  bytesTx: number;
+  bytesRx: number;
+  status: TunnelStatus;
+  error?: string | null;
+  createdAt: number;
+}
+
+export interface CreateTunnelRequest {
+  sessionId: string;
+  name?: string;
+  localHost?: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
 }
 
 export interface HostKeyPromptEvent {
@@ -197,6 +233,7 @@ export interface SessionMeta {
   label: string;
   hostLabel: string;
   hostId?: string;
+  quickConnectReq?: QuickConnectRequest;
   colorTag: string;
   homeDir: string;
   status: "connected" | "connecting" | "disconnected";
@@ -212,6 +249,7 @@ export type PaneNode =
       kind: SessionKind;
       title: string;
       status: "connected" | "connecting" | "disconnected";
+      reconnectNonce?: number;
     }
   | {
       type: "split";

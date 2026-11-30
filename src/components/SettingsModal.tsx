@@ -1,11 +1,26 @@
-import React from "react";
-import { Settings, X } from "lucide-react";
+import React, { useEffect } from "react";
+import { RefreshCw, Settings, ShieldCheck, Trash2, X } from "lucide-react";
+import { formatDateShort } from "../lib/format";
 import { TERMINAL_THEMES, UI_THEMES } from "../lib/themes";
 import { useAppStore } from "../store/useAppStore";
 import type { TerminalThemeId, UiThemeId } from "../types";
 
 export const SettingsModal: React.FC = () => {
-  const { settingsOpen, setSettingsOpen, settings, updateSettings } = useAppStore();
+  const {
+    settingsOpen,
+    setSettingsOpen,
+    settings,
+    updateSettings,
+    knownHosts,
+    loadKnownHosts,
+    removeKnownHost,
+  } = useAppStore();
+
+  useEffect(() => {
+    if (settingsOpen) {
+      void loadKnownHosts();
+    }
+  }, [settingsOpen, loadKnownHosts]);
 
   if (!settingsOpen) return null;
 
@@ -141,17 +156,87 @@ export const SettingsModal: React.FC = () => {
             />
           </div>
 
-          <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.autoAcceptUnknownHostKey}
-              onChange={(e) =>
-                void updateSettings({ autoAcceptUnknownHostKey: e.target.checked })
-              }
-              className="accent-[var(--accent)]"
-            />
-            <span>首次连接未知服务器时自动信任并记录 Host Key 指纹 (TOFU)</span>
-          </label>
+          <div className="space-y-2 pt-1">
+            <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.rightClickPaste}
+                onChange={(e) =>
+                  void updateSettings({ rightClickPaste: e.target.checked })
+                }
+                className="accent-[var(--accent)]"
+              />
+              <span>终端右键快捷复制/粘贴 (选中时复制，未选中时直接粘贴)</span>
+            </label>
+
+            <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.autoAcceptUnknownHostKey}
+                onChange={(e) =>
+                  void updateSettings({ autoAcceptUnknownHostKey: e.target.checked })
+                }
+                className="accent-[var(--accent)]"
+              />
+              <span>首次连接未知服务器时自动信任 Host Key (关闭则严格弹窗校验 TOFU)</span>
+            </label>
+          </div>
+
+          {/* Known Hosts Management */}
+          <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-primary)]">
+                <ShieldCheck className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+                <span>已信任主机指纹 (Known Hosts · {knownHosts.length})</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadKnownHosts()}
+                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                title="刷新已知主机列表"
+              >
+                <RefreshCw className="w-3 h-3" />
+              </button>
+            </div>
+
+            <div className="max-h-[150px] overflow-y-auto rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
+              {knownHosts.length === 0 ? (
+                <div className="py-4 text-center text-[11.5px] text-[var(--text-muted)]">
+                  暂无已信任的主机公钥记录
+                </div>
+              ) : (
+                knownHosts.map((kh) => (
+                  <div
+                    key={`${kh.host}:${kh.port}`}
+                    className="px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-code font-medium text-[var(--text-primary)] truncate">
+                          {kh.host}:{kh.port}
+                        </span>
+                        <span className="px-1 py-0.2 rounded bg-[var(--bg-elevated)] text-[10px] font-mono-code text-[var(--accent)] shrink-0">
+                          {kh.algorithm}
+                        </span>
+                      </div>
+                      <div className="font-mono-code text-[10px] text-[var(--text-muted)] truncate">
+                        {kh.fingerprint} · 信任于 {formatDateShort(kh.trustedAt)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void removeKnownHost(kh.host, kh.port)}
+                      className="px-2 py-1 rounded bg-[var(--sig-crimson)]/10 hover:bg-[var(--sig-crimson)]/20 text-[var(--sig-crimson)] text-[10.5px] flex items-center gap-1 shrink-0 cursor-pointer"
+                      title="吊销并移除此主机指纹"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>吊销</span>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="px-4 py-2.5 border-t border-[var(--border-hairline)] flex justify-end bg-[var(--bg-elevated)]/50">

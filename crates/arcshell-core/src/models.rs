@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +55,20 @@ fn default_color_tag() -> String {
 
 fn default_keepalive() -> u64 {
     15
+}
+
+fn zeroize_opt_string(opt: &mut Option<String>) {
+    if let Some(s) = opt.as_mut() {
+        s.zeroize();
+    }
+}
+
+impl Drop for HostConfig {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.password);
+        zeroize_opt_string(&mut self.private_key_pem);
+        zeroize_opt_string(&mut self.passphrase);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +140,14 @@ pub struct HostInput {
     pub notes: Option<String>,
 }
 
+impl Drop for HostInput {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.password);
+        zeroize_opt_string(&mut self.private_key_pem);
+        zeroize_opt_string(&mut self.passphrase);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickConnectRequest {
@@ -138,6 +161,47 @@ pub struct QuickConnectRequest {
     pub passphrase: Option<String>,
     pub jump_host_id: Option<String>,
     pub keepalive_sec: Option<u64>,
+}
+
+impl Drop for QuickConnectRequest {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.password);
+        zeroize_opt_string(&mut self.private_key_pem);
+        zeroize_opt_string(&mut self.passphrase);
+    }
+}
+
+impl QuickConnectRequest {
+    pub fn into_host_config(mut self) -> HostConfig {
+        let host = std::mem::take(&mut self.host);
+        let username = std::mem::take(&mut self.username);
+        let auth_type = self.auth_type.clone();
+        let password = self.password.take();
+        let private_key_path = self.private_key_path.take();
+        let private_key_pem = self.private_key_pem.take();
+        let passphrase = self.passphrase.take();
+        let jump_host_id = self.jump_host_id.take();
+        HostConfig {
+            id: format!("quick-{}", uuid::Uuid::new_v4()),
+            name: format!("{username}@{host}"),
+            group: "Quick".into(),
+            host,
+            port: if self.port == 0 { 22 } else { self.port },
+            username,
+            auth_type,
+            password,
+            private_key_path,
+            private_key_pem,
+            passphrase,
+            jump_host_id,
+            color_tag: "#38BDF8".into(),
+            tags: vec![],
+            keepalive_sec: self.keepalive_sec.unwrap_or(15),
+            notes: None,
+            created_at: 0,
+            last_connected_at: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,8 +369,10 @@ pub struct AppSettings {
     pub sftp_show_hidden: bool,
     #[serde(default = "default_true")]
     pub auto_follow_cwd: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub auto_accept_unknown_host_key: bool,
+    #[serde(default)]
+    pub right_click_paste: bool,
 }
 
 fn default_ui_theme() -> String {
@@ -347,7 +413,8 @@ impl Default for AppSettings {
                 .unwrap_or_else(|| ".".to_string()),
             sftp_show_hidden: false,
             auto_follow_cwd: true,
-            auto_accept_unknown_host_key: true,
+            auto_accept_unknown_host_key: false,
+            right_click_paste: false,
         }
     }
 }
@@ -389,4 +456,63 @@ pub struct ExecResult {
     pub stderr: String,
     pub exit_code: u32,
     pub rtt_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelStatus {
+    Active,
+    Stopped,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelInfo {
+    pub id: String,
+    pub session_id: String,
+    pub name: String,
+    pub local_host: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    pub active_connections: u32,
+    pub bytes_tx: u64,
+    pub bytes_rx: u64,
+    pub status: TunnelStatus,
+    pub error: Option<String>,
+    pub created_at: i64,
+}
+
+fn default_tunnel_local_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateTunnelRequest {
+    pub session_id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default = "default_tunnel_local_host")]
+    pub local_host: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tofu_strict_default_and_right_click_paste_default() {
+        let def = AppSettings::default();
+        assert!(!def.auto_accept_unknown_host_key);
+        assert!(!def.right_click_paste);
+
+        let parsed: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(!parsed.auto_accept_unknown_host_key);
+        assert!(!parsed.right_click_paste);
+    }
 }

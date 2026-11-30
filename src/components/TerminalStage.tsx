@@ -31,6 +31,7 @@ const SplitRenderer: React.FC<SplitRendererProps> = ({ tab, node }) => {
         kind={node.kind}
         title={node.title}
         status={node.status}
+        reconnectNonce={node.reconnectNonce ?? 0}
         isActive={tab.activePaneId === node.paneId}
         isMaximized={tab.maximizedPaneId === node.paneId}
         broadcastMode={tab.broadcastMode}
@@ -280,6 +281,7 @@ export const TerminalStage: React.FC = () => {
                   kind={maximizedLeaf.kind}
                   title={maximizedLeaf.title}
                   status={maximizedLeaf.status}
+                  reconnectNonce={maximizedLeaf.reconnectNonce ?? 0}
                   isActive={true}
                   isMaximized={true}
                   broadcastMode={tab.broadcastMode}

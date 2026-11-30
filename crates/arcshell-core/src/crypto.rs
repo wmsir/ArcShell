@@ -6,7 +6,10 @@ use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rand::RngCore;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
 const PREFIX: &str = "enc:v1:";
 
@@ -15,14 +18,23 @@ pub struct VaultCrypto {
     key: [u8; 32],
 }
 
+impl Drop for VaultCrypto {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
+}
+
 impl VaultCrypto {
     pub fn load_or_init(key_path: &Path) -> Result<Self> {
         if key_path.exists() {
-            let raw = fs::read_to_string(key_path)
-                .with_context(|| format!("failed reading vault key at {}", key_path.display()))?;
-            let decoded = B64
-                .decode(raw.trim())
-                .context("failed decoding vault master key")?;
+            let raw = Zeroizing::new(
+                fs::read_to_string(key_path)
+                    .with_context(|| format!("failed reading vault key at {}", key_path.display()))?,
+            );
+            let decoded = Zeroizing::new(
+                B64.decode(raw.trim())
+                    .context("failed decoding vault master key")?,
+            );
             if decoded.len() != 32 {
                 return Err(anyhow!("invalid vault master key length"));
             }
@@ -36,13 +48,30 @@ impl VaultCrypto {
         }
         let mut key = [0u8; 32];
         OsRng.fill_bytes(&mut key);
-        let encoded = B64.encode(key);
-        fs::write(key_path, encoded)?;
+        let encoded = Zeroizing::new(B64.encode(key));
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(key_path, fs::Permissions::from_mode(0o600));
+        let parent = key_path.parent().unwrap_or_else(|| Path::new("."));
+        let tmp_path = parent.join(format!(".vault.key.{}.tmp", Uuid::new_v4()));
+        let write_res = (|| -> Result<()> {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+            file.write_all(encoded.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp_path, key_path)?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp_path);
+            key.zeroize();
+            return Err(e);
         }
 
         Ok(Self { key })
@@ -83,9 +112,10 @@ impl VaultCrypto {
             return Ok(stored.to_string());
         }
         let raw_b64 = &stored[PREFIX.len()..];
-        let payload = B64
-            .decode(raw_b64)
-            .context("invalid encrypted payload base64")?;
+        let payload = Zeroizing::new(
+            B64.decode(raw_b64)
+                .context("invalid encrypted payload base64")?,
+        );
         if payload.len() < 13 {
             return Err(anyhow!("encrypted payload too short"));
         }
@@ -93,10 +123,13 @@ impl VaultCrypto {
         let cipher = Aes256Gcm::new_from_slice(&self.key)
             .map_err(|e| anyhow!("cipher init failed: {e}"))?;
         let nonce = Nonce::from_slice(nonce_bytes);
-        let plaintext = cipher
+        let mut plaintext = cipher
             .decrypt(nonce, ciphertext)
             .map_err(|_| anyhow!("decryption failed: vault key mismatch or tampered data"))?;
-        String::from_utf8(plaintext).context("decrypted secret is not utf-8")
+        let out = String::from_utf8(std::mem::take(&mut plaintext))
+            .context("decrypted secret is not utf-8");
+        plaintext.zeroize();
+        out
     }
 }
 

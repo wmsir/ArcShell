@@ -1,10 +1,12 @@
 use arcshell_core::models::{
-    AppSettings, HostConfig, HostInput, QuickConnectRequest, Snippet,
+    AppSettings, CreateTunnelRequest, HostInput, QuickConnectRequest, Snippet,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
-use arcshell_core::storage::list_local_dir;
+use arcshell_core::storage::{list_local_dir, save_text_atomic};
+use arcshell_core::tunnel::TunnelUpdateCallback;
 use arcshell_core::ArcShellCore;
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use napi_derive_ohos::napi;
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
@@ -13,7 +15,6 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::runtime::Runtime;
-use uuid::Uuid;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -173,6 +174,47 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                     .map_err(|e| e.to_string())?;
                 Ok(Value::Null)
             }
+            "export_snippets_json" => {
+                let json = core
+                    .storage
+                    .export_snippets_json()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(json))
+            }
+            "import_snippets_json" => {
+                let json_str = args["jsonStr"].as_str().unwrap_or("");
+                let merge = args["merge"].as_bool().unwrap_or(true);
+                let list = core
+                    .storage
+                    .import_snippets_json(json_str, merge)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(list))
+            }
+            "list_known_hosts" => Ok(json!(core.storage.list_known_hosts().await)),
+            "remove_known_host" => {
+                let host = args["host"].as_str().unwrap_or("");
+                let port = args["port"].as_u64().unwrap_or(22) as u16;
+                core.storage
+                    .remove_known_host(host, port)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "save_text_to_path" => {
+                let path = args["path"].as_str().unwrap_or("").trim().to_string();
+                let content = args["content"].as_str().unwrap_or("").to_string();
+                if path.is_empty() {
+                    return Err("target path cannot be empty".to_string());
+                }
+                let pb = PathBuf::from(path);
+                tokio::task::spawn_blocking(move || save_text_atomic(&pb, &content))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
             "get_settings" => Ok(json!(core.storage.get_settings().await)),
             "save_settings" => {
                 let s: AppSettings = serde_json::from_value(args["settings"].clone())
@@ -206,26 +248,7 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
             "quick_connect" => {
                 let req: QuickConnectRequest = serde_json::from_value(args["req"].clone())
                     .map_err(|e| e.to_string())?;
-                let cfg = HostConfig {
-                    id: format!("quick-{}", Uuid::new_v4()),
-                    name: format!("{}@{}", req.username, req.host),
-                    group: "Quick".into(),
-                    host: req.host,
-                    port: if req.port == 0 { 22 } else { req.port },
-                    username: req.username,
-                    auth_type: req.auth_type,
-                    password: req.password,
-                    private_key_path: req.private_key_path,
-                    private_key_pem: req.private_key_pem,
-                    passphrase: req.passphrase,
-                    jump_host_id: req.jump_host_id,
-                    color_tag: "#38BDF8".into(),
-                    tags: vec![],
-                    keepalive_sec: req.keepalive_sec.unwrap_or(15),
-                    notes: None,
-                    created_at: 0,
-                    last_connected_at: None,
-                };
+                let cfg = req.into_host_config();
                 let ev_ref = events.clone();
                 let cb: HostKeyPromptCallback = Arc::new(move |evt| {
                     push_event(&ev_ref, "host-key-verify", json!(evt));
@@ -239,9 +262,33 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
             }
             "disconnect_session" => {
                 let sid = args["sessionId"].as_str().unwrap_or("");
-                core.clear_telemetry_state(sid).await;
-                core.ssh
-                    .disconnect_session(sid)
+                core.disconnect_session(sid)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "list_tunnels" => {
+                let sid = args["sessionId"].as_str();
+                Ok(json!(core.tunnels.list_tunnels(sid).await))
+            }
+            "create_tunnel" => {
+                let req: CreateTunnelRequest =
+                    serde_json::from_value(args["req"].clone()).map_err(|e| e.to_string())?;
+                let ev_ref = events.clone();
+                let cb: TunnelUpdateCallback = Arc::new(move |info| {
+                    push_event(&ev_ref, "tunnel-update", json!(info));
+                });
+                let info = core
+                    .tunnels
+                    .create_tunnel(req, Some(cb))
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!(info))
+            }
+            "stop_tunnel" => {
+                let tid = args["tunnelId"].as_str().unwrap_or("");
+                core.tunnels
+                    .stop_tunnel(tid)
                     .await
                     .map_err(|e| e.to_string())?;
                 Ok(Value::Null)
@@ -254,7 +301,7 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                     push_event(
                         &ev_data,
                         "terminal-data",
-                        json!({ "paneId": pane_id, "data": data }),
+                        json!({ "paneId": pane_id, "dataB64": B64.encode(&data) }),
                     );
                 });
                 let ev_close = events.clone();

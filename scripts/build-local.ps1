@@ -31,6 +31,7 @@ try {
         Copy-Item $WebViewDll (Join-Path $ReleaseOut "WebView2Loader.dll") -Force
     }
     if (Test-Path $NsisDir) {
+        Get-ChildItem $ReleaseOut -Filter "ArcShell_*setup.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
         Get-ChildItem $NsisDir -Filter "*.exe" | ForEach-Object {
             Copy-Item $_.FullName (Join-Path $ReleaseOut $_.Name) -Force
         }

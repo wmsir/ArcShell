@@ -1,22 +1,36 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { ActivityRail } from "./components/ActivityRail";
-import { ChmodModal } from "./components/ChmodModal";
-import { CommandPalette } from "./components/CommandPalette";
-import { FileEditorModal } from "./components/FileEditorModal";
-import { HostKeyModal } from "./components/HostKeyModal";
-import { HostModal } from "./components/HostModal";
 import { HostSidebar } from "./components/HostSidebar";
-import { SettingsModal } from "./components/SettingsModal";
 import { SftpPanel } from "./components/SftpPanel";
 import { SnippetsPanel } from "./components/SnippetsPanel";
 import { StatusBar } from "./components/StatusBar";
 import { TelemetryPanel } from "./components/TelemetryPanel";
-import { writeToPaneTerminal } from "./components/TerminalPane";
 import { TerminalStage } from "./components/TerminalStage";
 import { TitleBar } from "./components/TitleBar";
+import { TunnelsPanel } from "./components/TunnelsPanel";
 import { bridge } from "./lib/bridge";
+import { writeToPaneTerminal } from "./lib/terminalRegistry";
 import { useAppStore } from "./store/useAppStore";
+
+const HostModal = lazy(() =>
+  import("./components/HostModal").then((m) => ({ default: m.HostModal }))
+);
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette }))
+);
+const SettingsModal = lazy(() =>
+  import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
+);
+const FileEditorModal = lazy(() =>
+  import("./components/FileEditorModal").then((m) => ({ default: m.FileEditorModal }))
+);
+const ChmodModal = lazy(() =>
+  import("./components/ChmodModal").then((m) => ({ default: m.ChmodModal }))
+);
+const HostKeyModal = lazy(() =>
+  import("./components/HostKeyModal").then((m) => ({ default: m.HostKeyModal }))
+);
 
 export const App: React.FC = () => {
   const {
@@ -28,7 +42,15 @@ export const App: React.FC = () => {
     pushTransferEvent,
     markPaneClosed,
     setHostKeyPrompt,
+    upsertTunnelUpdate,
+    updateSettings,
     settings,
+    hostModalOpen,
+    commandPaletteOpen,
+    settingsOpen,
+    editorState,
+    chmodState,
+    hostKeyPrompt,
   } = useAppStore();
 
   const [resizingSidebar, setResizingSidebar] = useState(false);
@@ -70,24 +92,51 @@ export const App: React.FC = () => {
         setHostKeyPrompt(evt);
       })
     );
+    register(
+      bridge.subscribeTunnelUpdate((info) => {
+        upsertTunnelUpdate(info);
+      })
+    );
 
     return () => {
       cancelled = true;
       unsubs.forEach((fn) => fn());
     };
-  }, [markPaneClosed, pushTransferEvent, setHostKeyPrompt]);
+  }, [markPaneClosed, pushTransferEvent, setHostKeyPrompt, upsertTunnelUpdate]);
 
-  // Global shortcut: Ctrl+K / Cmd+K
+  // Global shortcuts: Ctrl+K / Cmd+K & Font Zoom (Ctrl+=/Ctrl+-/Ctrl+0)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen(true);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const isEditable =
+          target &&
+          (target.tagName === "INPUT" || target.tagName === "TEXTAREA") &&
+          !target.classList.contains("xterm-helper-textarea");
+        if (isEditable) return;
+
+        if (e.key === "=" || e.key === "+") {
+          e.preventDefault();
+          const cur = useAppStore.getState().settings.fontSize;
+          void updateSettings({ fontSize: Math.min(24, cur + 1) });
+        } else if (e.key === "-") {
+          e.preventDefault();
+          const cur = useAppStore.getState().settings.fontSize;
+          void updateSettings({ fontSize: Math.max(10, cur - 1) });
+        } else if (e.key === "0") {
+          e.preventDefault();
+          void updateSettings({ fontSize: 13 });
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen]);
+  }, [setCommandPaletteOpen, updateSettings]);
 
   const handleSidebarResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -115,13 +164,15 @@ export const App: React.FC = () => {
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <ActivityRail />
 
-        {/* Left Resizable Sidebar: Hosts OR SFTP Directory Tree */}
+        {/* Left Resizable Sidebar: Hosts / SFTP / Tunnels */}
         <aside
           style={{ width: `${sidebarWidth}px` }}
           className="shrink-0 h-full border-r border-[var(--border-hairline)] overflow-hidden flex flex-col"
         >
           {sidebarView === "hosts" ? (
             <HostSidebar />
+          ) : sidebarView === "tunnels" ? (
+            <TunnelsPanel />
           ) : (
             <SftpPanel dualMode={sidebarView === "dual_sftp"} />
           )}
@@ -146,13 +197,15 @@ export const App: React.FC = () => {
 
       <StatusBar />
 
-      {/* Modals & Notifications */}
-      <HostModal />
-      <CommandPalette />
-      <SettingsModal />
-      <FileEditorModal />
-      <ChmodModal />
-      <HostKeyModal />
+      {/* Lazy Modals & Notifications */}
+      <Suspense fallback={null}>
+        {hostModalOpen && <HostModal />}
+        {commandPaletteOpen && <CommandPalette />}
+        {settingsOpen && <SettingsModal />}
+        {editorState && <FileEditorModal />}
+        {chmodState && <ChmodModal />}
+        {hostKeyPrompt && <HostKeyModal />}
+      </Suspense>
       <Toaster
         position="bottom-right"
         theme={settings.theme === "light" ? "light" : "dark"}

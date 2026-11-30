@@ -1,11 +1,14 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
+import { disposePaneTerminal } from "../lib/terminalRegistry";
 import type {
   AppSettings,
+  CreateTunnelRequest,
   HostInput,
   HostKeyPromptEvent,
   HostPublicView,
+  KnownHostRecord,
   LocalFsEntry,
   PaneNode,
   QuickConnectRequest,
@@ -16,9 +19,10 @@ import type {
   SplitDirection,
   TabItem,
   TransferProgressEvent,
+  TunnelInfo,
 } from "../types";
 
-export type SidebarView = "hosts" | "sftp" | "dual_sftp";
+export type SidebarView = "hosts" | "sftp" | "dual_sftp" | "tunnels";
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -92,6 +96,31 @@ function updateLeafStatus(
   };
 }
 
+function updateLeafReconnect(
+  node: PaneNode,
+  paneId: string,
+  patch: {
+    sessionId?: string;
+    status: "connected" | "connecting" | "disconnected";
+    bumpNonce?: boolean;
+  }
+): PaneNode {
+  if (node.type === "leaf") {
+    if (node.paneId !== paneId) return node;
+    return {
+      ...node,
+      sessionId: patch.sessionId ?? node.sessionId,
+      status: patch.status,
+      reconnectNonce: patch.bumpNonce ? (node.reconnectNonce ?? 0) + 1 : node.reconnectNonce,
+    };
+  }
+  return {
+    ...node,
+    first: updateLeafReconnect(node.first, paneId, patch),
+    second: updateLeafReconnect(node.second, paneId, patch),
+  };
+}
+
 interface EditorState {
   sessionId: string;
   kind: SessionKind;
@@ -125,6 +154,8 @@ interface AppState {
   latestTelemetry: Record<string, ServerMetrics>;
   transfers: TransferProgressEvent[];
   transferDrawerOpen: boolean;
+  tunnels: TunnelInfo[];
+  knownHosts: KnownHostRecord[];
 
   localDirPath: string;
   localEntries: LocalFsEntry[];
@@ -161,13 +192,26 @@ interface AppState {
   // Snippets
   saveSnippet: (snippet: Snippet) => Promise<void>;
   removeSnippet: (id: string) => Promise<void>;
+  exportSnippetsJson: () => Promise<string>;
+  importSnippetsJson: (jsonStr: string, merge?: boolean) => Promise<number>;
   sendCommandToActive: (command: string, autoEnter: boolean, broadcast?: boolean) => Promise<void>;
+
+  // Known Hosts
+  loadKnownHosts: () => Promise<void>;
+  removeKnownHost: (host: string, port: number) => Promise<void>;
+
+  // Tunnels
+  refreshTunnels: (sessionId?: string | null) => Promise<void>;
+  createTunnel: (req: CreateTunnelRequest) => Promise<TunnelInfo | null>;
+  stopTunnel: (tunnelId: string) => Promise<void>;
+  upsertTunnelUpdate: (info: TunnelInfo) => void;
 
   // Connections & Tabs & Panes
   connectSavedHost: (host: HostPublicView) => Promise<void>;
   quickConnect: (req: QuickConnectRequest) => Promise<void>;
   openDemoSession: () => void;
   openLocalSession: () => void;
+  reconnectPane: (tabId: string, paneId: string) => Promise<void>;
   setActiveTab: (tabId: string) => void;
   setActivePane: (tabId: string, paneId: string) => void;
   splitActivePane: (direction: SplitDirection, targetPaneId?: string) => void;
@@ -181,6 +225,7 @@ interface AppState {
   // Telemetry & Transfers & Local FS
   pushTelemetry: (sessionId: string, metrics: ServerMetrics) => void;
   pushTransferEvent: (evt: TransferProgressEvent) => void;
+  cancelTransfer: (taskId: string) => Promise<void>;
   clearCompletedTransfers: () => void;
   loadLocalDir: (path?: string) => Promise<void>;
   bumpSftpRefresh: () => void;
@@ -210,7 +255,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultDownloadDir: "",
   sftpShowHidden: false,
   autoFollowCwd: true,
-  autoAcceptUnknownHostKey: true,
+  autoAcceptUnknownHostKey: false,
+  rightClickPaste: false,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -232,6 +278,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   latestTelemetry: {},
   transfers: [],
   transferDrawerOpen: false,
+  tunnels: [],
+  knownHosts: [],
 
   localDirPath: "",
   localEntries: [],
@@ -251,13 +299,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   bootstrap: async () => {
     try {
-      const [hosts, snippets, settings] = await Promise.all([
+      const [hosts, snippets, fetchedSettings, knownHosts, tunnels] = await Promise.all([
         bridge.listHosts(),
         bridge.listSnippets(),
         bridge.getSettings(),
+        bridge.listKnownHosts().catch(() => []),
+        bridge.listTunnels(null).catch(() => []),
       ]);
+      const settings: AppSettings = { ...DEFAULT_SETTINGS, ...fetchedSettings };
       document.documentElement.setAttribute("data-theme", settings.theme || "obsidian");
-      set({ initialized: true, hosts, snippets, settings });
+      set({ initialized: true, hosts, snippets, settings, knownHosts, tunnels });
       await get().loadLocalDir(settings.defaultDownloadDir || undefined);
     } catch (err) {
       toast.error(`初始化失败: ${String(err)}`);
@@ -335,6 +386,89 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ snippets: s.snippets.filter((x) => x.id !== id) }));
     toast.success("命令片段已删除");
   },
+
+  exportSnippetsJson: async () => {
+    return bridge.exportSnippetsJson();
+  },
+
+  importSnippetsJson: async (jsonStr, merge = true) => {
+    const prevCount = get().snippets.length;
+    const updated = await bridge.importSnippetsJson(jsonStr, merge);
+    set({ snippets: updated });
+    const diff = updated.length - prevCount;
+    toast.success(
+      merge
+        ? `已导入并合并命令片段 (当前共 ${updated.length} 条${diff > 0 ? `，新增 ${diff} 条` : ""})`
+        : `已导入替换命令片段 (共 ${updated.length} 条)`
+    );
+    return updated.length;
+  },
+
+  loadKnownHosts: async () => {
+    const knownHosts = await bridge.listKnownHosts();
+    set({ knownHosts });
+  },
+
+  removeKnownHost: async (host, port) => {
+    await bridge.removeKnownHost(host, port);
+    set((s) => ({
+      knownHosts: s.knownHosts.filter((k) => !(k.host === host && k.port === port)),
+    }));
+    toast.success(`已吊销主机密钥 ${host}:${port}`);
+  },
+
+  refreshTunnels: async (sessionId = null) => {
+    try {
+      const tunnels = await bridge.listTunnels(sessionId);
+      if (sessionId) {
+        set((s) => ({
+          tunnels: [
+            ...s.tunnels.filter((t) => t.sessionId !== sessionId),
+            ...tunnels,
+          ],
+        }));
+      } else {
+        set({ tunnels });
+      }
+    } catch {
+      // ignore
+    }
+  },
+
+  createTunnel: async (req) => {
+    try {
+      const info = await bridge.createTunnel(req);
+      get().upsertTunnelUpdate(info);
+      toast.success(`已启动本地端口转发 ${info.localHost}:${info.localPort} → ${info.remoteHost}:${info.remotePort}`);
+      return info;
+    } catch (err) {
+      toast.error(`创建端口转发失败: ${String(err)}`);
+      return null;
+    }
+  },
+
+  stopTunnel: async (tunnelId) => {
+    try {
+      await bridge.stopTunnel(tunnelId);
+      set((s) => ({
+        tunnels: s.tunnels.map((t) =>
+          t.id === tunnelId ? { ...t, status: "stopped", activeConnections: 0 } : t
+        ),
+      }));
+      toast.success("端口转发已停止");
+    } catch (err) {
+      toast.error(`停止转发失败: ${String(err)}`);
+    }
+  },
+
+  upsertTunnelUpdate: (info) =>
+    set((s) => {
+      const idx = s.tunnels.findIndex((t) => t.id === info.id);
+      if (idx >= 0) {
+        return { tunnels: s.tunnels.map((t, i) => (i === idx ? info : t)) };
+      }
+      return { tunnels: [info, ...s.tunnels] };
+    }),
 
   sendCommandToActive: async (command, autoEnter, forceBroadcast = false) => {
     const { tabs, activeTabId } = get();
@@ -417,6 +551,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         kind: "ssh",
         label,
         hostLabel: `${label}:${req.port}`,
+        quickConnectReq: req,
         colorTag: "#38BDF8",
         homeDir: res.homeDir || "/",
         status: "connected",
@@ -597,18 +732,155 @@ export const useAppStore = create<AppState>((set, get) => ({
       ),
     })),
 
+  reconnectPane: async (tabId, paneId) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const target = collectLeafPanes(tab.root).find((l) => l.paneId === paneId);
+    if (!target) return;
+
+    if (target.kind === "demo") {
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                root: updateLeafReconnect(t.root, paneId, {
+                  status: "connected",
+                  bumpNonce: true,
+                }),
+              }
+            : t
+        ),
+        sessions: s.sessions[target.sessionId]
+          ? {
+              ...s.sessions,
+              [target.sessionId]: { ...s.sessions[target.sessionId], status: "connected" },
+            }
+          : s.sessions,
+      }));
+      toast.success("演示终端已重新连接");
+      return;
+    }
+
+    if (target.kind === "local") {
+      await bridge.closeShellPane("local", paneId).catch(() => {});
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                root: updateLeafReconnect(t.root, paneId, {
+                  status: "connected",
+                  bumpNonce: true,
+                }),
+              }
+            : t
+        ),
+      }));
+      toast.success("本地终端已重新连接");
+      return;
+    }
+
+    // SSH reconnect
+    const oldSessionId = target.sessionId;
+    const oldMeta = get().sessions[oldSessionId];
+    if (!oldMeta) {
+      toast.error("找不到会话连接信息，请从左侧主机列表重新连接");
+      return;
+    }
+
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === tabId
+          ? {
+              ...t,
+              root: updateLeafReconnect(t.root, paneId, { status: "connecting" }),
+            }
+          : t
+      ),
+    }));
+
+    const toastId = toast.loading(`正在重连 ${oldMeta.hostLabel}...`);
+    try {
+      await bridge.closeShellPane("ssh", paneId).catch(() => {});
+
+      let res;
+      if (oldMeta.hostId) {
+        res = await bridge.connectHost(oldMeta.hostId);
+      } else if (oldMeta.quickConnectReq) {
+        res = await bridge.quickConnect(oldMeta.quickConnectReq);
+      } else {
+        throw new Error("缺少主机连接凭证信息，请重新发起连接");
+      }
+
+      const newSessionMeta: SessionMeta = {
+        ...oldMeta,
+        sessionId: res.sessionId,
+        homeDir: res.homeDir || oldMeta.homeDir,
+        status: "connected",
+      };
+
+      const oldStillUsed = get().tabs.some(
+        (t) =>
+          t.id !== tabId &&
+          collectLeafPanes(t.root).some((p) => p.paneId !== paneId && p.sessionId === oldSessionId)
+      );
+      if (!oldStillUsed && oldSessionId !== res.sessionId) {
+        await bridge.disconnectSession(oldSessionId).catch(() => {});
+      }
+
+      set((s) => {
+        const nextSessions = { ...s.sessions, [res.sessionId]: newSessionMeta };
+        if (!oldStillUsed && oldSessionId !== res.sessionId) {
+          delete nextSessions[oldSessionId];
+        }
+        return {
+          sessions: nextSessions,
+          tabs: s.tabs.map((t) =>
+            t.id === tabId
+              ? {
+                  ...t,
+                  primarySessionId:
+                    t.primarySessionId === oldSessionId ? res.sessionId : t.primarySessionId,
+                  root: updateLeafReconnect(t.root, paneId, {
+                    sessionId: res.sessionId,
+                    status: "connected",
+                    bumpNonce: true,
+                  }),
+                }
+              : t
+          ),
+        };
+      });
+      toast.success(`已重新连接 ${oldMeta.label}`, { id: toastId });
+    } catch (err) {
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                root: updateLeafReconnect(t.root, paneId, { status: "disconnected" }),
+              }
+            : t
+        ),
+      }));
+      toast.error(`重连失败: ${String(err)}`, { id: toastId });
+    }
+  },
+
   closePane: async (tabId, paneId) => {
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab) return;
     const leaves = collectLeafPanes(tab.root);
     const target = leaves.find((l) => l.paneId === paneId);
-    if (target) {
-      await bridge.closeShellPane(target.kind, target.paneId).catch(() => {});
-    }
-
     if (leaves.length <= 1) {
       await get().closeTab(tabId);
       return;
+    }
+
+    disposePaneTerminal(paneId);
+    if (target) {
+      await bridge.closeShellPane(target.kind, target.paneId).catch(() => {});
     }
 
     const nextRoot = removeNodeById(tab.root, paneId);
@@ -638,8 +910,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const leaves = collectLeafPanes(tab.root);
     const uniqueSessions = new Set(leaves.map((l) => l.sessionId));
     for (const l of leaves) {
+      disposePaneTerminal(l.paneId);
       await bridge.closeShellPane(l.kind, l.paneId).catch(() => {});
     }
+
+    const closedSessions: string[] = [];
     for (const sid of uniqueSessions) {
       // Only disconnect if no other tab references this sessionId
       const usedElsewhere = get().tabs.some(
@@ -647,6 +922,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           other.id !== tabId && collectLeafPanes(other.root).some((p) => p.sessionId === sid)
       );
       if (!usedElsewhere) {
+        closedSessions.push(sid);
         await bridge.disconnectSession(sid).catch(() => {});
       }
     }
@@ -655,17 +931,51 @@ export const useAppStore = create<AppState>((set, get) => ({
       const remaining = s.tabs.filter((t) => t.id !== tabId);
       const nextActive =
         s.activeTabId === tabId ? remaining[remaining.length - 1]?.id ?? null : s.activeTabId;
-      return { tabs: remaining, activeTabId: nextActive };
+
+      if (closedSessions.length === 0) {
+        return { tabs: remaining, activeTabId: nextActive };
+      }
+
+      const nextSessions = { ...s.sessions };
+      const nextTelemetryHistory = { ...s.telemetryHistory };
+      const nextLatestTelemetry = { ...s.latestTelemetry };
+      const nextSftpPaths = { ...s.sftpTargetPathBySession };
+      const closedSet = new Set(closedSessions);
+
+      for (const sid of closedSessions) {
+        delete nextSessions[sid];
+        delete nextTelemetryHistory[sid];
+        delete nextLatestTelemetry[sid];
+        delete nextSftpPaths[sid];
+      }
+
+      return {
+        tabs: remaining,
+        activeTabId: nextActive,
+        sessions: nextSessions,
+        telemetryHistory: nextTelemetryHistory,
+        latestTelemetry: nextLatestTelemetry,
+        sftpTargetPathBySession: nextSftpPaths,
+        tunnels: s.tunnels.filter((t) => !closedSet.has(t.sessionId)),
+      };
     });
   },
 
   markPaneClosed: (paneId) =>
-    set((s) => ({
-      tabs: s.tabs.map((t) => ({
+    set((s) => {
+      const nextTabs = s.tabs.map((t) => ({
         ...t,
         root: updateLeafStatus(t.root, paneId, "disconnected"),
-      })),
-    })),
+      }));
+      const nextSessions = { ...s.sessions };
+      for (const sid of Object.keys(nextSessions)) {
+        const panes = nextTabs.flatMap((t) => collectLeafPanes(t.root)).filter((p) => p.sessionId === sid);
+        if (panes.length > 0 && panes.every((p) => p.status === "disconnected")) {
+          nextSessions[sid] = { ...nextSessions[sid], status: "disconnected" };
+        }
+      }
+      return { tabs: nextTabs, sessions: nextSessions };
+    }),
 
   pushTelemetry: (sessionId, metrics) =>
     set((s) => {
@@ -684,11 +994,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         idx >= 0
           ? s.transfers.map((t, i) => (i === idx ? evt : t))
           : [evt, ...s.transfers].slice(0, 60);
+      const shouldRefresh = evt.status === "completed" && evt.direction === "upload";
       return {
         transfers: next,
         transferDrawerOpen: evt.status === "running" ? true : s.transferDrawerOpen,
+        sftpRefreshTick: shouldRefresh ? s.sftpRefreshTick + 1 : s.sftpRefreshTick,
       };
     }),
+
+  cancelTransfer: async (taskId) => {
+    try {
+      await bridge.sftpCancelTransfer(taskId);
+    } catch (err) {
+      toast.error(`取消传输失败: ${String(err)}`);
+    }
+  },
 
   clearCompletedTransfers: () =>
     set((s) => ({

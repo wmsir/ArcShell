@@ -1,10 +1,13 @@
 import { joinPosix, parentPosix } from "./format";
 import type {
+  CreateTunnelRequest,
   HostPublicView,
+  KnownHostRecord,
   ServerMetrics,
   SftpEntry,
   Snippet,
   TransferProgressEvent,
+  TunnelInfo,
 } from "../types";
 
 interface VirtualFile {
@@ -21,6 +24,15 @@ interface VirtualFile {
 
 type Listener<T> = (payload: T) => void;
 
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 class DemoEngine {
   private fsNodes = new Map<string, VirtualFile>();
   private paneCwds = new Map<string, string>();
@@ -30,8 +42,15 @@ class DemoEngine {
   private tick = 0;
   private killedPids = new Set<number>();
 
-  private dataListeners = new Set<Listener<{ paneId: string; data: number[] }>>();
+  private dataListeners = new Set<Listener<{ paneId: string; dataB64: string }>>();
   private transferListeners = new Set<Listener<TransferProgressEvent>>();
+  private tunnelListeners = new Set<Listener<TunnelInfo>>();
+  private activeTransferTimers = new Map<
+    string,
+    { timer: ReturnType<typeof setInterval>; latest: TransferProgressEvent }
+  >();
+  private tunnels = new Map<string, TunnelInfo>();
+  private tunnelTicker: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     this.seedFilesystem();
@@ -208,7 +227,7 @@ scrape_configs:
     }
   }
 
-  onTerminalData(cb: Listener<{ paneId: string; data: number[] }>): () => void {
+  onTerminalData(cb: Listener<{ paneId: string; dataB64: string }>): () => void {
     this.dataListeners.add(cb);
     return () => this.dataListeners.delete(cb);
   }
@@ -218,9 +237,22 @@ scrape_configs:
     return () => this.transferListeners.delete(cb);
   }
 
+  onTunnelUpdate(cb: Listener<TunnelInfo>): () => void {
+    this.tunnelListeners.add(cb);
+    return () => this.tunnelListeners.delete(cb);
+  }
+
   private emitText(paneId: string, text: string) {
-    const bytes = Array.from(new TextEncoder().encode(text));
-    this.dataListeners.forEach((cb) => cb({ paneId, data: bytes }));
+    const bytes = new TextEncoder().encode(text);
+    const dataB64 = encodeBytesToBase64(bytes);
+    this.dataListeners.forEach((cb) => cb({ paneId, dataB64 }));
+  }
+
+  closePane(paneId: string) {
+    this.paneCwds.delete(paneId);
+    this.paneBuffers.delete(paneId);
+    this.paneHistories.delete(paneId);
+    this.paneHistoryIdx.delete(paneId);
   }
 
   private prompt(paneId: string): string {
@@ -601,14 +633,28 @@ scrape_configs:
     localPath: string,
     remotePath: string,
     totalBytes = 2_450_000
-  ) {
+  ): string {
     const taskId = `demo-tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     let step = 0;
-    const steps = 6;
+    const steps = 8;
 
     if (direction === "upload") {
       this.sftpWriteText(remotePath, `# Uploaded via ArcShell SFTP\n# File: ${fileName}\n`);
     }
+
+    const queuedEvt: TransferProgressEvent = {
+      taskId,
+      sessionId,
+      direction,
+      localPath,
+      remotePath,
+      fileName,
+      bytesTransferred: 0,
+      totalBytes,
+      speedBps: 0,
+      status: "queued",
+    };
+    this.transferListeners.forEach((cb) => cb(queuedEvt));
 
     const timer = setInterval(() => {
       step += 1;
@@ -626,9 +672,122 @@ scrape_configs:
         speedBps: done ? 0 : 12_800_000,
         status: done ? "completed" : "running",
       };
+      const entry = this.activeTransferTimers.get(taskId);
+      if (entry) entry.latest = evt;
       this.transferListeners.forEach((cb) => cb(evt));
-      if (done) clearInterval(timer);
-    }, 110);
+      if (done) {
+        clearInterval(timer);
+        this.activeTransferTimers.delete(taskId);
+      }
+    }, 180);
+
+    this.activeTransferTimers.set(taskId, { timer, latest: queuedEvt });
+    return taskId;
+  }
+
+  cancelTransfer(taskId: string): void {
+    const entry = this.activeTransferTimers.get(taskId);
+    if (!entry) return;
+    clearInterval(entry.timer);
+    this.activeTransferTimers.delete(taskId);
+    const cancelledEvt: TransferProgressEvent = {
+      ...entry.latest,
+      speedBps: 0,
+      status: "cancelled",
+      error: "Cancelled by user",
+    };
+    this.transferListeners.forEach((cb) => cb(cancelledEvt));
+  }
+
+  listTunnels(sessionId?: string | null): TunnelInfo[] {
+    const all = Array.from(this.tunnels.values());
+    return sessionId ? all.filter((t) => t.sessionId === sessionId) : all;
+  }
+
+  createTunnel(req: CreateTunnelRequest): TunnelInfo {
+    const localHost = (req.localHost || "127.0.0.1").trim() || "127.0.0.1";
+    const remoteHost = req.remoteHost.trim() || "127.0.0.1";
+    if (req.localPort < 1 || req.localPort > 65535 || req.remotePort < 1 || req.remotePort > 65535) {
+      throw new Error("端口号必须在 1 到 65535 之间");
+    }
+    for (const existing of this.tunnels.values()) {
+      if (
+        existing.status === "active" &&
+        existing.localHost === localHost &&
+        existing.localPort === req.localPort
+      ) {
+        throw new Error(`本地端口 ${localHost}:${req.localPort} 已被占用`);
+      }
+    }
+    const id = `demo-tun-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const info: TunnelInfo = {
+      id,
+      sessionId: req.sessionId,
+      name: (req.name || "").trim() || `${localHost}:${req.localPort} → ${remoteHost}:${req.remotePort}`,
+      localHost,
+      localPort: req.localPort,
+      remoteHost,
+      remotePort: req.remotePort,
+      activeConnections: 1,
+      bytesTx: 1280,
+      bytesRx: 4096,
+      status: "active",
+      error: null,
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    this.tunnels.set(id, info);
+    this.tunnelListeners.forEach((cb) => cb(info));
+    this.ensureTunnelTicker();
+    return info;
+  }
+
+  stopTunnel(tunnelId: string): void {
+    const existing = this.tunnels.get(tunnelId);
+    if (!existing) return;
+    const next: TunnelInfo = {
+      ...existing,
+      status: "stopped",
+      activeConnections: 0,
+    };
+    this.tunnels.set(tunnelId, next);
+    this.tunnelListeners.forEach((cb) => cb(next));
+    this.maybeStopTunnelTicker();
+  }
+
+  disconnectSession(sessionId: string): void {
+    for (const t of this.tunnels.values()) {
+      if (t.sessionId === sessionId && t.status === "active") {
+        this.stopTunnel(t.id);
+      }
+    }
+  }
+
+  private ensureTunnelTicker() {
+    if (this.tunnelTicker) return;
+    this.tunnelTicker = setInterval(() => {
+      let hasActive = false;
+      for (const [id, tun] of this.tunnels.entries()) {
+        if (tun.status !== "active") continue;
+        hasActive = true;
+        const updated: TunnelInfo = {
+          ...tun,
+          activeConnections: 1 + (this.tick % 3),
+          bytesTx: tun.bytesTx + Math.floor(Math.random() * 1400 + 256),
+          bytesRx: tun.bytesRx + Math.floor(Math.random() * 4800 + 512),
+        };
+        this.tunnels.set(id, updated);
+        this.tunnelListeners.forEach((cb) => cb(updated));
+      }
+      if (!hasActive) this.maybeStopTunnelTicker();
+    }, 2000);
+  }
+
+  private maybeStopTunnelTicker() {
+    const anyActive = Array.from(this.tunnels.values()).some((t) => t.status === "active");
+    if (!anyActive && this.tunnelTicker) {
+      clearInterval(this.tunnelTicker);
+      this.tunnelTicker = null;
+    }
   }
 
   pollMetrics(sessionId: string): ServerMetrics {
@@ -799,6 +958,16 @@ export const WEB_DEFAULT_SNIPPETS: Snippet[] = [
     autoEnter: true,
     tags: ["deploy"],
     favorite: false,
+  },
+];
+
+export const WEB_DEFAULT_KNOWN_HOSTS: KnownHostRecord[] = [
+  {
+    host: "demo-prod-01.arcshell.io",
+    port: 22,
+    algorithm: "ssh-ed25519",
+    fingerprint: "SHA256:4kL8mQ9xV2nB7cR1pT5wZ8yJ3hF6dS0aG9eN2uK4vM",
+    trustedAt: 1732982400,
   },
 ];
 

@@ -2,21 +2,33 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { writeText as copyClipboard } from "@tauri-apps/plugin-clipboard-manager";
-import { demoEngine, WEB_DEFAULT_HOSTS, WEB_DEFAULT_SNIPPETS } from "./demoEngine";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import {
+  readText as readClipboard,
+  writeText as copyClipboard,
+} from "@tauri-apps/plugin-clipboard-manager";
+import {
+  demoEngine,
+  WEB_DEFAULT_HOSTS,
+  WEB_DEFAULT_KNOWN_HOSTS,
+  WEB_DEFAULT_SNIPPETS,
+} from "./demoEngine";
+import { decodeBase64ToBytes } from "./terminalRegistry";
 import type {
   AppSettings,
   ConnectResult,
+  CreateTunnelRequest,
   HostInput,
   HostKeyPromptEvent,
   HostPublicView,
+  KnownHostRecord,
   LocalFsEntry,
   QuickConnectRequest,
   ServerMetrics,
   SftpEntry,
   Snippet,
   TransferProgressEvent,
+  TunnelInfo,
 } from "../types";
 
 declare global {
@@ -54,6 +66,7 @@ async function callBackend<T>(cmd: string, args: Record<string, unknown> = {}): 
 const LS_HOSTS = "arcshell_web_hosts_v1";
 const LS_SNIPPETS = "arcshell_web_snippets_v1";
 const LS_SETTINGS = "arcshell_web_settings_v1";
+const LS_KNOWN_HOSTS = "arcshell_web_known_hosts_v1";
 
 const DEFAULT_WEB_SETTINGS: AppSettings = {
   theme: "obsidian",
@@ -66,7 +79,8 @@ const DEFAULT_WEB_SETTINGS: AppSettings = {
   defaultDownloadDir: "Downloads",
   sftpShowHidden: false,
   autoFollowCwd: true,
-  autoAcceptUnknownHostKey: true,
+  autoAcceptUnknownHostKey: false,
+  rightClickPaste: false,
 };
 
 const ohosEventSubscribers = new Map<string, Set<(payload: unknown) => void>>();
@@ -197,6 +211,97 @@ export const bridge = {
     localStorage.setItem(LS_SNIPPETS, JSON.stringify(list.filter((s) => s.id !== snippetId)));
   },
 
+  async exportSnippetsJson(): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("export_snippets_json");
+    }
+    const list = await bridge.listSnippets();
+    return JSON.stringify(list, null, 2);
+  },
+
+  async importSnippetsJson(jsonStr: string, merge = true): Promise<Snippet[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<Snippet[]>("import_snippets_json", { jsonStr, merge });
+    }
+    const parsed = JSON.parse(jsonStr) as unknown;
+    if (!Array.isArray(parsed)) {
+      throw new Error("无效的 JSON 格式：需要命令片段数组");
+    }
+    const incoming: Snippet[] = parsed.map((raw, idx) => {
+      const item = raw as Partial<Snippet>;
+      if (!item || typeof item.title !== "string" || typeof item.command !== "string") {
+        throw new Error(`第 ${idx + 1} 条片段缺少 title 或 command 字段`);
+      }
+      return {
+        id: item.id && typeof item.id === "string" ? item.id : `snp-${Date.now()}-${idx}`,
+        title: item.title,
+        category: typeof item.category === "string" ? item.category : "Custom",
+        command: item.command,
+        description: typeof item.description === "string" ? item.description : "",
+        autoEnter: typeof item.autoEnter === "boolean" ? item.autoEnter : true,
+        tags: Array.isArray(item.tags) ? item.tags.filter((t): t is string => typeof t === "string") : [],
+        shortcut: typeof item.shortcut === "string" ? item.shortcut : null,
+        favorite: Boolean(item.favorite),
+      };
+    });
+    if (!merge) {
+      localStorage.setItem(LS_SNIPPETS, JSON.stringify(incoming));
+      return incoming;
+    }
+    const existing = await bridge.listSnippets();
+    const map = new Map<string, Snippet>(existing.map((s) => [s.id, s]));
+    for (const s of incoming) {
+      map.set(s.id, s);
+    }
+    const next = Array.from(map.values());
+    localStorage.setItem(LS_SNIPPETS, JSON.stringify(next));
+    return next;
+  },
+
+  async listKnownHosts(): Promise<KnownHostRecord[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<KnownHostRecord[]>("list_known_hosts");
+    }
+    const raw = localStorage.getItem(LS_KNOWN_HOSTS);
+    return raw ? (JSON.parse(raw) as KnownHostRecord[]) : WEB_DEFAULT_KNOWN_HOSTS;
+  },
+
+  async removeKnownHost(host: string, port: number): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("remove_known_host", { host, port });
+    }
+    const list = await bridge.listKnownHosts();
+    const next = list.filter((k) => !(k.host === host && k.port === port));
+    localStorage.setItem(LS_KNOWN_HOSTS, JSON.stringify(next));
+  },
+
+  async listTunnels(sessionId?: string | null): Promise<TunnelInfo[]> {
+    const demoTunnels = demoEngine.listTunnels(sessionId);
+    if (isTauriRuntime() || isOhosRuntime()) {
+      if (sessionId && sessionId.startsWith("demo-")) return demoTunnels;
+      const real = await callBackend<TunnelInfo[]>("list_tunnels", {
+        sessionId: sessionId ?? null,
+      });
+      return sessionId ? real : [...real, ...demoTunnels];
+    }
+    return demoTunnels;
+  },
+
+  async createTunnel(req: CreateTunnelRequest): Promise<TunnelInfo> {
+    if (req.sessionId.startsWith("demo-") || (!isTauriRuntime() && !isOhosRuntime())) {
+      return demoEngine.createTunnel(req);
+    }
+    return callBackend<TunnelInfo>("create_tunnel", { req });
+  },
+
+  async stopTunnel(tunnelId: string): Promise<void> {
+    if (tunnelId.startsWith("demo-tun-") || (!isTauriRuntime() && !isOhosRuntime())) {
+      demoEngine.stopTunnel(tunnelId);
+      return;
+    }
+    return callBackend<void>("stop_tunnel", { tunnelId });
+  },
+
   async getSettings(): Promise<AppSettings> {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<AppSettings>("get_settings");
@@ -228,7 +333,11 @@ export const bridge = {
   },
 
   async disconnectSession(sessionId: string): Promise<void> {
-    if (sessionId.startsWith("demo-") || sessionId.startsWith("local-")) return;
+    if (sessionId.startsWith("demo-")) {
+      demoEngine.disconnectSession(sessionId);
+      return;
+    }
+    if (sessionId.startsWith("local-")) return;
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<void>("disconnect_session", { sessionId });
     }
@@ -280,7 +389,10 @@ export const bridge = {
   },
 
   async closeShellPane(kind: "ssh" | "local" | "demo", paneId: string): Promise<void> {
-    if (kind === "demo") return;
+    if (kind === "demo") {
+      demoEngine.closePane(paneId);
+      return;
+    }
     if (kind === "local") {
       return callBackend<void>("close_local_pane", { paneId });
     }
@@ -398,12 +510,13 @@ export const bridge = {
     remoteDir: string
   ): Promise<string[]> {
     if (kind === "demo" || sessionId.startsWith("demo-")) {
+      const ids: string[] = [];
       for (const lp of localPaths) {
         const name = lp.split(/[/\\]/).pop() || "upload.txt";
         const cleanRemote = `${remoteDir.replace(/\/+$/, "")}/${name}`;
-        demoEngine.simulateTransfer(sessionId, "upload", name, lp, cleanRemote);
+        ids.push(demoEngine.simulateTransfer(sessionId, "upload", name, lp, cleanRemote));
       }
-      return [];
+      return ids;
     }
     return callBackend<string[]>("sftp_upload", { sessionId, localPaths, remoteDir });
   },
@@ -417,7 +530,7 @@ export const bridge = {
   ): Promise<string[]> {
     if (kind === "demo" || sessionId.startsWith("demo-")) {
       const name = remotePath.split("/").pop() || "download";
-      demoEngine.simulateTransfer(
+      const id = demoEngine.simulateTransfer(
         sessionId,
         "download",
         name,
@@ -425,15 +538,17 @@ export const bridge = {
         remotePath,
         isDir ? 4_200_000 : 1_280_000
       );
-      return [];
+      return [id];
     }
     return callBackend<string[]>("sftp_download", { sessionId, remotePath, localDir, isDir });
   },
 
   async sftpCancelTransfer(taskId: string): Promise<void> {
-    if (isTauriRuntime() || isOhosRuntime()) {
-      return callBackend<void>("sftp_cancel_transfer", { taskId });
+    if (taskId.startsWith("demo-tx-") || (!isTauriRuntime() && !isOhosRuntime())) {
+      demoEngine.cancelTransfer(taskId);
+      return;
     }
+    return callBackend<void>("sftp_cancel_transfer", { taskId });
   },
 
   async localListDir(path?: string): Promise<{ path: string; entries: LocalFsEntry[] }> {
@@ -477,6 +592,40 @@ export const bridge = {
     }
   },
 
+  async readText(): Promise<string> {
+    if (isTauriRuntime()) {
+      return (await readClipboard()) ?? "";
+    }
+    return (await navigator.clipboard?.readText()) ?? "";
+  },
+
+  async pickSaveFile(
+    defaultPath?: string,
+    filters?: Array<{ name: string; extensions: string[] }>
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const selected = await saveDialog({ defaultPath, filters });
+      return typeof selected === "string" ? selected : null;
+    }
+    return null;
+  },
+
+  async saveTextToPath(path: string, content: string): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("save_text_to_path", { path, content });
+    }
+    const filename = path.split(/[/\\]/).pop() || "export.txt";
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
   // Window controls
   async minimizeWindow(): Promise<void> {
     if (isTauriRuntime()) await getCurrentWindow().minimize();
@@ -490,20 +639,45 @@ export const bridge = {
 
   // Event subscriptions
   async subscribeTerminalData(
-    cb: (payload: { paneId: string; data: number[] }) => void
+    cb: (payload: { paneId: string; data: Uint8Array }) => void
   ): Promise<UnlistenFn> {
-    const offDemo = demoEngine.onTerminalData(cb);
+    type RawTermPayload = { paneId: string; dataB64?: string; data?: number[] };
+    const forward = (raw: RawTermPayload) => {
+      if (typeof raw.dataB64 === "string") {
+        cb({ paneId: raw.paneId, data: decodeBase64ToBytes(raw.dataB64) });
+      } else if (Array.isArray(raw.data)) {
+        cb({ paneId: raw.paneId, data: new Uint8Array(raw.data) });
+      }
+    };
+    const offDemo = demoEngine.onTerminalData(forward);
     if (isTauriRuntime()) {
-      const offTauri = await listen<{ paneId: string; data: number[] }>("terminal-data", (e) =>
-        cb(e.payload)
-      );
+      const offTauri = await listen<RawTermPayload>("terminal-data", (e) => forward(e.payload));
       return () => {
         offDemo();
         offTauri();
       };
     }
     if (isOhosRuntime()) {
-      const offOhos = subscribeOhosEvent("terminal-data", cb);
+      const offOhos = subscribeOhosEvent<RawTermPayload>("terminal-data", forward);
+      return () => {
+        offDemo();
+        offOhos();
+      };
+    }
+    return offDemo;
+  },
+
+  async subscribeTunnelUpdate(cb: (info: TunnelInfo) => void): Promise<UnlistenFn> {
+    const offDemo = demoEngine.onTunnelUpdate(cb);
+    if (isTauriRuntime()) {
+      const offTauri = await listen<TunnelInfo>("tunnel-update", (e) => cb(e.payload));
+      return () => {
+        offDemo();
+        offTauri();
+      };
+    }
+    if (isOhosRuntime()) {
+      const offOhos = subscribeOhosEvent<TunnelInfo>("tunnel-update", cb);
       return () => {
         offDemo();
         offOhos();
