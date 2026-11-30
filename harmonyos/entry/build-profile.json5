@@ -1,8 +1,6 @@
 {
   "apiType": "stageMode",
-  "buildOption": {
-    "externalNativeOptions": {}
-  },
+  "buildOption": {},
   "targets": [
     {
       "name": "default"
