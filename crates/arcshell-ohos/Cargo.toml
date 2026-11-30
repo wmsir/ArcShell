@@ -1,0 +1,21 @@
+[package]
+name = "arcshell-ohos"
+version = "0.1.0"
+edition = "2021"
+authors = ["ArcShell Contributors"]
+license = "MIT"
+
+[lib]
+name = "arcshell_ohos"
+crate-type = ["cdylib"]
+
+[dependencies]
+arcshell-core = { path = "../arcshell-core" }
+napi-ohos = "1.2"
+napi-derive-ohos = "1.2"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+once_cell = "1"
+uuid = { version = "1", features = ["v4"] }
+dirs = "6"

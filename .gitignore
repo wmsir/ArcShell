@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+target/
+src-tauri/target/
+crates/*/target/
+
+# Dist & Local releases
+dist/
+dist-ssr/
+release-local/
+
+# HarmonyOS build artifacts
+harmonyos/.hvigor/
+harmonyos/oh_modules/
+harmonyos/entry/oh_modules/
+harmonyos/entry/build/
+harmonyos/entry/.preview/
+harmonyos/entry/libs/
+harmonyos/entry/src/main/resources/rawfile/web/
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+*.local
+*.log
+.vscode/*
+!.vscode/extensions.json

@@ -1,0 +1,435 @@
+use arcshell_core::models::{
+    AppSettings, HostConfig, HostInput, QuickConnectRequest, Snippet,
+};
+use arcshell_core::sftp::ProgressCallback;
+use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
+use arcshell_core::storage::list_local_dir;
+use arcshell_core::ArcShellCore;
+use napi_derive_ohos::napi;
+use once_cell::sync::OnceCell;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex as StdMutex};
+use tokio::runtime::Runtime;
+use uuid::Uuid;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OhosEvent {
+    #[serde(rename = "type")]
+    event_type: String,
+    payload: Value,
+}
+
+struct OhosRuntime {
+    rt: Runtime,
+    core: Arc<ArcShellCore>,
+    events: Arc<StdMutex<VecDeque<OhosEvent>>>,
+}
+
+static RUNTIME: OnceCell<OhosRuntime> = OnceCell::new();
+
+fn get_runtime() -> Result<&'static OhosRuntime, String> {
+    RUNTIME.get_or_try_init(|| {
+        let rt = Runtime::new().map_err(|e| format!("failed creating tokio runtime: {e}"))?;
+        let data_dir = dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("/data/storage/el2/base/haps/entry/files"))
+            .join("ArcShell");
+        let core = Arc::new(
+            ArcShellCore::new(data_dir).map_err(|e| format!("failed init core: {e}"))?,
+        );
+        Ok(OhosRuntime {
+            rt,
+            core,
+            events: Arc::new(StdMutex::new(VecDeque::with_capacity(256))),
+        })
+    })
+}
+
+fn push_event(events: &Arc<StdMutex<VecDeque<OhosEvent>>>, event_type: &str, payload: Value) {
+    if let Ok(mut q) = events.lock() {
+        if q.len() >= 1024 {
+            q.pop_front();
+        }
+        q.push_back(OhosEvent {
+            event_type: event_type.to_string(),
+            payload,
+        });
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenShellArgs {
+    session_id: String,
+    pane_id: String,
+    cols: u32,
+    rows: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteShellArgs {
+    pane_id: String,
+    data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResizeShellArgs {
+    pane_id: String,
+    cols: u32,
+    rows: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SftpUploadArgs {
+    session_id: String,
+    local_paths: Vec<String>,
+    remote_dir: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SftpDownloadArgs {
+    session_id: String,
+    remote_path: String,
+    local_dir: String,
+    is_dir: bool,
+}
+
+#[napi]
+pub fn poll_events() -> String {
+    let Ok(state) = get_runtime() else {
+        return "[]".to_string();
+    };
+    let mut drained = Vec::new();
+    if let Ok(mut q) = state.events.lock() {
+        while let Some(ev) = q.pop_front() {
+            drained.push(ev);
+        }
+    }
+    serde_json::to_string(&drained).unwrap_or_else(|_| "[]".to_string())
+}
+
+#[napi]
+pub fn invoke_command(cmd: String, payload_json: String) -> String {
+    let state = match get_runtime() {
+        Ok(s) => s,
+        Err(e) => return json!({ "ok": false, "error": e }).to_string(),
+    };
+    let args: Value = serde_json::from_str(&payload_json).unwrap_or(Value::Null);
+    let core = state.core.clone();
+    let events = state.events.clone();
+
+    let res: Result<Value, String> = state.rt.block_on(async move {
+        match cmd.as_str() {
+            "list_hosts" => Ok(json!(core.storage.list_hosts().await)),
+            "upsert_host" => {
+                let input: HostInput = serde_json::from_value(args["input"].clone())
+                    .map_err(|e| e.to_string())?;
+                let saved = core
+                    .storage
+                    .upsert_host(input)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(saved))
+            }
+            "delete_host" => {
+                let id = args["hostId"].as_str().unwrap_or("");
+                core.storage
+                    .delete_host(id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "import_ssh_config" => {
+                let list = core
+                    .storage
+                    .import_ssh_config_file(None)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(list))
+            }
+            "list_snippets" => Ok(json!(core.storage.list_snippets().await)),
+            "upsert_snippet" => {
+                let snippet: Snippet = serde_json::from_value(args["snippet"].clone())
+                    .map_err(|e| e.to_string())?;
+                let saved = core
+                    .storage
+                    .upsert_snippet(snippet)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(saved))
+            }
+            "delete_snippet" => {
+                let id = args["snippetId"].as_str().unwrap_or("");
+                core.storage
+                    .delete_snippet(id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "get_settings" => Ok(json!(core.storage.get_settings().await)),
+            "save_settings" => {
+                let s: AppSettings = serde_json::from_value(args["settings"].clone())
+                    .map_err(|e| e.to_string())?;
+                let saved = core
+                    .storage
+                    .save_settings(s)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(saved))
+            }
+            "resolve_host_key_prompt" => {
+                let pid = args["promptId"].as_str().unwrap_or("");
+                let trust = args["trust"].as_bool().unwrap_or(false);
+                core.ssh.resolve_host_key_prompt(pid, trust).await;
+                Ok(Value::Null)
+            }
+            "connect_host" => {
+                let host_id = args["hostId"].as_str().unwrap_or("");
+                let ev_ref = events.clone();
+                let cb: HostKeyPromptCallback = Arc::new(move |evt| {
+                    push_event(&ev_ref, "host-key-verify", json!(evt));
+                });
+                let res = core
+                    .ssh
+                    .connect_saved_host(host_id, Some(cb))
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!(res))
+            }
+            "quick_connect" => {
+                let req: QuickConnectRequest = serde_json::from_value(args["req"].clone())
+                    .map_err(|e| e.to_string())?;
+                let cfg = HostConfig {
+                    id: format!("quick-{}", Uuid::new_v4()),
+                    name: format!("{}@{}", req.username, req.host),
+                    group: "Quick".into(),
+                    host: req.host,
+                    port: if req.port == 0 { 22 } else { req.port },
+                    username: req.username,
+                    auth_type: req.auth_type,
+                    password: req.password,
+                    private_key_path: req.private_key_path,
+                    private_key_pem: req.private_key_pem,
+                    passphrase: req.passphrase,
+                    jump_host_id: req.jump_host_id,
+                    color_tag: "#38BDF8".into(),
+                    tags: vec![],
+                    keepalive_sec: req.keepalive_sec.unwrap_or(15),
+                    notes: None,
+                    created_at: 0,
+                    last_connected_at: None,
+                };
+                let ev_ref = events.clone();
+                let cb: HostKeyPromptCallback = Arc::new(move |evt| {
+                    push_event(&ev_ref, "host-key-verify", json!(evt));
+                });
+                let res = core
+                    .ssh
+                    .connect_config(&cfg, Some(cb))
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!(res))
+            }
+            "disconnect_session" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                core.clear_telemetry_state(sid).await;
+                core.ssh
+                    .disconnect_session(sid)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "open_shell_pane" => {
+                let p: OpenShellArgs =
+                    serde_json::from_value(args).map_err(|e| e.to_string())?;
+                let ev_data = events.clone();
+                let on_data: TerminalDataCallback = Arc::new(move |pane_id, data| {
+                    push_event(
+                        &ev_data,
+                        "terminal-data",
+                        json!({ "paneId": pane_id, "data": data }),
+                    );
+                });
+                let ev_close = events.clone();
+                let on_close: TerminalCloseCallback = Arc::new(move |pane_id, reason| {
+                    push_event(
+                        &ev_close,
+                        "terminal-closed",
+                        json!({ "paneId": pane_id, "reason": reason }),
+                    );
+                });
+                core.ssh
+                    .open_shell(&p.session_id, &p.pane_id, p.cols, p.rows, on_data, on_close)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "write_shell_pane" => {
+                let p: WriteShellArgs =
+                    serde_json::from_value(args).map_err(|e| e.to_string())?;
+                core.ssh
+                    .write_shell(&p.pane_id, p.data.as_bytes())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "resize_shell_pane" => {
+                let p: ResizeShellArgs =
+                    serde_json::from_value(args).map_err(|e| e.to_string())?;
+                core.ssh
+                    .resize_shell(&p.pane_id, p.cols, p.rows)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "close_shell_pane" => {
+                let pid = args["paneId"].as_str().unwrap_or("");
+                core.ssh.close_shell(pid).await.map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "poll_server_metrics" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let m = core.poll_telemetry(sid).await.map_err(|e| e.to_string())?;
+                Ok(json!(m))
+            }
+            "kill_remote_process" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let pid = args["pid"].as_u64().unwrap_or(0);
+                core.ssh
+                    .exec_command(sid, &format!("kill -15 {pid}"))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "sftp_list_dir" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let path = args["path"].as_str().unwrap_or(".");
+                let (resolved, entries) = core
+                    .sftp
+                    .list_dir(sid, path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "path": resolved, "entries": entries }))
+            }
+            "sftp_mkdir" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let path = args["path"].as_str().unwrap_or("");
+                core.sftp
+                    .create_dir(sid, path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "sftp_create_file" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let path = args["path"].as_str().unwrap_or("");
+                core.sftp
+                    .create_empty_file(sid, path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "sftp_rename" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let old_path = args["oldPath"].as_str().unwrap_or("");
+                let new_path = args["newPath"].as_str().unwrap_or("");
+                core.sftp
+                    .rename(sid, old_path, new_path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "sftp_chmod" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let path = args["path"].as_str().unwrap_or("");
+                let mode = args["mode"].as_str().unwrap_or("644");
+                core.sftp
+                    .chmod(sid, path, mode)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "sftp_delete" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let path = args["path"].as_str().unwrap_or("");
+                let is_dir = args["isDir"].as_bool().unwrap_or(false);
+                core.sftp
+                    .delete_entry(sid, path, is_dir)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "sftp_read_text" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let path = args["path"].as_str().unwrap_or("");
+                let content = core
+                    .sftp
+                    .read_text_file(sid, path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(content))
+            }
+            "sftp_write_text" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let path = args["path"].as_str().unwrap_or("");
+                let content = args["content"].as_str().unwrap_or("");
+                core.sftp
+                    .write_text_file(sid, path, content)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "sftp_upload" => {
+                let p: SftpUploadArgs =
+                    serde_json::from_value(args).map_err(|e| e.to_string())?;
+                let ev_ref = events.clone();
+                let cb: ProgressCallback = Arc::new(move |evt| {
+                    push_event(&ev_ref, "transfer-progress", json!(evt));
+                });
+                let ids = core
+                    .sftp
+                    .upload_paths(&p.session_id, p.local_paths, &p.remote_dir, cb)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(ids))
+            }
+            "sftp_download" => {
+                let p: SftpDownloadArgs =
+                    serde_json::from_value(args).map_err(|e| e.to_string())?;
+                let ev_ref = events.clone();
+                let cb: ProgressCallback = Arc::new(move |evt| {
+                    push_event(&ev_ref, "transfer-progress", json!(evt));
+                });
+                let ids = core
+                    .sftp
+                    .download_entry(&p.session_id, &p.remote_path, &p.local_dir, p.is_dir, cb)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(ids))
+            }
+            "sftp_cancel_transfer" => {
+                let tid = args["taskId"].as_str().unwrap_or("");
+                core.sftp.cancel_transfer(tid).await;
+                Ok(Value::Null)
+            }
+            "local_list_dir" => {
+                let path = args["path"].as_str();
+                let (resolved, entries) = list_local_dir(path).map_err(|e| e.to_string())?;
+                Ok(json!({ "path": resolved, "entries": entries }))
+            }
+            other => Err(format!("unsupported OHOS command: {other}")),
+        }
+    });
+
+    match res {
+        Ok(data) => json!({ "ok": true, "data": data }).to_string(),
+        Err(error) => json!({ "ok": false, "error": error }).to_string(),
+    }
+}

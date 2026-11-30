@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/arcshell-core",
+    "src-tauri",
+]
+exclude = [
+    "crates/arcshell-ohos",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["ArcShell Contributors"]
+license = "MIT"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true

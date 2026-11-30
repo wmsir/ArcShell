@@ -1,0 +1,216 @@
+name: Release Multi-Platform
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (optional for manual run)"
+        required: false
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Desktop (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            tauri_args: "--target x86_64-pc-windows-msvc --bundles nsis,msi"
+          - label: windows-arm64
+            os: windows-latest
+            rust_target: aarch64-pc-windows-msvc
+            tauri_args: "--target aarch64-pc-windows-msvc --bundles nsis"
+          - label: macos-arm64
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            tauri_args: "--target aarch64-apple-darwin"
+          - label: macos-x64
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
+            tauri_args: "--target x86_64-apple-darwin"
+          - label: linux-x64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            tauri_args: "--target x86_64-unknown-linux-gnu"
+          - label: linux-arm64
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            tauri_args: "--target aarch64-unknown-linux-gnu"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux Tauri Dependencies
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xdg-utils
+
+      - name: Install Frontend Dependencies & Build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Tauri Bundles (${{ matrix.label }})
+        env:
+          NO_STRIP: "true"
+        run: npx tauri build ${{ matrix.tauri_args }}
+
+      - name: Collect Desktop Artifacts
+        shell: bash
+        run: |
+          mkdir -p upload-bundle
+          find "target/${{ matrix.rust_target }}/release/bundle" -type f \( \
+            -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.app.tar.gz" \
+            -o -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" \
+          \) -exec cp -v {} upload-bundle/ \;
+
+          # Also package portable Windows binary zip
+          if [[ "${{ matrix.label }}" == windows-* ]]; then
+            EXE_PATH="target/${{ matrix.rust_target }}/release/arcshell.exe"
+            if [ -f "$EXE_PATH" ]; then
+              cp "$EXE_PATH" upload-bundle/ArcShell-${{ matrix.label }}.exe
+            fi
+          fi
+
+      - name: Upload Desktop Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: upload-bundle/*
+
+  build-harmonyos-pc:
+    name: HarmonyOS PC (arm64 HAP)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Setup HarmonyOS NEXT CLI & SDK
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: "6.1.1.280"
+          cache: true
+
+      - name: Setup Rust (OHOS target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Build Web Frontend into HarmonyOS rawfile
+        run: |
+          npm ci
+          npm run build
+          mkdir -p harmonyos/entry/src/main/resources/rawfile/web
+          cp -r dist/* harmonyos/entry/src/main/resources/rawfile/web/
+
+      - name: Compile Rust N-API Core (libarcshell_ohos.so)
+        run: |
+          echo "OHOS_NDK_HOME=$OHOS_NDK_HOME"
+          WRAPPER_DIR="$PWD/.ohos-cc"
+          mkdir -p "$WRAPPER_DIR"
+          cat > "$WRAPPER_DIR/ohos-clang" <<EOF
+          #!/usr/bin/env bash
+          exec "$OHOS_NDK_HOME/native/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$OHOS_NDK_HOME/native/sysroot" "\$@"
+          EOF
+          chmod +x "$WRAPPER_DIR/ohos-clang"
+
+          export CC_aarch64_unknown_linux_ohos="$WRAPPER_DIR/ohos-clang"
+          export CXX_aarch64_unknown_linux_ohos="$OHOS_NDK_HOME/native/llvm/bin/clang++"
+          export AR_aarch64_unknown_linux_ohos="$OHOS_NDK_HOME/native/llvm/bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$WRAPPER_DIR/ohos-clang"
+
+          cargo build --manifest-path crates/arcshell-ohos/Cargo.toml --release --target aarch64-unknown-linux-ohos
+
+          mkdir -p harmonyos/entry/libs/arm64-v8a
+          cp crates/arcshell-ohos/target/aarch64-unknown-linux-ohos/release/libarcshell_ohos.so \
+             harmonyos/entry/libs/arm64-v8a/libarcshell_ohos.so
+
+      - name: Build HarmonyOS PC HAP Package
+        run: |
+          cd harmonyos
+          ohpm install --all || true
+          hvigorw --no-daemon assembleHap --mode module -p product=default
+
+      - name: Collect HarmonyOS HAP Artifact
+        run: |
+          mkdir -p upload-ohos
+          find harmonyos/entry/build -type f -name "*.hap" -exec cp -v {} upload-ohos/ArcShell-harmonyos-pc-arm64-unsigned.hap \;
+
+      - name: Upload HarmonyOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmonyos-pc-hap
+          path: upload-ohos/*.hap
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-desktop, build-harmonyos-pc]
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Flatten & Generate SHA256 Checksums
+        run: |
+          mkdir -p final-assets
+          find release-assets -type f -exec mv -v {} final-assets/ \;
+          cd final-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name != '' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+          name: ArcShell ${{ github.ref_name != '' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: final-assets/*

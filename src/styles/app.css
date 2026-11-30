@@ -1,0 +1,141 @@
+@import "tailwindcss";
+@import "@xterm/xterm/css/xterm.css";
+
+@theme {
+  --font-sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+}
+
+:root,
+[data-theme="obsidian"] {
+  --bg-void: #0B0E14;
+  --bg-surface: #10141D;
+  --bg-elevated: #161C28;
+  --bg-hover: #1D2536;
+  --border-hairline: #222B3D;
+  --border-strong: #2E3B52;
+  --accent: #38BDF8;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --text-primary: #E6EDF7;
+  --text-secondary: #8B9BB4;
+  --text-muted: #55637A;
+  --sig-emerald: #10B981;
+  --sig-amber: #F59E0B;
+  --sig-crimson: #EF4444;
+  --sig-violet: #A78BFA;
+}
+
+[data-theme="light"] {
+  --bg-void: #F3F5F8;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F8FAFC;
+  --bg-hover: #EDF2F7;
+  --border-hairline: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --accent: #0284C7;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #94A3B8;
+  --sig-emerald: #059669;
+  --sig-amber: #D97706;
+  --sig-crimson: #DC2626;
+  --sig-violet: #7C3AED;
+}
+
+[data-theme="amber"] {
+  --bg-void: #07080B;
+  --bg-surface: #0D0F14;
+  --bg-elevated: #14171F;
+  --bg-hover: #1C202B;
+  --border-hairline: #262A36;
+  --border-strong: #373D4F;
+  --accent: #F59E0B;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --text-primary: #F5F2EB;
+  --text-secondary: #A69F90;
+  --text-muted: #666055;
+  --sig-emerald: #22C55E;
+  --sig-amber: #FBBF24;
+  --sig-crimson: #F87171;
+  --sig-violet: #C084FC;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  user-select: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* Precision thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-hairline);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
+/* xterm.js container polish */
+.xterm {
+  height: 100%;
+  width: 100%;
+  padding: 6px 8px;
+}
+.xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+.xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(139, 155, 180, 0.25);
+  border-radius: 3px;
+}
+
+/* Interactive splitter gutter */
+.split-gutter-h {
+  width: 4px;
+  cursor: col-resize;
+  background: var(--border-hairline);
+  transition: background-color 120ms ease;
+}
+.split-gutter-h:hover,
+.split-gutter-h[data-dragging="true"] {
+  background: var(--accent);
+}
+
+.split-gutter-v {
+  height: 4px;
+  cursor: row-resize;
+  background: var(--border-hairline);
+  transition: background-color 120ms ease;
+}
+.split-gutter-v:hover,
+.split-gutter-v[data-dragging="true"] {
+  background: var(--accent);
+}

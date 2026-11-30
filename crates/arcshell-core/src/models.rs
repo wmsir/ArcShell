@@ -1,0 +1,392 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthType {
+    Password,
+    PrivateKey,
+}
+
+impl Default for AuthType {
+    fn default() -> Self {
+        Self::Password
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostConfig {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: AuthType,
+    /// Encrypted in storage; plaintext only across active IPC create/update requests.
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub private_key_path: Option<String>,
+    #[serde(default)]
+    pub private_key_pem: Option<String>,
+    #[serde(default)]
+    pub passphrase: Option<String>,
+    #[serde(default)]
+    pub jump_host_id: Option<String>,
+    #[serde(default = "default_color_tag")]
+    pub color_tag: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default = "default_keepalive")]
+    pub keepalive_sec: u64,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_connected_at: Option<i64>,
+}
+
+fn default_color_tag() -> String {
+    "#38BDF8".to_string()
+}
+
+fn default_keepalive() -> u64 {
+    15
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostPublicView {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: AuthType,
+    pub has_password: bool,
+    pub private_key_path: Option<String>,
+    pub has_private_key_pem: bool,
+    pub has_passphrase: bool,
+    pub jump_host_id: Option<String>,
+    pub color_tag: String,
+    pub tags: Vec<String>,
+    pub keepalive_sec: u64,
+    pub notes: Option<String>,
+    pub created_at: i64,
+    pub last_connected_at: Option<i64>,
+}
+
+impl From<&HostConfig> for HostPublicView {
+    fn from(h: &HostConfig) -> Self {
+        Self {
+            id: h.id.clone(),
+            name: h.name.clone(),
+            group: h.group.clone(),
+            host: h.host.clone(),
+            port: h.port,
+            username: h.username.clone(),
+            auth_type: h.auth_type.clone(),
+            has_password: h.password.as_deref().is_some_and(|s| !s.is_empty()),
+            private_key_path: h.private_key_path.clone(),
+            has_private_key_pem: h.private_key_pem.as_deref().is_some_and(|s| !s.is_empty()),
+            has_passphrase: h.passphrase.as_deref().is_some_and(|s| !s.is_empty()),
+            jump_host_id: h.jump_host_id.clone(),
+            color_tag: h.color_tag.clone(),
+            tags: h.tags.clone(),
+            keepalive_sec: h.keepalive_sec,
+            notes: h.notes.clone(),
+            created_at: h.created_at,
+            last_connected_at: h.last_connected_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub group: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: AuthType,
+    pub password: Option<String>,
+    pub private_key_path: Option<String>,
+    pub private_key_pem: Option<String>,
+    pub passphrase: Option<String>,
+    pub jump_host_id: Option<String>,
+    pub color_tag: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub keepalive_sec: Option<u64>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickConnectRequest {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: AuthType,
+    pub password: Option<String>,
+    pub private_key_path: Option<String>,
+    pub private_key_pem: Option<String>,
+    pub passphrase: Option<String>,
+    pub jump_host_id: Option<String>,
+    pub keepalive_sec: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snippet {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub command: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_true")]
+    pub auto_enter: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub shortcut: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    pub permissions_octal: String,
+    pub permissions_str: String,
+    pub modified_ts: i64,
+    pub owner: String,
+    pub group: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFsEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferDirection {
+    Upload,
+    Download,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferProgressEvent {
+    pub task_id: String,
+    pub session_id: String,
+    pub direction: TransferDirection,
+    pub local_path: String,
+    pub remote_path: String,
+    pub file_name: String,
+    pub bytes_transferred: u64,
+    pub total_bytes: u64,
+    pub speed_bps: u64,
+    pub status: TransferStatus,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetInterfaceMetric {
+    pub name: String,
+    pub rx_bps: u64,
+    pub tx_bps: u64,
+    pub rx_total: u64,
+    pub tx_total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskMetric {
+    pub filesystem: String,
+    pub mount_point: String,
+    pub total_kb: u64,
+    pub used_kb: u64,
+    pub avail_kb: u64,
+    pub use_percent: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessMetric {
+    pub pid: u32,
+    pub user: String,
+    pub cpu_percent: f32,
+    pub mem_percent: f32,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerMetrics {
+    pub session_id: String,
+    pub timestamp_ms: i64,
+    pub rtt_ms: u64,
+    pub hostname: String,
+    pub os_name: String,
+    pub kernel: String,
+    pub arch: String,
+    pub uptime_sec: u64,
+    pub cpu_percent: f32,
+    pub cpu_cores: Vec<f32>,
+    pub cpu_model: String,
+    pub load_avg: [f32; 3],
+    pub mem_total_kb: u64,
+    pub mem_used_kb: u64,
+    pub mem_cached_kb: u64,
+    pub swap_total_kb: u64,
+    pub swap_used_kb: u64,
+    pub net_rx_bps: u64,
+    pub net_tx_bps: u64,
+    pub net_rx_total: u64,
+    pub net_tx_total: u64,
+    pub net_interfaces: Vec<NetInterfaceMetric>,
+    pub disks: Vec<DiskMetric>,
+    pub processes: Vec<ProcessMetric>,
+    pub tcp_established: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    #[serde(default = "default_ui_theme")]
+    pub theme: String,
+    #[serde(default = "default_term_theme")]
+    pub terminal_theme: String,
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: u16,
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+    #[serde(default = "default_cursor_style")]
+    pub cursor_style: String,
+    #[serde(default = "default_telemetry_interval")]
+    pub telemetry_interval_ms: u64,
+    #[serde(default)]
+    pub default_download_dir: String,
+    #[serde(default)]
+    pub sftp_show_hidden: bool,
+    #[serde(default = "default_true")]
+    pub auto_follow_cwd: bool,
+    #[serde(default = "default_true")]
+    pub auto_accept_unknown_host_key: bool,
+}
+
+fn default_ui_theme() -> String {
+    "obsidian".to_string()
+}
+fn default_term_theme() -> String {
+    "arc-obsidian".to_string()
+}
+fn default_font_family() -> String {
+    "\"JetBrains Mono\", \"Cascadia Code\", \"Fira Code\", Consolas, monospace".to_string()
+}
+fn default_font_size() -> u16 {
+    13
+}
+fn default_line_height() -> f32 {
+    1.32
+}
+fn default_cursor_style() -> String {
+    "bar".to_string()
+}
+fn default_telemetry_interval() -> u64 {
+    2000
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: default_ui_theme(),
+            terminal_theme: default_term_theme(),
+            font_family: default_font_family(),
+            font_size: default_font_size(),
+            line_height: default_line_height(),
+            cursor_style: default_cursor_style(),
+            telemetry_interval_ms: default_telemetry_interval(),
+            default_download_dir: dirs::download_dir()
+                .or_else(dirs::home_dir)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| ".".to_string()),
+            sftp_show_hidden: false,
+            auto_follow_cwd: true,
+            auto_accept_unknown_host_key: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownHostRecord {
+    pub host: String,
+    pub port: u16,
+    pub algorithm: String,
+    pub fingerprint: String,
+    pub trusted_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyPromptEvent {
+    pub prompt_id: String,
+    pub host: String,
+    pub port: u16,
+    pub algorithm: String,
+    pub fingerprint: String,
+    pub mismatch: bool,
+    pub previous_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectResult {
+    pub session_id: String,
+    pub host_label: String,
+    pub home_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: u32,
+    pub rtt_ms: u64,
+}

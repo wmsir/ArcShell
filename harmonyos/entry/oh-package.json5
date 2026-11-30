@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "ArcShell Entry Module",
+  "main": "",
+  "author": "ArcShell Contributors",
+  "license": "MIT",
+  "dependencies": {
+    "libarcshell_ohos.so": "file:./src/main/cpp/types/libarcshell_ohos"
+  }
+}

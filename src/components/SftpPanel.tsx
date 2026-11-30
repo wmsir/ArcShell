@@ -1,0 +1,932 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDownToLine,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  EyeOff,
+  File,
+  FileCode2,
+  FilePlus,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  HardDriveDownload,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { bridge } from "../lib/bridge";
+import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentPosix } from "../lib/format";
+import { useAppStore } from "../store/useAppStore";
+import type { SessionKind, SftpEntry } from "../types";
+
+interface TreeNodeProps {
+  entry: SftpEntry;
+  depth: number;
+  entriesByDir: Record<string, SftpEntry[]>;
+  expandedDirs: Record<string, boolean>;
+  loadingDirs: Record<string, boolean>;
+  selectedPath: string | null;
+  dropHoverDir: string | null;
+  showHidden: boolean;
+  onToggleDir: (path: string) => void;
+  onSelect: (entry: SftpEntry) => void;
+  onOpenFile: (entry: SftpEntry) => void;
+  onContextMenu: (e: React.MouseEvent, entry: SftpEntry) => void;
+  onMoveRemote: (oldPath: string, targetDir: string) => void;
+  setDropHoverDir: (dir: string | null) => void;
+}
+
+const RemoteTreeRow: React.FC<TreeNodeProps> = ({
+  entry,
+  depth,
+  entriesByDir,
+  expandedDirs,
+  loadingDirs,
+  selectedPath,
+  dropHoverDir,
+  showHidden,
+  onToggleDir,
+  onSelect,
+  onOpenFile,
+  onContextMenu,
+  onMoveRemote,
+  setDropHoverDir,
+}) => {
+  const isExpanded = Boolean(expandedDirs[entry.path]);
+  const isLoading = Boolean(loadingDirs[entry.path]);
+  const isSelected = selectedPath === entry.path;
+  const isDropTarget = entry.isDir && dropHoverDir === entry.path;
+
+  const children = useMemo(() => {
+    const raw = entriesByDir[entry.path] ?? [];
+    return showHidden ? raw : raw.filter((c) => !c.name.startsWith("."));
+  }, [entriesByDir, entry.path, showHidden]);
+
+  return (
+    <div>
+      <div
+        data-sftp-drop-dir={entry.isDir ? entry.path : parentPosix(entry.path)}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData(
+            "application/x-arcshell-remote",
+            JSON.stringify({ path: entry.path, isDir: entry.isDir, name: entry.name })
+          );
+          e.dataTransfer.effectAllowed = "copyMove";
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes("application/x-arcshell-remote")) {
+            e.preventDefault();
+            if (entry.isDir) setDropHoverDir(entry.path);
+          }
+        }}
+        onDragLeave={() => {
+          if (dropHoverDir === entry.path) setDropHoverDir(null);
+        }}
+        onDrop={(e) => {
+          const payload = e.dataTransfer.getData("application/x-arcshell-remote");
+          if (!payload) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setDropHoverDir(null);
+          try {
+            const parsed = JSON.parse(payload) as { path: string };
+            const destDir = entry.isDir ? entry.path : parentPosix(entry.path);
+            if (parsed.path !== destDir && parentPosix(parsed.path) !== destDir) {
+              onMoveRemote(parsed.path, destDir);
+            }
+          } catch {
+            // ignore
+          }
+        }}
+        onClick={() => {
+          onSelect(entry);
+          if (entry.isDir) onToggleDir(entry.path);
+        }}
+        onDoubleClick={() => {
+          if (!entry.isDir) onOpenFile(entry);
+        }}
+        onContextMenu={(e) => onContextMenu(e, entry)}
+        style={{ paddingLeft: `${8 + depth * 14}px` }}
+        className={`group h-[26px] pr-2 flex items-center gap-1.5 text-[12px] cursor-pointer rounded-[4px] mx-1 transition-colors ${
+          isDropTarget
+            ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)] text-[var(--text-primary)]"
+            : isSelected
+            ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        {entry.isDir ? (
+          <span className="w-3.5 h-3.5 flex items-center justify-center shrink-0 text-[var(--text-muted)]">
+            {isLoading ? (
+              <RefreshCw className="w-2.5 h-2.5 animate-spin text-[var(--accent)]" />
+            ) : isExpanded ? (
+              <ChevronDown className="w-3 h-3" />
+            ) : (
+              <ChevronRight className="w-3 h-3" />
+            )}
+          </span>
+        ) : (
+          <span className="w-3.5 h-3.5 shrink-0" />
+        )}
+
+        {entry.isDir ? (
+          isExpanded ? (
+            <FolderOpen className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+          ) : (
+            <Folder className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+          )
+        ) : /\.(yml|yaml|json|conf|sh|ts|rs|py|js|env|toml|md|log)$/i.test(entry.name) ? (
+          <FileCode2 className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
+        ) : (
+          <File className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+        )}
+
+        <span className="truncate flex-1">{entry.name}</span>
+
+        <span className="text-[10px] font-mono-code tabular-nums text-[var(--text-muted)] opacity-75 shrink-0">
+          {entry.isDir ? entry.permissionsOctal : formatBytes(entry.size, 0)}
+        </span>
+      </div>
+
+      {entry.isDir && isExpanded && (
+        <div>
+          {children.map((child) => (
+            <RemoteTreeRow
+              key={child.path}
+              entry={child}
+              depth={depth + 1}
+              entriesByDir={entriesByDir}
+              expandedDirs={expandedDirs}
+              loadingDirs={loadingDirs}
+              selectedPath={selectedPath}
+              dropHoverDir={dropHoverDir}
+              showHidden={showHidden}
+              onToggleDir={onToggleDir}
+              onSelect={onSelect}
+              onOpenFile={onOpenFile}
+              onContextMenu={onContextMenu}
+              onMoveRemote={onMoveRemote}
+              setDropHoverDir={setDropHoverDir}
+            />
+          ))}
+          {children.length === 0 && !isLoading && (
+            <div
+              style={{ paddingLeft: `${26 + depth * 14}px` }}
+              className="h-[22px] text-[11px] text-[var(--text-muted)] italic flex items-center"
+            >
+              (空目录)
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }) => {
+  const {
+    tabs,
+    activeTabId,
+    sessions,
+    settings,
+    updateSettings,
+    localDirPath,
+    localEntries,
+    loadLocalDir,
+    transfers,
+    transferDrawerOpen,
+    setTransferDrawerOpen,
+    clearCompletedTransfers,
+    setEditorState,
+    setChmodState,
+    sftpRefreshTick,
+  } = useAppStore();
+
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
+  const sessionId = activeSession?.sessionId ?? "";
+  const sessionKind: SessionKind = activeSession?.kind ?? "ssh";
+  const canSftp = Boolean(activeSession && (sessionKind === "ssh" || sessionKind === "demo"));
+
+  const [rootPath, setRootPath] = useState("/");
+  const [pathInput, setPathInput] = useState("/");
+  const [entriesByDir, setEntriesByDir] = useState<Record<string, SftpEntry[]>>({});
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({});
+  const [selectedEntry, setSelectedEntry] = useState<SftpEntry | null>(null);
+  const [dropHoverDir, setDropHoverDir] = useState<string | null>(null);
+  const [nativeDropping, setNativeDropping] = useState(false);
+  const [downloadDropHover, setDownloadDropHover] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: SftpEntry } | null>(null);
+  const [inlinePrompt, setInlinePrompt] = useState<{
+    mode: "mkdir" | "mkfile" | "rename";
+    parentOrOld: string;
+    value: string;
+  } | null>(null);
+
+  const treeContainerRef = useRef<HTMLDivElement>(null);
+
+  const fetchDir = useCallback(
+    async (targetPath: string, setAsRoot = false) => {
+      if (!canSftp || !sessionId) return;
+      setLoadingDirs((prev) => ({ ...prev, [targetPath]: true }));
+      try {
+        const res = await bridge.sftpListDir(sessionKind, sessionId, targetPath);
+        setEntriesByDir((prev) => ({ ...prev, [res.path]: res.entries }));
+        if (setAsRoot) {
+          setRootPath(res.path);
+          setPathInput(res.path);
+          setExpandedDirs((prev) => ({ ...prev, [res.path]: true }));
+        }
+      } catch (err) {
+        toast.error(`SFTP 读取失败: ${String(err)}`);
+      } finally {
+        setLoadingDirs((prev) => ({ ...prev, [targetPath]: false }));
+      }
+    },
+    [canSftp, sessionId, sessionKind]
+  );
+
+  // Initialize when session changes
+  useEffect(() => {
+    if (!canSftp || !sessionId) return;
+    const initial = activeSession?.homeDir || "~";
+    setEntriesByDir({});
+    setExpandedDirs({});
+    setSelectedEntry(null);
+    void fetchDir(initial, true);
+  }, [canSftp, sessionId, activeSession?.homeDir, fetchDir]);
+
+  // Refresh current root on external tick
+  useEffect(() => {
+    if (sftpRefreshTick > 0 && canSftp && rootPath) {
+      void fetchDir(rootPath, false);
+    }
+  }, [sftpRefreshTick, canSftp, rootPath, fetchDir]);
+
+  // Close context menu on global click
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [ctxMenu]);
+
+  // Native OS file drag-and-drop onto SFTP tree
+  useEffect(() => {
+    if (!canSftp || !sessionId) return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+
+    const hitTestDir = (x: number, y: number): string | null => {
+      const candidates = [
+        [x, y],
+        [x / (window.devicePixelRatio || 1), y / (window.devicePixelRatio || 1)],
+      ];
+      for (const [cx, cy] of candidates) {
+        const el = document.elementFromPoint(cx, cy);
+        if (!el) continue;
+        if (treeContainerRef.current && !treeContainerRef.current.contains(el)) continue;
+        const row = el.closest("[data-sftp-drop-dir]") as HTMLElement | null;
+        if (row?.dataset.sftpDropDir) return row.dataset.sftpDropDir;
+        return rootPath;
+      }
+      return null;
+    };
+
+    void bridge
+      .subscribeNativeFileDrop(async (ev) => {
+        if (ev.type === "enter" || ev.type === "over") {
+          const target = hitTestDir(ev.x, ev.y);
+          setNativeDropping(Boolean(target));
+          setDropHoverDir(target);
+        } else if (ev.type === "leave") {
+          setNativeDropping(false);
+          setDropHoverDir(null);
+        } else if (ev.type === "drop") {
+          const target = hitTestDir(ev.x, ev.y) || rootPath;
+          setNativeDropping(false);
+          setDropHoverDir(null);
+          if (ev.paths.length > 0 && target) {
+            toast.info(`开始上传 ${ev.paths.length} 个项目至 ${target}`);
+            try {
+              await bridge.sftpUpload(sessionKind, sessionId, ev.paths, target);
+              await fetchDir(target, false);
+            } catch (err) {
+              toast.error(`上传失败: ${String(err)}`);
+            }
+          }
+        }
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      });
+
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, [canSftp, sessionId, sessionKind, rootPath, fetchDir]);
+
+  const handleToggleDir = (dirPath: string) => {
+    const next = !expandedDirs[dirPath];
+    setExpandedDirs((prev) => ({ ...prev, [dirPath]: next }));
+    if (next && !entriesByDir[dirPath]) {
+      void fetchDir(dirPath, false);
+    }
+  };
+
+  const handleOpenFile = async (entry: SftpEntry) => {
+    if (entry.isDir) return;
+    try {
+      const content = await bridge.sftpReadText(sessionKind, sessionId, entry.path);
+      setEditorState({ sessionId, kind: sessionKind, path: entry.path, content });
+    } catch (err) {
+      toast.error(`无法打开文件: ${String(err)}`);
+    }
+  };
+
+  const handleUploadPicker = async (directory = false) => {
+    const targetDir = selectedEntry?.isDir ? selectedEntry.path : rootPath;
+    const picked = await bridge.pickLocalFiles(directory);
+    if (picked && picked.length > 0) {
+      try {
+        await bridge.sftpUpload(sessionKind, sessionId, picked, targetDir);
+        await fetchDir(targetDir, false);
+      } catch (err) {
+        toast.error(`上传失败: ${String(err)}`);
+      }
+      return;
+    }
+    // Browser / Demo fallback via hidden input
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.onchange = async () => {
+      const files = Array.from(input.files || []);
+      if (files.length === 0) return;
+      await bridge.sftpUpload(
+        sessionKind,
+        sessionId,
+        files.map((f) => f.name),
+        targetDir
+      );
+      await fetchDir(targetDir, false);
+    };
+    input.click();
+  };
+
+  const handleDownload = async (entry: SftpEntry) => {
+    const destLocal = localDirPath || settings.defaultDownloadDir || ".";
+    try {
+      await bridge.sftpDownload(sessionKind, sessionId, entry.path, destLocal, entry.isDir);
+      toast.success(`已加入下载队列 → ${destLocal}`);
+      if (dualMode) await loadLocalDir(destLocal);
+    } catch (err) {
+      toast.error(`下载失败: ${String(err)}`);
+    }
+  };
+
+  const handleMoveRemote = async (oldPath: string, targetDir: string) => {
+    const name = oldPath.split("/").pop() || "";
+    const newPath = joinPosix(targetDir, name);
+    try {
+      await bridge.sftpRename(sessionKind, sessionId, oldPath, newPath);
+      toast.success(`已移动至 ${newPath}`);
+      await fetchDir(parentPosix(oldPath), false);
+      await fetchDir(targetDir, false);
+    } catch (err) {
+      toast.error(`移动失败: ${String(err)}`);
+    }
+  };
+
+  const handleInlineSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlinePrompt || !inlinePrompt.value.trim()) return;
+    const val = inlinePrompt.value.trim();
+    try {
+      if (inlinePrompt.mode === "mkdir") {
+        await bridge.sftpMkdir(sessionKind, sessionId, joinPosix(inlinePrompt.parentOrOld, val));
+        await fetchDir(inlinePrompt.parentOrOld, false);
+      } else if (inlinePrompt.mode === "mkfile") {
+        await bridge.sftpCreateFile(sessionKind, sessionId, joinPosix(inlinePrompt.parentOrOld, val));
+        await fetchDir(inlinePrompt.parentOrOld, false);
+      } else if (inlinePrompt.mode === "rename") {
+        const nextPath = joinPosix(parentPosix(inlinePrompt.parentOrOld), val);
+        await bridge.sftpRename(sessionKind, sessionId, inlinePrompt.parentOrOld, nextPath);
+        await fetchDir(parentPosix(inlinePrompt.parentOrOld), false);
+      }
+      setInlinePrompt(null);
+    } catch (err) {
+      toast.error(`操作失败: ${String(err)}`);
+    }
+  };
+
+  const rootEntries = useMemo(() => {
+    const raw = entriesByDir[rootPath] ?? [];
+    return settings.sftpShowHidden ? raw : raw.filter((c) => !c.name.startsWith("."));
+  }, [entriesByDir, rootPath, settings.sftpShowHidden]);
+
+  if (!canSftp) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center p-5 text-center bg-[var(--bg-surface)] space-y-2.5">
+        <Folder className="w-8 h-8 text-[var(--text-muted)]" />
+        <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+          当前标签无远程 SFTP 会话
+        </div>
+        <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+          连接任意 SSH 服务器或启动左侧「演示服务器 (Demo)」后，即可在此管理远程目录树并拖拽上传/下载文件。
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-full bg-[var(--bg-surface)] select-none relative">
+      {/* Header & Toolbar */}
+      <div className="px-2.5 py-2 border-b border-[var(--border-hairline)] space-y-1.5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[11.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap shrink-0">
+              SFTP 目录树
+            </span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] font-mono-code truncate">
+              {activeSession?.label}
+            </span>
+          </div>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => void fetchDir(parentPosix(rootPath), true)}
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="返回上级目录"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void fetchDir(rootPath, false)}
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="刷新目录"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setInlinePrompt({
+                  mode: "mkdir",
+                  parentOrOld: selectedEntry?.isDir ? selectedEntry.path : rootPath,
+                  value: "",
+                })
+              }
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="新建远程文件夹"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setInlinePrompt({
+                  mode: "mkfile",
+                  parentOrOld: selectedEntry?.isDir ? selectedEntry.path : rootPath,
+                  value: "",
+                })
+              }
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="新建空文件"
+            >
+              <FilePlus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleUploadPicker(false)}
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer"
+              title="上传文件"
+            >
+              <Upload className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void updateSettings({ sftpShowHidden: !settings.sftpShowHidden })
+              }
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              title={settings.sftpShowHidden ? "隐藏点文件" : "显示隐藏文件"}
+            >
+              {settings.sftpShowHidden ? (
+                <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Path Bar */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void fetchDir(pathInput || "/", true);
+          }}
+          className="flex items-center gap-1"
+        >
+          <input
+            type="text"
+            value={pathInput}
+            onChange={(e) => setPathInput(e.target.value)}
+            className="flex-1 h-[24px] px-2 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11px] font-mono-code text-[var(--text-primary)]"
+          />
+          <button
+            type="submit"
+            className="h-[24px] px-2 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            跳转
+          </button>
+        </form>
+      </div>
+
+      {/* Inline input prompt for mkdir / mkfile / rename */}
+      {inlinePrompt && (
+        <form
+          onSubmit={handleInlineSubmit}
+          className="px-2.5 py-2 border-b border-[var(--accent)]/40 bg-[var(--accent-soft)] flex items-center gap-1.5"
+        >
+          <input
+            autoFocus
+            type="text"
+            value={inlinePrompt.value}
+            onChange={(e) => setInlinePrompt({ ...inlinePrompt, value: e.target.value })}
+            placeholder={
+              inlinePrompt.mode === "mkdir"
+                ? "输入新建文件夹名..."
+                : inlinePrompt.mode === "mkfile"
+                ? "输入新建文件名..."
+                : "输入新名称..."
+            }
+            className="flex-1 h-6 px-2 rounded bg-[var(--bg-void)] border border-[var(--border-strong)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)]"
+          />
+          <button
+            type="submit"
+            className="h-6 px-2 rounded bg-[var(--accent)] text-[#06101B] text-[11px] font-semibold cursor-pointer"
+          >
+            确定
+          </button>
+          <button
+            type="button"
+            onClick={() => setInlinePrompt(null)}
+            className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      )}
+
+      {/* Remote Directory Tree + Optional Dual Local Pane */}
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div
+          ref={treeContainerRef}
+          data-sftp-drop-dir={rootPath}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) {
+              e.preventDefault();
+              setNativeDropping(true);
+            }
+          }}
+          onDragLeave={() => setNativeDropping(false)}
+          onDrop={async (e) => {
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              e.preventDefault();
+              setNativeDropping(false);
+              const names = Array.from(e.dataTransfer.files).map((f) => f.name);
+              await bridge.sftpUpload(sessionKind, sessionId, names, dropHoverDir || rootPath);
+              await fetchDir(dropHoverDir || rootPath, false);
+            }
+          }}
+          className={`flex-1 min-h-0 overflow-y-auto py-1.5 relative ${
+            nativeDropping ? "ring-2 ring-inset ring-[var(--accent)] bg-[var(--accent-soft)]/30" : ""
+          }`}
+        >
+          {rootEntries.map((entry) => (
+            <RemoteTreeRow
+              key={entry.path}
+              entry={entry}
+              depth={0}
+              entriesByDir={entriesByDir}
+              expandedDirs={expandedDirs}
+              loadingDirs={loadingDirs}
+              selectedPath={selectedEntry?.path ?? null}
+              dropHoverDir={dropHoverDir}
+              showHidden={settings.sftpShowHidden}
+              onToggleDir={handleToggleDir}
+              onSelect={setSelectedEntry}
+              onOpenFile={(en) => void handleOpenFile(en)}
+              onContextMenu={(e, en) => {
+                e.preventDefault();
+                setSelectedEntry(en);
+                setCtxMenu({ x: e.clientX, y: e.clientY, entry: en });
+              }}
+              onMoveRemote={(oldP, dir) => void handleMoveRemote(oldP, dir)}
+              setDropHoverDir={setDropHoverDir}
+            />
+          ))}
+
+          {rootEntries.length === 0 && !loadingDirs[rootPath] && (
+            <div className="py-8 px-4 text-center text-[11.5px] text-[var(--text-muted)]">
+              目录为空 · 将本地文件或文件夹拖入此处即可上传
+            </div>
+          )}
+        </div>
+
+        {/* Dual Local Browser (in dual_sftp mode) OR Compact Download Dropzone */}
+        {dualMode ? (
+          <div className="h-[42%] border-t border-[var(--border-hairline)] flex flex-col bg-[var(--bg-void)]/60">
+            <div className="px-2.5 py-1.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
+                本地目录 · {localDirPath || "~"}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadLocalDir(parentPosix(localDirPath.replace(/\\/g, "/")))}
+                className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                title="本地上级目录"
+              >
+                <ArrowUp className="w-3 h-3" />
+              </button>
+            </div>
+            <div
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("application/x-arcshell-remote")) {
+                  e.preventDefault();
+                  setDownloadDropHover(true);
+                }
+              }}
+              onDragLeave={() => setDownloadDropHover(false)}
+              onDrop={async (e) => {
+                const raw = e.dataTransfer.getData("application/x-arcshell-remote");
+                setDownloadDropHover(false);
+                if (!raw) return;
+                e.preventDefault();
+                const parsed = JSON.parse(raw) as { path: string; isDir: boolean };
+                await bridge.sftpDownload(
+                  sessionKind,
+                  sessionId,
+                  parsed.path,
+                  localDirPath || ".",
+                  parsed.isDir
+                );
+                await loadLocalDir(localDirPath);
+              }}
+              className={`flex-1 overflow-y-auto py-1 ${
+                downloadDropHover ? "ring-2 ring-inset ring-[var(--sig-emerald)] bg-[var(--sig-emerald)]/10" : ""
+              }`}
+            >
+              {localEntries.map((item) => (
+                <div
+                  key={item.path}
+                  onDoubleClick={() => {
+                    if (item.isDir) void loadLocalDir(item.path);
+                    else
+                      void bridge
+                        .sftpUpload(sessionKind, sessionId, [item.path], rootPath)
+                        .then(() => fetchDir(rootPath, false));
+                  }}
+                  className="h-[24px] px-2.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {item.isDir ? (
+                    <Folder className="w-3.5 h-3.5 text-[var(--sig-amber)] shrink-0" />
+                  ) : (
+                    <File className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  )}
+                  <span className="truncate flex-1">{item.name}</span>
+                  {!item.isDir && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void bridge
+                          .sftpUpload(sessionKind, sessionId, [item.path], rootPath)
+                          .then(() => fetchDir(rootPath, false));
+                      }}
+                      className="text-[10px] px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
+                      title="上传到当前远程目录"
+                    >
+                      上传
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("application/x-arcshell-remote")) {
+                e.preventDefault();
+                setDownloadDropHover(true);
+              }
+            }}
+            onDragLeave={() => setDownloadDropHover(false)}
+            onDrop={async (e) => {
+              const raw = e.dataTransfer.getData("application/x-arcshell-remote");
+              setDownloadDropHover(false);
+              if (!raw) return;
+              e.preventDefault();
+              const parsed = JSON.parse(raw) as { path: string; isDir: boolean };
+              const dest = localDirPath || settings.defaultDownloadDir || ".";
+              await bridge.sftpDownload(sessionKind, sessionId, parsed.path, dest, parsed.isDir);
+              toast.success(`已下载至 ${dest}`);
+            }}
+            className={`mx-2 my-1.5 px-2.5 py-2 rounded-[6px] border border-dashed text-[11px] flex items-center gap-2 transition-colors ${
+              downloadDropHover
+                ? "border-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12 text-[var(--sig-emerald)]"
+                : "border-[var(--border-strong)] bg-[var(--bg-void)]/60 text-[var(--text-muted)]"
+            }`}
+          >
+            <HardDriveDownload className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              拖放远程文件至此下载 · 拖入本地文件上传
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Transfer Queue Drawer */}
+      <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)]/70">
+        <div
+          onClick={() => setTransferDrawerOpen(!transferDrawerOpen)}
+          className="h-[28px] px-2.5 flex items-center justify-between text-[11px] cursor-pointer hover:bg-[var(--bg-hover)]"
+        >
+          <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+            <ArrowDownToLine className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>传输队列</span>
+            <span className="tabular-nums px-1.5 rounded-full bg-[var(--bg-void)] text-[10px] text-[var(--text-secondary)]">
+              {transfers.length}
+            </span>
+          </span>
+          <div className="flex items-center gap-2">
+            {transfers.length > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearCompletedTransfers();
+                }}
+                className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                清理
+              </button>
+            )}
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform ${
+                transferDrawerOpen ? "rotate-180" : ""
+              }`}
+            />
+          </div>
+        </div>
+
+        {transferDrawerOpen && (
+          <div className="max-h-[150px] overflow-y-auto px-2 pb-2 space-y-1">
+            {transfers.length === 0 ? (
+              <div className="text-[11px] text-[var(--text-muted)] text-center py-2">
+                暂无传输任务
+              </div>
+            ) : (
+              transfers.map((tx) => {
+                const pct =
+                  tx.totalBytes > 0
+                    ? Math.min(100, Math.round((tx.bytesTransferred / tx.totalBytes) * 100))
+                    : tx.status === "completed"
+                    ? 100
+                    : 0;
+                return (
+                  <div
+                    key={tx.taskId}
+                    className="p-1.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[11px] gap-1">
+                      <span className="truncate font-medium text-[var(--text-primary)]">
+                        {tx.direction === "upload" ? "↑" : "↓"} {tx.fileName}
+                      </span>
+                      <span className="tabular-nums text-[10px] font-mono-code text-[var(--text-secondary)] shrink-0">
+                        {tx.status === "running"
+                          ? `${pct}% · ${formatSpeed(tx.speedBps)}`
+                          : tx.status === "completed"
+                          ? `完成 · ${formatBytes(tx.totalBytes)}`
+                          : tx.status}
+                      </span>
+                    </div>
+                    <div className="h-1 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                      <div
+                        className={`h-full transition-all ${
+                          tx.status === "failed"
+                            ? "bg-[var(--sig-crimson)]"
+                            : tx.status === "completed"
+                            ? "bg-[var(--sig-emerald)]"
+                            : "bg-[var(--accent)]"
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Context Menu */}
+      {ctxMenu && (
+        <div
+          style={{ left: Math.min(ctxMenu.x, window.innerWidth - 190), top: Math.min(ctxMenu.y, window.innerHeight - 240) }}
+          className="fixed z-50 w-[180px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl text-[12px]"
+        >
+          <button
+            type="button"
+            onClick={() => void handleDownload(ctxMenu.entry)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Download className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+            <span>下载到本地</span>
+          </button>
+          {!ctxMenu.entry.isDir && (
+            <button
+              type="button"
+              onClick={() => void handleOpenFile(ctxMenu.entry)}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+            >
+              <FileCode2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>在线编辑文件</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              setInlinePrompt({
+                mode: "rename",
+                parentOrOld: ctxMenu.entry.path,
+                value: ctxMenu.entry.name,
+              })
+            }
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Edit3 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span>重命名</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setChmodState({
+                sessionId,
+                kind: sessionKind,
+                path: ctxMenu.entry.path,
+                octal: ctxMenu.entry.permissionsOctal,
+              })
+            }
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
+            <span>权限修改 ({ctxMenu.entry.permissionsOctal})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void bridge.copyText(ctxMenu.entry.path);
+              toast.success("已复制远程路径");
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span>复制路径 ({formatDateShort(ctxMenu.entry.modifiedTs)})</span>
+          </button>
+          <div className="my-1 h-px bg-[var(--border-hairline)]" />
+          <button
+            type="button"
+            onClick={async () => {
+              await bridge.sftpDelete(sessionKind, sessionId, ctxMenu.entry.path, ctxMenu.entry.isDir);
+              toast.success(`已删除 ${ctxMenu.entry.name}`);
+              await fetchDir(parentPosix(ctxMenu.entry.path), false);
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer text-left"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

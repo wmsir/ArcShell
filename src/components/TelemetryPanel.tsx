@@ -1,0 +1,400 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  HardDrive,
+  MemoryStick,
+  Network,
+  Skull,
+  Timer,
+} from "lucide-react";
+import { toast } from "sonner";
+import { bridge } from "../lib/bridge";
+import { formatKb, formatSpeed, formatUptime } from "../lib/format";
+import { useAppStore } from "../store/useAppStore";
+
+const Sparkline: React.FC<{
+  values: number[];
+  max?: number;
+  color: string;
+  width?: number;
+  height?: number;
+}> = ({ values, max = 100, color, width = 72, height = 18 }) => {
+  const pts = useMemo(() => {
+    const arr = values.length > 1 ? values : [0, values[0] ?? 0];
+    const ceil = Math.max(max, ...arr, 1);
+    return arr
+      .map((v, idx) => {
+        const x = (idx / (arr.length - 1)) * width;
+        const y = height - (Math.max(0, v) / ceil) * (height - 2) - 1;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+  }, [values, max, width, height]);
+
+  return (
+    <svg width={width} height={height} className="overflow-visible shrink-0">
+      <polyline fill="none" stroke={color} strokeWidth="1.5" points={pts} />
+    </svg>
+  );
+};
+
+const AreaChart: React.FC<{
+  seriesA: number[];
+  seriesB?: number[];
+  colorA: string;
+  colorB?: string;
+  max?: number;
+  height?: number;
+}> = ({ seriesA, seriesB, colorA, colorB = "#A78BFA", max, height = 76 }) => {
+  const width = 320;
+  const computedMax = useMemo(() => {
+    const all = [...seriesA, ...(seriesB ?? [])];
+    return Math.max(max ?? 0, ...all, 1);
+  }, [seriesA, seriesB, max]);
+
+  const toPoints = (arr: number[]) => {
+    const list = arr.length > 1 ? arr : [0, arr[0] ?? 0];
+    return list
+      .map((v, i) => {
+        const x = (i / (list.length - 1)) * width;
+        const y = height - (Math.max(0, v) / computedMax) * (height - 6) - 3;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+  };
+
+  const ptsA = toPoints(seriesA);
+  const ptsB = seriesB ? toPoints(seriesB) : "";
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[76px] preserve-3d">
+      <line x1="0" y1={height * 0.5} x2={width} y2={height * 0.5} stroke="var(--border-hairline)" strokeDasharray="3 3" />
+      <polygon points={`0,${height} ${ptsA} ${width},${height}`} fill={colorA} fillOpacity="0.14" />
+      <polyline fill="none" stroke={colorA} strokeWidth="1.8" points={ptsA} />
+      {seriesB && (
+        <>
+          <polygon points={`0,${height} ${ptsB} ${width},${height}`} fill={colorB} fillOpacity="0.10" />
+          <polyline fill="none" stroke={colorB} strokeWidth="1.6" points={ptsB} />
+        </>
+      )}
+    </svg>
+  );
+};
+
+export const TelemetryPanel: React.FC = () => {
+  const {
+    tabs,
+    activeTabId,
+    sessions,
+    settings,
+    telemetryExpanded,
+    toggleTelemetry,
+    telemetryHistory,
+    latestTelemetry,
+    pushTelemetry,
+  } = useAppStore();
+
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
+  const sessionId = activeSession?.sessionId ?? "";
+  const kind = activeSession?.kind ?? "ssh";
+  const isRemote = Boolean(activeSession && (kind === "ssh" || kind === "demo"));
+
+  const [procFilter, setProcFilter] = useState("");
+
+  useEffect(() => {
+    if (!isRemote || !sessionId) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const m = await bridge.pollMetrics(kind, sessionId);
+        if (alive) pushTelemetry(sessionId, m);
+      } catch {
+        // silent transient telemetry failure
+      }
+    };
+    void poll();
+    const timer = setInterval(poll, Math.max(1200, settings.telemetryIntervalMs || 2000));
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [isRemote, sessionId, kind, settings.telemetryIntervalMs, pushTelemetry]);
+
+  if (!isRemote) return null;
+
+  const metrics = latestTelemetry[sessionId];
+  const history = telemetryHistory[sessionId] ?? [];
+  const cpuSeries = history.map((h) => h.cpuPercent);
+  const rxSeries = history.map((h) => h.netRxBps);
+  const txSeries = history.map((h) => h.netTxBps);
+
+  const memPct =
+    metrics && metrics.memTotalKb > 0
+      ? Math.round((metrics.memUsedKb / metrics.memTotalKb) * 100)
+      : 0;
+  const rootDisk = metrics?.disks.find((d) => d.mountPoint === "/") ?? metrics?.disks[0];
+
+  const handleKill = async (pid: number, cmd: string) => {
+    try {
+      await bridge.killProcess(kind, sessionId, pid);
+      toast.success(`已发送 SIGTERM 至进程 ${pid} (${cmd})`);
+      const m = await bridge.pollMetrics(kind, sessionId);
+      pushTelemetry(sessionId, m);
+    } catch (err) {
+      toast.error(`终止进程失败: ${String(err)}`);
+    }
+  };
+
+  return (
+    <section className="shrink-0 bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] select-none">
+      {/* Compact 34px Live Telemetry Strip */}
+      <div
+        onClick={toggleTelemetry}
+        className="h-[34px] px-3 flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--bg-elevated)]/60 transition-colors overflow-hidden"
+      >
+        <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden text-[11px] tabular-nums">
+          <div className="flex items-center gap-1.5 text-[var(--text-primary)] font-medium shrink-0">
+            <Activity className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+            <span className="truncate max-w-[110px]">
+              {metrics?.hostname || activeSession?.label}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Cpu className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span className="text-[var(--text-secondary)]">CPU</span>
+            <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+              {metrics ? `${metrics.cpuPercent.toFixed(1)}%` : "--"}
+            </span>
+            <span className="hidden xl:inline-flex">
+              <Sparkline values={cpuSeries} max={100} color="#38BDF8" width={48} height={14} />
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <MemoryStick className="w-3.5 h-3.5 text-[#A78BFA]" />
+            <span className="text-[var(--text-secondary)]">RAM</span>
+            <span className="font-mono-code text-[var(--text-primary)]">
+              {metrics ? `${memPct}%` : "--"}
+            </span>
+            <span className="hidden 2xl:inline font-mono-code text-[var(--text-muted)]">
+              {metrics ? `(${formatKb(metrics.memUsedKb, 1)}/${formatKb(metrics.memTotalKb, 0)})` : ""}
+            </span>
+          </div>
+
+          <div className="hidden lg:flex items-center gap-1 shrink-0">
+            <HardDrive className="w-3.5 h-3.5 text-[#F59E0B]" />
+            <span className="font-mono-code text-[var(--text-primary)]">
+              {rootDisk ? `${rootDisk.usePercent.toFixed(0)}%` : "--"}
+            </span>
+          </div>
+
+          <div className="hidden md:flex items-center gap-1.5 shrink-0">
+            <Network className="w-3.5 h-3.5 text-[#10B981]" />
+            <span className="font-mono-code text-[var(--sig-emerald)]">
+              ↓{metrics ? formatSpeed(metrics.netRxBps) : "--"}
+            </span>
+            <span className="hidden xl:inline font-mono-code text-[var(--sig-violet)]">
+              ↑{metrics ? formatSpeed(metrics.netTxBps) : "--"}
+            </span>
+          </div>
+
+          <div className="hidden 2xl:flex items-center gap-1.5 shrink-0">
+            <Timer className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+            <span className="font-mono-code text-[var(--text-secondary)]">
+              {metrics ? metrics.loadAvg.map((v) => v.toFixed(2)).join(" ") : "--"}
+            </span>
+            <span className="px-1.5 py-0.2 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[10.5px] text-[var(--sig-emerald)]">
+              {metrics ? `${metrics.rttMs} ms` : "--"}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 whitespace-nowrap cursor-pointer"
+        >
+          <span>{telemetryExpanded ? "收起仪表盘" : "负载仪表盘"}</span>
+          {telemetryExpanded ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronUp className="w-3.5 h-3.5" />
+          )}
+        </button>
+      </div>
+
+      {/* Expandable Full Server Load Dashboard */}
+      {telemetryExpanded && metrics && (
+        <div className="@container max-h-[290px] border-t border-[var(--border-hairline)] bg-[var(--bg-void)]/75 p-3 overflow-y-auto grid grid-cols-1 @3xl:grid-cols-3 gap-3 tabular-nums">
+          {/* CPU + Per-core */}
+          <div className="min-w-0 p-2.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-col justify-between space-y-2 overflow-hidden">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">CPU 实时负载</div>
+                <div className="text-[18px] font-semibold font-mono-code text-[#38BDF8]">
+                  {metrics.cpuPercent.toFixed(1)}%
+                </div>
+              </div>
+              <div className="text-right text-[10.5px] text-[var(--text-muted)]">
+                <div>{metrics.cpuCores.length || 1} vCPU</div>
+                <div className="truncate max-w-[140px]">{metrics.cpuModel || metrics.arch}</div>
+              </div>
+            </div>
+            <AreaChart seriesA={cpuSeries} colorA="#38BDF8" max={100} />
+            {metrics.cpuCores.length > 0 && (
+              <div className="grid grid-cols-4 gap-1">
+                {metrics.cpuCores.slice(0, 8).map((val, idx) => (
+                  <div key={idx} className="text-[10px] font-mono-code">
+                    <div className="flex justify-between text-[var(--text-muted)]">
+                      <span>C{idx}</span>
+                      <span>{val.toFixed(0)}%</span>
+                    </div>
+                    <div className="h-1 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                      <div
+                        className="h-full bg-[#38BDF8]"
+                        style={{ width: `${Math.min(100, val)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Memory + Network */}
+          <div className="min-w-0 p-2.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-col justify-between space-y-2 overflow-hidden">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  网络吞吐 (TCP {metrics.tcpEstablished} conn)
+                </div>
+                <div className="flex items-center gap-3 text-[13px] font-mono-code font-semibold mt-0.5">
+                  <span className="text-[#10B981]">↓ {formatSpeed(metrics.netRxBps)}</span>
+                  <span className="text-[#A78BFA]">↑ {formatSpeed(metrics.netTxBps)}</span>
+                </div>
+              </div>
+              <div className="text-right text-[10.5px] font-mono-code text-[var(--text-muted)]">
+                <div>Up {formatUptime(metrics.uptimeSec)}</div>
+                <div className="truncate max-w-[130px]">{metrics.osName}</div>
+              </div>
+            </div>
+
+            <AreaChart seriesA={rxSeries} seriesB={txSeries} colorA="#10B981" colorB="#A78BFA" />
+
+            {/* Memory & Swap Bars */}
+            <div className="space-y-1.5 pt-1 border-t border-[var(--border-hairline)]">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-[var(--text-secondary)]">物理内存</span>
+                <span className="font-mono-code text-[var(--text-primary)]">
+                  {formatKb(metrics.memUsedKb)} / {formatKb(metrics.memTotalKb)} ({memPct}%)
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                <div
+                  className="h-full bg-[#A78BFA]"
+                  style={{ width: `${Math.min(100, memPct)}%` }}
+                />
+              </div>
+              {metrics.swapTotalKb > 0 && (
+                <div className="flex justify-between text-[10.5px] text-[var(--text-muted)] font-mono-code">
+                  <span>Swap</span>
+                  <span>
+                    {formatKb(metrics.swapUsedKb)} / {formatKb(metrics.swapTotalKb)}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Disks & Top Processes */}
+          <div className="min-w-0 p-2.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-col min-h-0 space-y-2 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <span className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                挂载磁盘 &amp; Top 进程
+              </span>
+              <input
+                type="text"
+                value={procFilter}
+                onChange={(e) => setProcFilter(e.target.value)}
+                placeholder="筛选进程..."
+                className="w-24 shrink-0 h-5 px-1.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px] outline-none text-[var(--text-primary)]"
+              />
+            </div>
+
+            {/* Disk summary pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {metrics.disks.slice(0, 3).map((d) => (
+                <div
+                  key={d.mountPoint}
+                  className="px-2 py-0.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px] font-mono-code flex items-center gap-1.5"
+                >
+                  <span className="text-[var(--text-secondary)]">{d.mountPoint}</span>
+                  <span
+                    className={
+                      d.usePercent > 85
+                        ? "text-[var(--sig-crimson)]"
+                        : d.usePercent > 70
+                        ? "text-[var(--sig-amber)]"
+                        : "text-[var(--sig-emerald)]"
+                    }
+                  >
+                    {d.usePercent.toFixed(0)}%
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Process table */}
+            <div className="flex-1 overflow-y-auto text-[11px] font-mono-code">
+              <table className="w-full text-left border-collapse">
+                <thead className="text-[10px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
+                  <tr>
+                    <th className="py-1 font-normal">PID</th>
+                    <th className="py-1 font-normal">CPU%</th>
+                    <th className="py-1 font-normal">MEM%</th>
+                    <th className="py-1 font-normal">CMD</th>
+                    <th className="py-1 font-normal text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)]/50">
+                  {metrics.processes
+                    .filter(
+                      (p) =>
+                        !procFilter ||
+                        p.command.toLowerCase().includes(procFilter.toLowerCase()) ||
+                        String(p.pid).includes(procFilter)
+                    )
+                    .slice(0, 8)
+                    .map((p) => (
+                      <tr key={p.pid} className="hover:bg-[var(--bg-hover)]">
+                        <td className="py-1 text-[var(--text-muted)]">{p.pid}</td>
+                        <td className="py-1 text-[#38BDF8]">{p.cpuPercent.toFixed(1)}</td>
+                        <td className="py-1 text-[#A78BFA]">{p.memPercent.toFixed(1)}</td>
+                        <td className="py-1 text-[var(--text-primary)] truncate max-w-[110px]">
+                          {p.command}
+                        </td>
+                        <td className="py-1 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void handleKill(p.pid, p.command)}
+                            className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/20 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
+                            title={`结束进程 ${p.pid}`}
+                          >
+                            <Skull className="w-3 h-3" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

@@ -1,0 +1,235 @@
+export type AuthType = "password" | "private_key";
+
+export interface HostPublicView {
+  id: string;
+  name: string;
+  group: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: AuthType;
+  hasPassword: boolean;
+  privateKeyPath: string | null;
+  hasPrivateKeyPem: boolean;
+  hasPassphrase: boolean;
+  jumpHostId: string | null;
+  colorTag: string;
+  tags: string[];
+  keepaliveSec: number;
+  notes: string | null;
+  createdAt: number;
+  lastConnectedAt: number | null;
+}
+
+export interface HostInput {
+  id?: string;
+  name: string;
+  group: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: AuthType;
+  password?: string;
+  privateKeyPath?: string;
+  privateKeyPem?: string;
+  passphrase?: string;
+  jumpHostId?: string;
+  colorTag?: string;
+  tags?: string[];
+  keepaliveSec?: number;
+  notes?: string;
+}
+
+export interface QuickConnectRequest {
+  host: string;
+  port: number;
+  username: string;
+  authType: AuthType;
+  password?: string;
+  privateKeyPath?: string;
+  privateKeyPem?: string;
+  passphrase?: string;
+  jumpHostId?: string;
+  keepaliveSec?: number;
+}
+
+export interface Snippet {
+  id: string;
+  title: string;
+  category: string;
+  command: string;
+  description: string;
+  autoEnter: boolean;
+  tags: string[];
+  shortcut?: string | null;
+  favorite: boolean;
+}
+
+export interface SftpEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  size: number;
+  permissionsOctal: string;
+  permissionsStr: string;
+  modifiedTs: number;
+  owner: string;
+  group: string;
+}
+
+export interface LocalFsEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  modifiedTs: number;
+}
+
+export type TransferDirection = "upload" | "download";
+export type TransferStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+
+export interface TransferProgressEvent {
+  taskId: string;
+  sessionId: string;
+  direction: TransferDirection;
+  localPath: string;
+  remotePath: string;
+  fileName: string;
+  bytesTransferred: number;
+  totalBytes: number;
+  speedBps: number;
+  status: TransferStatus;
+  error?: string | null;
+}
+
+export interface NetInterfaceMetric {
+  name: string;
+  rxBps: number;
+  txBps: number;
+  rxTotal: number;
+  txTotal: number;
+}
+
+export interface DiskMetric {
+  filesystem: string;
+  mountPoint: string;
+  totalKb: number;
+  usedKb: number;
+  availKb: number;
+  usePercent: number;
+}
+
+export interface ProcessMetric {
+  pid: number;
+  user: string;
+  cpuPercent: number;
+  memPercent: number;
+  command: string;
+}
+
+export interface ServerMetrics {
+  sessionId: string;
+  timestampMs: number;
+  rttMs: number;
+  hostname: string;
+  osName: string;
+  kernel: string;
+  arch: string;
+  uptimeSec: number;
+  cpuPercent: number;
+  cpuCores: number[];
+  cpuModel: string;
+  loadAvg: [number, number, number];
+  memTotalKb: number;
+  memUsedKb: number;
+  memCachedKb: number;
+  swapTotalKb: number;
+  swapUsedKb: number;
+  netRxBps: number;
+  netTxBps: number;
+  netRxTotal: number;
+  netTxTotal: number;
+  netInterfaces: NetInterfaceMetric[];
+  disks: DiskMetric[];
+  processes: ProcessMetric[];
+  tcpEstablished: number;
+}
+
+export type UiThemeId = "obsidian" | "light" | "amber";
+export type TerminalThemeId = "arc-obsidian" | "tokyo-night" | "catppuccin-mocha" | "nord-light";
+
+export interface AppSettings {
+  theme: UiThemeId;
+  terminalTheme: TerminalThemeId;
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+  cursorStyle: "bar" | "block" | "underline";
+  telemetryIntervalMs: number;
+  defaultDownloadDir: string;
+  sftpShowHidden: boolean;
+  autoFollowCwd: boolean;
+  autoAcceptUnknownHostKey: boolean;
+}
+
+export interface HostKeyPromptEvent {
+  promptId: string;
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  mismatch: boolean;
+  previousFingerprint?: string | null;
+}
+
+export interface ConnectResult {
+  sessionId: string;
+  hostLabel: string;
+  homeDir: string;
+}
+
+export type SessionKind = "ssh" | "local" | "demo";
+
+export interface SessionMeta {
+  sessionId: string;
+  kind: SessionKind;
+  label: string;
+  hostLabel: string;
+  hostId?: string;
+  colorTag: string;
+  homeDir: string;
+  status: "connected" | "connecting" | "disconnected";
+}
+
+export type SplitDirection = "horizontal" | "vertical";
+
+export type PaneNode =
+  | {
+      type: "leaf";
+      paneId: string;
+      sessionId: string;
+      kind: SessionKind;
+      title: string;
+      status: "connected" | "connecting" | "disconnected";
+    }
+  | {
+      type: "split";
+      id: string;
+      direction: SplitDirection;
+      ratio: number;
+      first: PaneNode;
+      second: PaneNode;
+    };
+
+export interface TabItem {
+  id: string;
+  title: string;
+  colorTag: string;
+  kind: SessionKind;
+  primarySessionId: string;
+  root: PaneNode;
+  activePaneId: string;
+  maximizedPaneId: string | null;
+  broadcastMode: boolean;
+}
