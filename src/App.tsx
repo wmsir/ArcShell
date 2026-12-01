@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { HardDrive, Minus, Settings, Square, SunMoon, X } from "lucide-react";
 import { Toaster } from "sonner";
 import { ActivityRail } from "./components/ActivityRail";
 import { ComposeBar } from "./components/ComposeBar";
@@ -14,6 +15,7 @@ import { TunnelsPanel } from "./components/TunnelsPanel";
 import { bridge } from "./lib/bridge";
 import { writeToPaneTerminal } from "./lib/terminalRegistry";
 import { collectLeafPanes, useAppStore } from "./store/useAppStore";
+import type { TabItem } from "./types";
 
 const HostModal = lazy(() =>
   import("./components/HostModal").then((m) => ({ default: m.HostModal }))
@@ -39,14 +41,20 @@ const KeyManagerModal = lazy(() =>
 const PasteConfirmModal = lazy(() =>
   import("./components/PasteConfirmModal").then((m) => ({ default: m.PasteConfirmModal }))
 );
+const XftpWorkspace = lazy(() =>
+  import("./components/XftpWorkspace").then((m) => ({ default: m.XftpWorkspace }))
+);
 
 export const App: React.FC = () => {
   const {
     bootstrap,
+    syncActiveBackendSessions,
     sidebarView,
     sidebarWidth,
     setSidebarWidth,
     setCommandPaletteOpen,
+    setSettingsOpen,
+    cycleUiTheme,
     pushTransferEvent,
     markPaneClosed,
     enqueueHostKeyPrompt,
@@ -58,6 +66,7 @@ export const App: React.FC = () => {
     setActiveTab,
     togglePaneLock,
     tabs,
+    sessions,
     activeTabId,
     settings,
     hostModalOpen,
@@ -70,12 +79,63 @@ export const App: React.FC = () => {
     hostKeyPrompt,
   } = useAppStore();
 
+  const isStandaloneXftp = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("mode") === "xftp";
+  }, []);
+  const initialStandaloneSession = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("session") || "";
+  }, []);
+  const [standaloneSessionId, setStandaloneSessionId] = useState(initialStandaloneSession);
+
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
+    void bootstrap().then(() => {
+      if (isStandaloneXftp) {
+        void syncActiveBackendSessions();
+      }
+    });
+  }, [bootstrap, isStandaloneXftp, syncActiveBackendSessions]);
+
+  useEffect(() => {
+    if (!isStandaloneXftp) return;
+    let unsub: (() => void) | undefined;
+    void bridge
+      .subscribeXftpSelectSession((sid) => {
+        if (sid) setStandaloneSessionId(sid);
+        void syncActiveBackendSessions();
+      })
+      .then((fn) => {
+        unsub = fn;
+      });
+    const onFocus = () => {
+      void syncActiveBackendSessions();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      unsub?.();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [isStandaloneXftp, syncActiveBackendSessions]);
+
+  // Suppress WebView2 / Chromium default browser context menu ("Web capture", "Save as", "Print", "Inspect")
+  // outside editable text inputs while keeping native Copy/Cut/Paste inside form fields and custom menus.
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      const editable = target?.closest(
+        'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea:not(.xterm-helper-textarea), [contenteditable="true"]'
+      );
+      if (editable) return;
+      e.preventDefault();
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, []);
 
   // Global event subscriptions (terminal stream, transfer queue, host key verify)
   useEffect(() => {
@@ -258,6 +318,122 @@ export const App: React.FC = () => {
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const isXftpActive = activeTab?.viewMode === "xftp";
+
+  const standaloneTab: TabItem = useMemo(() => {
+    const meta = standaloneSessionId ? sessions[standaloneSessionId] : undefined;
+    return {
+      id: "xftp-standalone",
+      title: meta ? `Xftp · ${meta.label}` : "Xftp · 独立文件传输",
+      colorTag: meta?.colorTag || "#0284C7",
+      kind: meta?.kind || "ssh",
+      protocol: "ssh",
+      viewMode: "xftp",
+      primarySessionId: standaloneSessionId,
+      root: {
+        type: "leaf",
+        paneId: "xftp-standalone-pane",
+        sessionId: standaloneSessionId,
+        kind: meta?.kind || "ssh",
+        title: "Xftp",
+        status: meta?.status || "connected",
+      },
+      activePaneId: "xftp-standalone-pane",
+      maximizedPaneId: null,
+      broadcastMode: false,
+    };
+  }, [standaloneSessionId, sessions]);
+
+  if (isStandaloneXftp) {
+    return (
+      <div
+        ref={rootRef}
+        className="h-screen w-screen flex flex-col bg-[var(--bg-void)] text-[var(--text-primary)] overflow-hidden select-none"
+      >
+        <header
+          data-tauri-drag-region
+          className="h-[38px] shrink-0 flex items-center justify-between bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)]"
+        >
+          <div data-tauri-drag-region className="flex items-center gap-2 px-3 min-w-0">
+            <HardDrive className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <span className="text-[12.5px] font-semibold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
+              ArcShell Xftp
+            </span>
+            <span className="text-[11px] text-[var(--text-muted)] truncate">
+              独立双栏文件传输工作区
+            </span>
+          </div>
+          <div className="flex items-center h-full shrink-0 border-l border-[var(--border-hairline)]">
+            <button
+              type="button"
+              onClick={() => void cycleUiTheme()}
+              className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+              title={`切换界面主题 (当前: ${settings.theme})`}
+            >
+              <SunMoon className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+              title="全局设置与备份迁移"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+            <div className="flex items-center h-full border-l border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => void bridge.minimizeWindow()}
+                className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                title="最小化"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void bridge.toggleMaximizeWindow()}
+                className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                title="最大化 / 还原"
+              >
+                <Square className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void bridge.closeWindow()}
+                className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#EF4444] hover:text-white transition-colors cursor-pointer"
+                title="关闭独立窗口"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          <Suspense fallback={null}>
+            <XftpWorkspace
+              tab={standaloneTab}
+              standalone
+              onSwitchStandaloneSession={setStandaloneSessionId}
+            />
+          </Suspense>
+        </main>
+
+        <StatusBar />
+
+        <Suspense fallback={null}>
+          {settingsOpen && <SettingsModal />}
+          {editorState && <FileEditorModal />}
+          {chmodState && <ChmodModal />}
+          {hostKeyPrompt && <HostKeyModal />}
+        </Suspense>
+        <Toaster
+          position="bottom-right"
+          theme={settings.theme === "light" ? "light" : "dark"}
+          richColors
+        />
+      </div>
+    );
+  }
 
   const handleSidebarResize = (e: React.PointerEvent) => {
     e.preventDefault();

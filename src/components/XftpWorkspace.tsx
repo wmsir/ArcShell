@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   File,
@@ -51,6 +52,8 @@ import type { LocalFsEntry, SftpEntry, TabItem } from "../types";
 
 interface XftpWorkspaceProps {
   tab: TabItem;
+  standalone?: boolean;
+  onSwitchStandaloneSession?: (sessionId: string) => void;
 }
 
 type SortKey = "name" | "size" | "type" | "mtime";
@@ -128,7 +131,11 @@ function formatTimeHmS(tsMs: number): string {
   ).padStart(2, "0")}`;
 }
 
-export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
+export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
+  tab,
+  standalone = false,
+  onSwitchStandaloneSession,
+}) => {
   const {
     sessions,
     hosts,
@@ -137,6 +144,8 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
     connectSavedHost,
     openDemoSession,
     switchXftpTabSession,
+    openXftpWindow,
+    syncActiveBackendSessions,
     openTerminalForSession,
     localDirPath,
     localEntries,
@@ -809,8 +818,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
         (s) => !before.has(s.sessionId)
       );
       if (after) {
-        switchXftpTabSession(tab.id, after.sessionId);
-        useAppStore.getState().setActiveTab(tab.id);
+        if (standalone && onSwitchStandaloneSession) {
+          onSwitchStandaloneSession(after.sessionId);
+        } else {
+          switchXftpTabSession(tab.id, after.sessionId);
+          useAppStore.getState().setActiveTab(tab.id);
+        }
       }
       return;
     }
@@ -822,8 +835,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
       (s) => !before.has(s.sessionId) && s.protocol !== "telnet"
     );
     if (after) {
-      switchXftpTabSession(tab.id, after.sessionId);
-      useAppStore.getState().setActiveTab(tab.id);
+      if (standalone && onSwitchStandaloneSession) {
+        onSwitchStandaloneSession(after.sessionId);
+      } else {
+        switchXftpTabSession(tab.id, after.sessionId);
+        useAppStore.getState().setActiveTab(tab.id);
+      }
     }
   };
 
@@ -984,10 +1001,10 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
   return (
     <div className="flex-1 h-full w-full min-w-0 min-h-0 flex flex-col bg-[var(--bg-void)] select-none">
       {/* Zone 1: Top Xftp Command Bar */}
-      <div className="h-[42px] shrink-0 px-3 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
-            <HardDrive className="w-4 h-4 text-[var(--accent)]" />
+      <div className="min-h-[42px] shrink-0 px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)] whitespace-nowrap shrink-0">
+            <HardDrive className="w-4 h-4 text-[var(--accent)] shrink-0" />
             <span>Xftp 双栏传输</span>
           </div>
 
@@ -998,10 +1015,14 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
               if (v.startsWith("connect:")) {
                 void handleConnectFromXftp(v.slice("connect:".length));
               } else if (v) {
-                switchXftpTabSession(tab.id, v);
+                if (standalone && onSwitchStandaloneSession) {
+                  onSwitchStandaloneSession(v);
+                } else {
+                  switchXftpTabSession(tab.id, v);
+                }
               }
             }}
-            className="h-7 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)] max-w-[240px]"
+            className="h-7 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)] max-w-[240px] min-w-[140px]"
             title="切换已连接的远程 SSH 会话或快捷建立新连接"
           >
             {remoteSessions.length === 0 && (
@@ -1029,54 +1050,78 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
             )}
           </select>
 
-          {activeSession ? (
+          {standalone && (
+            <button
+              type="button"
+              onClick={() => void syncActiveBackendSessions()}
+              className="h-7 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              title="从主窗口同步最新已连接 SSH 会话"
+            >
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              <span>刷新会话</span>
+            </button>
+          )}
+
+          {!standalone && activeSession ? (
             <button
               type="button"
               onClick={() => openTerminalForSession(activeSession.sessionId)}
-              className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11.5px] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+              className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11.5px] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               title="打开该会话的 SSH 命令行终端"
             >
-              <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <Terminal className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
               <span>打开 SSH 终端</span>
             </button>
-          ) : (
+          ) : !activeSession ? (
             <button
               type="button"
               onClick={() => void handleConnectFromXftp("__demo__")}
-              className="h-7 px-2.5 rounded-[5px] bg-[var(--sig-emerald)]/12 border border-[var(--sig-emerald)]/35 text-[var(--sig-emerald)] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+              className="h-7 px-2.5 rounded-[5px] bg-[var(--sig-emerald)]/12 border border-[var(--sig-emerald)]/35 text-[var(--sig-emerald)] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span>启动演示服务器</span>
+            </button>
+          ) : null}
+
+          {!standalone && (
+            <button
+              type="button"
+              onClick={() => void openXftpWindow(sessionId || undefined)}
+              className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title="在新独立窗口中打开 Xftp 文件传输 (共享已连接会话)"
+            >
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <span>独立窗口</span>
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setSyncBrowse((v) => !v)}
-            className={`h-7 px-2.5 rounded-[5px] border text-[11.5px] flex items-center gap-1 cursor-pointer transition-colors ${
+            className={`h-7 px-2.5 rounded-[5px] border text-[11.5px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               syncBrowse
                 ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
                 : "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
             title="同步浏览：切换同级/上级子目录时两端同步进入"
           >
-            <Repeat className="w-3.5 h-3.5" />
+            <Repeat className="w-3.5 h-3.5 shrink-0" />
             <span>同步浏览</span>
           </button>
 
           <button
             type="button"
             onClick={() => setCompareMode((v) => !v)}
-            className={`h-7 px-2.5 rounded-[5px] border text-[11.5px] flex items-center gap-1 cursor-pointer transition-colors ${
+            className={`h-7 px-2.5 rounded-[5px] border text-[11.5px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               compareMode
                 ? "bg-[var(--sig-amber)]/15 border-[var(--sig-amber)] text-[var(--sig-amber)] font-medium"
                 : "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
             title="目录对比：自动高亮仅本地、仅远端、较新与大小不一致文件"
           >
-            <GitCompare className="w-3.5 h-3.5" />
+            <GitCompare className="w-3.5 h-3.5 shrink-0" />
             <span>目录对比</span>
           </button>
 
@@ -1089,7 +1134,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
                   remotePath
                 )
               }
-              className="h-7 px-2 rounded-[5px] bg-[var(--sig-emerald)]/15 border border-[var(--sig-emerald)]/40 text-[var(--sig-emerald)] text-[11px] font-medium cursor-pointer"
+              className="h-7 px-2 rounded-[5px] bg-[var(--sig-emerald)]/15 border border-[var(--sig-emerald)]/40 text-[var(--sig-emerald)] text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
               title="上传本地新增或更新的文件到远端"
             >
               上传差异 ({uploadDiffCandidates.length}) →
@@ -1105,7 +1150,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
                   localDirPath || settings.defaultDownloadDir || "."
                 )
               }
-              className="h-7 px-2 rounded-[5px] bg-[var(--sig-violet)]/15 border border-[var(--sig-violet)]/40 text-[var(--sig-violet)] text-[11px] font-medium cursor-pointer"
+              className="h-7 px-2 rounded-[5px] bg-[var(--sig-violet)]/15 border border-[var(--sig-violet)]/40 text-[var(--sig-violet)] text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
               title="下载远端新增或更新的文件到本地"
             >
               ← 下载差异 ({downloadDiffCandidates.length})
@@ -1115,39 +1160,39 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
           <button
             type="button"
             onClick={() => void updateSettings({ autoFollowCwd: !settings.autoFollowCwd })}
-            className={`h-7 px-2 rounded-[5px] border text-[11px] flex items-center gap-1 cursor-pointer ${
+            className={`h-7 px-2 rounded-[5px] border text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
               settings.autoFollowCwd
                 ? "bg-[var(--sig-emerald)]/12 border-[var(--sig-emerald)]/40 text-[var(--sig-emerald)]"
                 : "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-muted)]"
             }`}
             title="跟随终端 cd 目录联动"
           >
-            <Link2 className="w-3.5 h-3.5" />
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden xl:inline">跟随 CWD</span>
           </button>
 
           <button
             type="button"
             onClick={() => void updateSettings({ sftpShowHidden: !settings.sftpShowHidden })}
-            className={`h-7 px-2 rounded-[5px] border text-[11px] flex items-center gap-1 cursor-pointer ${
+            className={`h-7 px-2 rounded-[5px] border text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
               settings.sftpShowHidden
                 ? "bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]"
                 : "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-muted)]"
             }`}
             title="显示/隐藏点文件 (.*)"
           >
-            {settings.sftpShowHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            {settings.sftpShowHidden ? <Eye className="w-3.5 h-3.5 shrink-0" /> : <EyeOff className="w-3.5 h-3.5 shrink-0" />}
           </button>
 
-          <div className="w-px h-5 bg-[var(--border-hairline)] mx-0.5" />
+          <div className="w-px h-5 bg-[var(--border-hairline)] mx-0.5 shrink-0" />
 
           <button
             type="button"
             disabled={!sessionId || localSelectedPaths.length === 0}
             onClick={handleUploadSelected}
-            className="h-7 px-2.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] disabled:opacity-45 text-[11.5px] font-semibold flex items-center gap-1 hover:brightness-110 cursor-pointer"
+            className="h-7 px-2.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] disabled:opacity-45 text-[11.5px] font-semibold flex items-center gap-1 hover:brightness-110 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Upload className="w-3.5 h-3.5" />
+            <Upload className="w-3.5 h-3.5 shrink-0" />
             <span>上传 →{localSelectedPaths.length > 0 ? ` (${localSelectedPaths.length})` : ""}</span>
           </button>
 
@@ -1155,9 +1200,9 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({ tab }) => {
             type="button"
             disabled={!sessionId || remoteSelectedPaths.length === 0}
             onClick={handleDownloadSelected}
-            className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--accent)] disabled:opacity-45 text-[11.5px] font-semibold text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+            className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:border-[var(--accent)] disabled:opacity-45 text-[11.5px] font-semibold text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+            <Download className="w-3.5 h-3.5 text-[var(--sig-emerald)] shrink-0" />
             <span>← 下载{remoteSelectedPaths.length > 0 ? ` (${remoteSelectedPaths.length})` : ""}</span>
           </button>
         </div>

@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  Archive,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -41,6 +42,7 @@ export const HostSidebar: React.FC = () => {
     importHostsJson,
     openDemoSession,
     openLocalSession,
+    openSettingsTab,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
@@ -176,8 +178,8 @@ export const HostSidebar: React.FC = () => {
       />
 
       {/* Header */}
-      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-1">
-        <span className="text-[12px] font-semibold text-[var(--text-primary)] tracking-wide truncate">
+      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-1.5 min-w-0">
+        <span className="text-[12px] font-semibold text-[var(--text-primary)] tracking-wide truncate min-w-0">
           服务器资产
         </span>
         <div className="flex items-center gap-0.5 shrink-0">
@@ -207,9 +209,17 @@ export const HostSidebar: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => openSettingsTab("backup")}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+            title="导出 SSH 配置 / 全量备份迁移"
+          >
+            <Archive className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => void handleExportHosts()}
             className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="导出主机 JSON 备份 (脱敏)"
+            title="快速导出主机 JSON 备份 (脱敏)"
           >
             <Download className="w-3.5 h-3.5" />
           </button>
@@ -229,8 +239,8 @@ export const HostSidebar: React.FC = () => {
         onSubmit={handleQuickConnect}
         className="p-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 space-y-1.5"
       >
-        <div className="flex items-center gap-1">
-          <div className="relative flex-1">
+        <div className="flex items-center gap-1 min-w-0">
+          <div className="relative flex-1 min-w-0">
             <Zap className="w-3.5 h-3.5 text-[var(--accent)] absolute left-2 top-1/2 -translate-y-1/2" />
             <input
               type="text"

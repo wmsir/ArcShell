@@ -5,6 +5,7 @@ use aes_gcm::{
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rand::RngCore;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -12,6 +13,84 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 const PREFIX: &str = "enc:v1:";
+const PW_PREFIX: &str = "pwenc:v1:";
+const PW_KDF_ROUNDS: usize = 100_000;
+
+fn derive_passphrase_key(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
+    let mut state = [0u8; 32];
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    hasher.update(passphrase.as_bytes());
+    state.copy_from_slice(&hasher.finalize());
+    for _ in 0..PW_KDF_ROUNDS {
+        let mut round = Sha256::new();
+        round.update(&state);
+        round.update(salt);
+        state.copy_from_slice(&round.finalize());
+    }
+    state
+}
+
+pub fn encrypt_with_passphrase(plaintext: &str, passphrase: &str) -> Result<String> {
+    if passphrase.trim().is_empty() {
+        return Err(anyhow!("passphrase cannot be empty"));
+    }
+    let mut salt = [0u8; 16];
+    let mut nonce_bytes = [0u8; 12];
+    OsRng.fill_bytes(&mut salt);
+    OsRng.fill_bytes(&mut nonce_bytes);
+
+    let mut key = derive_passphrase_key(passphrase, &salt);
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|e| anyhow!("cipher init failed: {e}"))?;
+    key.zeroize();
+
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_bytes())
+        .map_err(|e| anyhow!("bundle encrypt failed: {e}"))?;
+
+    let mut payload = Vec::with_capacity(16 + 12 + ciphertext.len());
+    payload.extend_from_slice(&salt);
+    payload.extend_from_slice(&nonce_bytes);
+    payload.extend_from_slice(&ciphertext);
+    Ok(format!("{PW_PREFIX}{}", B64.encode(payload)))
+}
+
+pub fn decrypt_with_passphrase(stored: &str, passphrase: &str) -> Result<String> {
+    if !stored.starts_with(PW_PREFIX) {
+        return Err(anyhow!("unsupported encrypted bundle format"));
+    }
+    if passphrase.trim().is_empty() {
+        return Err(anyhow!("passphrase required to decrypt bundle"));
+    }
+    let raw_b64 = &stored[PW_PREFIX.len()..];
+    let payload = Zeroizing::new(
+        B64.decode(raw_b64)
+            .context("invalid encrypted bundle base64")?,
+    );
+    if payload.len() < 16 + 12 + 16 {
+        return Err(anyhow!("encrypted bundle payload too short"));
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&payload[..16]);
+    let nonce_bytes = &payload[16..28];
+    let ciphertext = &payload[28..];
+
+    let mut key = derive_passphrase_key(passphrase, &salt);
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|e| anyhow!("cipher init failed: {e}"))?;
+    key.zeroize();
+
+    let nonce = Nonce::from_slice(nonce_bytes);
+    let mut plaintext = cipher
+        .decrypt(nonce, ciphertext)
+        .map_err(|_| anyhow!("decryption failed: wrong passphrase or corrupted backup bundle"))?;
+    let out = String::from_utf8(std::mem::take(&mut plaintext))
+        .context("decrypted bundle is not valid utf-8");
+    plaintext.zeroize();
+    out
+}
 
 #[derive(Clone)]
 pub struct VaultCrypto {
@@ -155,5 +234,16 @@ mod tests {
         let last = enc.pop().unwrap();
         enc.push(if last == 'A' { 'B' } else { 'A' });
         assert!(vault.decrypt(&enc).is_err());
+    }
+
+    #[test]
+    fn passphrase_bundle_roundtrip_and_wrong_password_rejected() {
+        let payload = "{\"hosts\":[{\"host\":\"10.0.0.1\",\"password\":\"hunter2\"}]}";
+        let enc = encrypt_with_passphrase(payload, "CorrectHorseBattery!").unwrap();
+        assert!(enc.starts_with(PW_PREFIX));
+        let dec = decrypt_with_passphrase(&enc, "CorrectHorseBattery!").unwrap();
+        assert_eq!(dec, payload);
+        assert!(decrypt_with_passphrase(&enc, "wrong-password").is_err());
+        assert!(decrypt_with_passphrase(&enc, "").is_err());
     }
 }

@@ -320,9 +320,13 @@ impl QuickConnectRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snippet {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub category: String,
+    #[serde(default)]
     pub command: String,
     #[serde(default)]
     pub description: String,
@@ -522,9 +526,13 @@ pub struct ServerMetrics {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HighlightRule {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub pattern: String,
+    #[serde(default = "default_color_tag")]
     pub color: String,
     #[serde(default)]
     pub background: Option<String>,
@@ -594,6 +602,8 @@ pub fn default_highlight_rules() -> Vec<HighlightRule> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    #[serde(default = "default_config_version")]
+    pub config_version: u32,
     #[serde(default = "default_ui_theme")]
     pub theme: String,
     #[serde(default = "default_term_theme")]
@@ -677,6 +687,9 @@ impl Default for McpSettings {
     }
 }
 
+fn default_config_version() -> u32 {
+    1
+}
 fn default_ui_theme() -> String {
     "light".to_string()
 }
@@ -702,6 +715,7 @@ fn default_telemetry_interval() -> u64 {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            config_version: default_config_version(),
             theme: default_ui_theme(),
             terminal_theme: default_term_theme(),
             font_family: default_font_family(),
@@ -732,10 +746,15 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnownHostRecord {
+    #[serde(default)]
     pub host: String,
+    #[serde(default = "default_ssh_port")]
     pub port: u16,
+    #[serde(default)]
     pub algorithm: String,
+    #[serde(default)]
     pub fingerprint: String,
+    #[serde(default)]
     pub trusted_at: i64,
 }
 
@@ -849,6 +868,52 @@ impl Drop for GenerateKeyRequest {
     fn drop(&mut self) {
         zeroize_opt_string(&mut self.passphrase);
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigBundleExportOptions {
+    #[serde(default)]
+    pub include_secrets: bool,
+    #[serde(default)]
+    pub encrypt_passphrase: Option<String>,
+    #[serde(default = "default_true")]
+    pub include_hosts: bool,
+    #[serde(default = "default_true")]
+    pub include_snippets: bool,
+    #[serde(default = "default_true")]
+    pub include_settings: bool,
+    #[serde(default = "default_true")]
+    pub include_known_hosts: bool,
+}
+
+impl Default for ConfigBundleExportOptions {
+    fn default() -> Self {
+        Self {
+            include_secrets: false,
+            encrypt_passphrase: None,
+            include_hosts: true,
+            include_snippets: true,
+            include_settings: true,
+            include_known_hosts: true,
+        }
+    }
+}
+
+impl Drop for ConfigBundleExportOptions {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.encrypt_passphrase);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigBundleImportResult {
+    pub hosts_imported: usize,
+    pub snippets_imported: usize,
+    pub known_hosts_imported: usize,
+    pub settings_updated: bool,
+    pub merge: bool,
 }
 
 #[cfg(test)]

@@ -5,6 +5,8 @@ import { DEFAULT_HIGHLIGHT_RULES } from "../lib/highlightEngine";
 import { disposePaneTerminal } from "../lib/terminalRegistry";
 import type {
   AppSettings,
+  ConfigBundleExportOptions,
+  ConfigBundleImportResult,
   CreateTunnelRequest,
   HostInput,
   HostKeyPromptEvent,
@@ -210,7 +212,7 @@ interface AppState {
   // MCP (Model Context Protocol) state
   mcpStatus: McpServerStatus | null;
   mcpAuditLogs: McpAuditEntry[];
-  settingsInitialTab: "general" | "highlight" | "security" | "mcp";
+  settingsInitialTab: "general" | "highlight" | "security" | "backup" | "mcp";
 
   // Xshell v0.3.0 UX states
   commandHistory: string[];
@@ -308,15 +310,25 @@ interface AppState {
   pushXftpLog: (entry: Omit<XftpLogEntry, "id" | "timestampMs">) => void;
   clearXftpLogs: () => void;
   openXftpTab: (sessionId?: string) => void;
+  openXftpWindow: (sessionId?: string) => Promise<void>;
+  syncActiveBackendSessions: () => Promise<void>;
   switchXftpTabSession: (tabId: string, sessionId: string) => void;
   openTerminalForSession: (sessionId: string) => void;
+  exportSshConfig: (opts?: { hostIds?: string[]; sessionId?: string; includeNotes?: boolean }) => Promise<string>;
+  exportXshellXsh: (hostId: string) => Promise<string>;
+  exportConfigBundle: (opts?: ConfigBundleExportOptions) => Promise<string>;
+  importConfigBundle: (
+    rawJson: string,
+    passphrase?: string,
+    merge?: boolean
+  ) => Promise<ConfigBundleImportResult>;
   bumpSftpRefresh: () => void;
   setSftpTargetPath: (sessionId: string, path: string) => void;
   refreshMcpState: () => Promise<void>;
   pushMcpAudit: (entry: McpAuditEntry) => void;
   clearMcpAuditLogs: () => Promise<void>;
   regenerateMcpToken: () => Promise<void>;
-  openSettingsTab: (tab: "general" | "highlight" | "security" | "mcp") => void;
+  openSettingsTab: (tab: "general" | "highlight" | "security" | "backup" | "mcp") => void;
 
   // Modal controls
   openHostModal: (host?: HostPublicView | null) => void;
@@ -1588,6 +1600,70 @@ export const useAppStore = create<AppState>((set, get) => ({
       tabs: [...s.tabs, tab],
       activeTabId: tabId,
     }));
+  },
+
+  openXftpWindow: async (sessionId) => {
+    try {
+      await bridge.openXftpWindow(sessionId);
+    } catch (err) {
+      toast.error(`打开独立 Xftp 窗口失败: ${String(err)}`);
+    }
+  },
+
+  syncActiveBackendSessions: async () => {
+    try {
+      const list = await bridge.listActiveSshSessions();
+      if (list.length === 0) return;
+      set((s) => {
+        const nextSessions = { ...s.sessions };
+        for (const item of list) {
+          const prev = nextSessions[item.sessionId];
+          nextSessions[item.sessionId] = {
+            sessionId: item.sessionId,
+            kind: "ssh",
+            protocol: "ssh",
+            label: prev?.label || item.hostLabel,
+            hostLabel: `${item.username}@${item.host}:${item.port}`,
+            hostId: prev?.hostId,
+            colorTag: prev?.colorTag || "#38BDF8",
+            homeDir: item.homeDir || prev?.homeDir || "/",
+            status: "connected",
+          };
+        }
+        return { sessions: nextSessions };
+      });
+    } catch {
+      // ignore in demo/browser mode
+    }
+  },
+
+  exportSshConfig: async (opts) => bridge.exportSshConfig(opts),
+  exportXshellXsh: async (hostId) => bridge.exportXshellXsh(hostId),
+  exportConfigBundle: async (opts) => bridge.exportConfigBundle(opts),
+  importConfigBundle: async (rawJson, passphrase, merge = true) => {
+    const res = await bridge.importConfigBundle(rawJson, passphrase, merge);
+    const [hosts, snippets, fetchedSettings, knownHosts] = await Promise.all([
+      bridge.listHosts(),
+      bridge.listSnippets(),
+      bridge.getSettings(),
+      bridge.listKnownHosts().catch(() => []),
+    ]);
+    const settings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...fetchedSettings,
+      mcp: {
+        ...DEFAULT_WEB_MCP_SETTINGS,
+        ...(fetchedSettings.mcp ?? {}),
+      },
+      highlightRules:
+        Array.isArray(fetchedSettings.highlightRules) && fetchedSettings.highlightRules.length > 0
+          ? fetchedSettings.highlightRules
+          : DEFAULT_HIGHLIGHT_RULES,
+    };
+    document.documentElement.setAttribute("data-theme", settings.theme || "light");
+    set({ hosts, snippets, settings, knownHosts });
+    await get().refreshMcpState();
+    return res;
   },
 
   switchXftpTabSession: (tabId, sessionId) => {

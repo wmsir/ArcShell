@@ -8,7 +8,7 @@
 
 :root,
 [data-theme="light"] {
-  --bg-void: #F1F5F9;
+  --bg-void: #EEF2F6;
   --bg-surface: #FFFFFF;
   --bg-elevated: #F8FAFC;
   --bg-hover: #E2E8F0;
@@ -24,6 +24,8 @@
   --sig-amber: #D97706;
   --sig-crimson: #DC2626;
   --sig-violet: #7C3AED;
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-popover: 0 12px 28px -4px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
 }
 
 [data-theme="obsidian"] {
@@ -43,6 +45,8 @@
   --sig-amber: #F59E0B;
   --sig-crimson: #EF4444;
   --sig-violet: #A78BFA;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-popover: 0 14px 32px rgba(0, 0, 0, 0.48);
 }
 
 [data-theme="amber"] {
@@ -62,6 +66,8 @@
   --sig-amber: #FBBF24;
   --sig-crimson: #F87171;
   --sig-violet: #C084FC;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 14px 32px rgba(0, 0, 0, 0.55);
 }
 
 * {
@@ -122,7 +128,7 @@ body,
 
 /* Interactive splitter gutter */
 .split-gutter-h {
-  width: 4px;
+  width: 3px;
   cursor: col-resize;
   background: var(--border-hairline);
   transition: background-color 120ms ease;
@@ -133,7 +139,7 @@ body,
 }
 
 .split-gutter-v {
-  height: 4px;
+  height: 3px;
   cursor: row-resize;
   background: var(--border-hairline);
   transition: background-color 120ms ease;

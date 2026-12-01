@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, Cable, Code2, Cpu, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
+import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 
@@ -19,6 +19,7 @@ export const CommandPalette: React.FC = () => {
     setSidebarView,
     setKeyManagerOpen,
     openXftpTab,
+    openXftpWindow,
     openSettingsTab,
     togglePaneLock,
     updateSettings,
@@ -53,6 +54,22 @@ export const CommandPalette: React.FC = () => {
       subtitle: "本地与远程大表格对比、同步浏览、多选拖拽与传输队列管理",
       icon: <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />,
       run: () => openXftpTab(),
+    });
+    list.push({
+      id: "act-xftp-window",
+      kind: "File",
+      title: "在独立窗口打开 Xftp 文件传输",
+      subtitle: "将 Xftp 双栏传输作为独立桌面窗口打开并共享实时 SSH 会话",
+      icon: <ExternalLink className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => void openXftpWindow(),
+    });
+    list.push({
+      id: "act-backup-export",
+      kind: "Backup",
+      title: "导出 SSH 配置 / 全量备份迁移",
+      subtitle: "导出 OpenSSH ssh_config、Xshell .xsh 或 AES-256-GCM 加密迁移包",
+      icon: <Archive className="w-4 h-4 text-[var(--sig-emerald)]" />,
+      run: () => openSettingsTab("backup"),
     });
     list.push({
       id: "act-mcp",
@@ -190,6 +207,7 @@ export const CommandPalette: React.FC = () => {
     setSidebarView,
     setKeyManagerOpen,
     openXftpTab,
+    openXftpWindow,
     openSettingsTab,
     togglePaneLock,
     updateSettings,

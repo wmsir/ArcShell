@@ -5,6 +5,8 @@ import {
   CopyPlus,
   Cpu,
   Edit3,
+  ExternalLink,
+  FileCode2,
   Minus,
   Plus,
   Radio,
@@ -18,6 +20,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 
@@ -37,6 +40,8 @@ export const TitleBar: React.FC = () => {
     openDemoSession,
     openLocalSession,
     openXftpTab,
+    openXftpWindow,
+    exportSshConfig,
     openHostModal,
     setCommandPaletteOpen,
     setSettingsOpen,
@@ -61,7 +66,7 @@ export const TitleBar: React.FC = () => {
   return (
     <header
       data-tauri-drag-region
-      className="h-[38px] shrink-0 flex items-center bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] select-none"
+      className="h-[38px] shrink-0 flex items-center bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)] select-none"
     >
       {/* Brand mark */}
       <div
@@ -210,37 +215,37 @@ export const TitleBar: React.FC = () => {
           <button
             type="button"
             onClick={() => openHostModal(null)}
-            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="新建 SSH / Telnet 主机连接 (Alt+N)"
           >
-            <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <Plus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
             <span className="hidden md:inline">新建主机</span>
           </button>
           <button
             type="button"
             onClick={openLocalSession}
-            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="打开本地终端 (PowerShell / Bash)"
           >
-            <Terminal className="w-3 h-3" />
+            <Terminal className="w-3 h-3 shrink-0" />
             <span className="hidden lg:inline">本地终端</span>
           </button>
           <button
             type="button"
             onClick={() => openDemoSession()}
-            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 bg-[var(--sig-emerald)]/12 text-[var(--sig-emerald)] hover:bg-[var(--sig-emerald)]/22 border border-[var(--sig-emerald)]/30 transition-colors cursor-pointer"
+            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 bg-[var(--sig-emerald)]/12 text-[var(--sig-emerald)] hover:bg-[var(--sig-emerald)]/22 border border-[var(--sig-emerald)]/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="一键启动交互式演示服务器 (终端 + SFTP + 监控)"
           >
-            <Sparkles className="w-3 h-3" />
+            <Sparkles className="w-3 h-3 shrink-0" />
             <span>Demo</span>
           </button>
           <button
             type="button"
             onClick={() => openXftpTab()}
-            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 border border-[var(--accent)]/30 transition-colors cursor-pointer"
+            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 border border-[var(--accent)]/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="打开 Xftp 全屏双栏文件传输工作区 (Alt+F)"
           >
-            <ArrowLeftRight className="w-3 h-3" />
+            <ArrowLeftRight className="w-3 h-3 shrink-0" />
             <span className="hidden md:inline">Xftp 传输</span>
           </button>
         </div>
@@ -298,20 +303,43 @@ export const TitleBar: React.FC = () => {
       {tabMenu && menuTab && (
         <div
           style={{
-            left: Math.min(tabMenu.x, window.innerWidth - 205),
-            top: Math.min(tabMenu.y, window.innerHeight - 250),
+            left: Math.min(tabMenu.x, window.innerWidth - 215),
+            top: Math.min(tabMenu.y, window.innerHeight - 295),
           }}
-          className="fixed z-50 w-[195px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl text-[12px]"
+          className="fixed z-50 w-[205px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-[var(--shadow-popover)] text-[12px]"
         >
           {menuTab.viewMode !== "xftp" && menuTab.kind !== "local" && menuTab.protocol !== "telnet" && (
-            <button
-              type="button"
-              onClick={() => openXftpTab(menuTab.primarySessionId)}
-              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer text-left"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>打开 Xftp 文件传输</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => openXftpTab(menuTab.primarySessionId)}
+                className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer text-left"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                <span>打开 Xftp 文件传输</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void openXftpWindow(menuTab.primarySessionId)}
+                className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span>在独立窗口打开 Xftp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void exportSshConfig({ sessionId: menuTab.primarySessionId })
+                    .then((txt) => bridge.copyText(txt))
+                    .then(() => toast.success("已复制当前会话 OpenSSH 配置到剪贴板"))
+                    .catch((err) => toast.error(`导出失败: ${String(err)}`));
+                }}
+                className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+              >
+                <FileCode2 className="w-3.5 h-3.5 text-[var(--sig-emerald)] shrink-0" />
+                <span>导出当前会话 SSH 配置</span>
+              </button>
+            </>
           )}
           <button
             type="button"

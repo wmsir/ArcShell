@@ -111,13 +111,13 @@ export const SnippetsPanel: React.FC = () => {
       <aside className="w-[272px] shrink-0 bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] flex flex-col select-none">
         {/* Header */}
         <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <Code2 className="w-4 h-4 text-[var(--accent)]" />
-            <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Code2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
               命令片段 Snippets
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <input
               ref={importInputRef}
               type="file"

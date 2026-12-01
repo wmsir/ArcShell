@@ -122,17 +122,17 @@ export const TunnelsPanel: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-[var(--bg-surface)] select-none">
       {/* Header */}
-      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <Cable className="w-4 h-4 text-[var(--accent)]" />
-          <span className="text-[12px] font-semibold text-[var(--text-primary)] tracking-wide">
+      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Cable className="w-4 h-4 text-[var(--accent)] shrink-0" />
+          <span className="text-[12px] font-semibold text-[var(--text-primary)] tracking-wide truncate">
             SSH 隧道转发 (-L / -R / -D)
           </span>
         </div>
         <button
           type="button"
           onClick={() => void refreshTunnels(null)}
-          className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
           title="刷新隧道列表"
         >
           <RefreshCw className="w-3.5 h-3.5" />

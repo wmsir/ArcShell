@@ -3,15 +3,17 @@ mod local_shell;
 use arcshell_core::mcp::{McpAuditCallback, McpEngine};
 use arcshell_core::mcp_http::McpServerController;
 use arcshell_core::models::{
-    AppSettings, ConnectResult, CreateTunnelRequest, ExecResult, GenerateKeyRequest, HostInput,
-    HostPublicView, KnownHostRecord, LocalFsEntry, LocalRootItem, McpAuditEntry, McpServerStatus,
+    ActiveSessionSummary, AppSettings, ConfigBundleExportOptions, ConfigBundleImportResult,
+    ConnectResult, CreateTunnelRequest, ExecResult, GenerateKeyRequest, HostInput, HostPublicView,
+    KnownHostRecord, LocalFsEntry, LocalRootItem, McpAuditEntry, McpServerStatus,
     QuickConnectRequest, ServerMetrics, SftpEntry, Snippet, SshKeyInfo, TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
 use arcshell_core::storage::{
     list_local_dir, list_local_roots, local_create_dir, local_delete as core_local_delete,
-    local_rename as core_local_rename, save_text_atomic,
+    local_rename as core_local_rename, render_ssh_config_for_ad_hoc, resolve_data_dir,
+    save_text_atomic,
 };
 use arcshell_core::tunnel::TunnelUpdateCallback;
 use arcshell_core::ArcShellCore;
@@ -20,7 +22,8 @@ use local_shell::LocalShellManager;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub core: Arc<ArcShellCore>,
@@ -790,6 +793,167 @@ async fn mcp_list_tools() -> Result<Vec<serde_json::Value>, String> {
 }
 
 #[tauri::command]
+async fn get_data_dir(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(state
+        .core
+        .storage
+        .data_dir()
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string())
+}
+
+#[tauri::command]
+async fn open_data_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state
+        .core
+        .storage
+        .data_dir()
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
+    app.opener()
+        .open_path(&dir, None::<&str>)
+        .map_err(|e| format!("failed opening config directory: {e}"))
+}
+
+#[tauri::command]
+async fn list_active_ssh_sessions(
+    state: State<'_, AppState>,
+) -> Result<Vec<ActiveSessionSummary>, String> {
+    Ok(state.core.ssh.list_active_sessions().await)
+}
+
+fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[tauri::command]
+async fn open_xftp_window(
+    app: AppHandle,
+    session_id: Option<String>,
+) -> Result<String, String> {
+    let label = "xftp-main".to_string();
+    let clean_sid = session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if let Some(existing) = app.get_webview_window(&label) {
+        if let Some(ref sid) = clean_sid {
+            let _ = existing.emit("xftp-select-session", sid.clone());
+        }
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(label);
+    }
+
+    let url_str = match clean_sid {
+        Some(ref sid) => format!("index.html?mode=xftp&session={}", encode_query_component(sid)),
+        None => "index.html?mode=xftp".to_string(),
+    };
+
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url_str.into()))
+        .title("ArcShell Xftp 文件传输")
+        .inner_size(1200.0, 760.0)
+        .min_inner_size(840.0, 560.0)
+        .decorations(false)
+        .resizable(true)
+        .center()
+        .build()
+        .map_err(|e| format!("failed creating Xftp window: {e}"))?;
+
+    Ok(label)
+}
+
+#[tauri::command]
+async fn export_ssh_config(
+    state: State<'_, AppState>,
+    host_ids: Option<Vec<String>>,
+    session_id: Option<String>,
+    include_notes: Option<bool>,
+) -> Result<String, String> {
+    let notes = include_notes.unwrap_or(true);
+    if let Some(sid) = session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let active = state.core.ssh.list_active_sessions().await;
+        if let Some(sess) = active.into_iter().find(|s| s.session_id == sid) {
+            let saved_hosts = state.core.storage.list_hosts().await;
+            if let Some(matched) = saved_hosts.iter().find(|h| {
+                h.host == sess.host && h.port == sess.port && h.username == sess.username
+            }) {
+                return state
+                    .core
+                    .storage
+                    .export_ssh_config(Some(vec![matched.id.clone()]), notes)
+                    .await
+                    .map_err(map_err);
+            }
+            return Ok(render_ssh_config_for_ad_hoc(
+                &sess.host_label,
+                &sess.host,
+                sess.port,
+                &sess.username,
+                None,
+            ));
+        }
+    }
+    state
+        .core
+        .storage
+        .export_ssh_config(host_ids, notes)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn export_xshell_xsh(state: State<'_, AppState>, host_id: String) -> Result<String, String> {
+    state
+        .core
+        .storage
+        .export_xshell_xsh(&host_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn export_config_bundle(
+    state: State<'_, AppState>,
+    options: Option<ConfigBundleExportOptions>,
+) -> Result<String, String> {
+    state
+        .core
+        .storage
+        .export_config_bundle(options.unwrap_or_default())
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn import_config_bundle(
+    state: State<'_, AppState>,
+    raw_json: String,
+    passphrase: Option<String>,
+    merge: Option<bool>,
+) -> Result<ConfigBundleImportResult, String> {
+    state
+        .core
+        .storage
+        .import_config_bundle(&raw_json, passphrase.as_deref(), merge.unwrap_or(true))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn mcp_test_ping(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let init = state
         .mcp
@@ -830,14 +994,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| {
-                    dirs::data_local_dir()
-                        .unwrap_or_else(|| std::path::PathBuf::from("."))
-                        .join("ArcShell")
-                });
+            let data_dir = resolve_data_dir(app.path().app_data_dir().ok());
             let core = Arc::new(
                 ArcShellCore::new(data_dir).expect("failed initializing ArcShellCore storage"),
             );
@@ -935,6 +1092,14 @@ pub fn run() {
             mcp_clear_audit_log,
             mcp_list_tools,
             mcp_test_ping,
+            get_data_dir,
+            open_data_dir,
+            list_active_ssh_sessions,
+            open_xftp_window,
+            export_ssh_config,
+            export_xshell_xsh,
+            export_config_bundle,
+            import_config_bundle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ArcShell");

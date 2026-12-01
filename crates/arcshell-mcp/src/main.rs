@@ -59,20 +59,7 @@ fn parse_args() -> Result<CliOptions> {
 }
 
 fn resolve_default_data_dir() -> PathBuf {
-    let candidates = [
-        dirs::data_dir().map(|p| p.join("com.arcshell.workbench")),
-        dirs::data_local_dir().map(|p| p.join("com.arcshell.workbench")),
-        dirs::data_local_dir().map(|p| p.join("ArcShell")),
-    ];
-    for c in candidates.iter().flatten() {
-        if c.join("mcp-runtime.json").exists() || c.join("settings.json").exists() {
-            return c.clone();
-        }
-    }
-    dirs::data_dir()
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("com.arcshell.workbench")
+    arcshell_core::storage::resolve_data_dir(None)
 }
 
 fn parse_http_url(url: &str) -> Result<(String, String)> {

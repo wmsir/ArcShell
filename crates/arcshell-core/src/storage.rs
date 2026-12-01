@@ -1,18 +1,165 @@
-use crate::crypto::VaultCrypto;
+use crate::crypto::{decrypt_with_passphrase, encrypt_with_passphrase, VaultCrypto};
 use crate::models::{
-    AppSettings, AuthType, HostConfig, HostInput, HostProtocol, HostPublicView, KnownHostRecord,
-    LocalFsEntry, LocalRootItem, Snippet,
+    AppSettings, AuthType, ConfigBundleExportOptions, ConfigBundleImportResult, HostConfig,
+    HostInput, HostProtocol, HostPublicView, KnownHostRecord, LocalFsEntry, LocalRootItem,
+    Snippet, TunnelKind,
 };
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use rand::RngCore;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 use zeroize::Zeroize;
+
+pub const PORTABLE_CONFIG_DIR_NAME: &str = "config";
+
+fn is_inside_macos_app_bundle(dir: &Path) -> bool {
+    let parts: Vec<String> = dir
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect();
+    parts
+        .windows(2)
+        .any(|w| w[0].eq_ignore_ascii_case("Contents") && w[1].eq_ignore_ascii_case("MacOS"))
+}
+
+fn dir_is_writable_or_creatable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".arcshell_probe_{}", Uuid::new_v4()));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(f) => {
+            drop(f);
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn migrate_legacy_configs_if_needed(sources: &[PathBuf], target: &Path) {
+    let core_files = [
+        ".vault.key",
+        "hosts.json",
+        "snippets.json",
+        "known_hosts.json",
+        "settings.json",
+        "mcp_audit.jsonl",
+    ];
+    let norm_target = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    for src in sources {
+        if !src.is_dir() {
+            continue;
+        }
+        let norm_src = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+        if norm_src == norm_target {
+            continue;
+        }
+        let has_legacy_state = ["hosts.json", "settings.json", "snippets.json", "known_hosts.json"]
+            .iter()
+            .any(|name| src.join(name).is_file());
+        if !has_legacy_state {
+            continue;
+        }
+        let _ = fs::create_dir_all(target);
+        for file in core_files {
+            let src_file = src.join(file);
+            let dst_file = target.join(file);
+            if src_file.is_file() && !dst_file.exists() {
+                let _ = fs::copy(&src_file, &dst_file);
+            }
+        }
+        let src_keys = src.join("ssh_keys");
+        if src_keys.is_dir() {
+            let dst_keys = target.join("ssh_keys");
+            if fs::create_dir_all(&dst_keys).is_ok() {
+                if let Ok(entries) = fs::read_dir(&src_keys) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            if let Some(fname) = p.file_name() {
+                                let dst_key = dst_keys.join(fname);
+                                if !dst_key.exists() {
+                                    let _ = fs::copy(&p, &dst_key);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn resolve_data_dir_with(exe_dir: Option<&Path>, fallback_app_data: Option<PathBuf>) -> PathBuf {
+    let mut legacy_sources = Vec::new();
+    if let Some(ed) = exe_dir {
+        legacy_sources.push(ed.to_path_buf());
+    }
+    if let Some(ref fb) = fallback_app_data {
+        legacy_sources.push(fb.clone());
+    }
+    resolve_data_dir_internal(exe_dir, fallback_app_data, &legacy_sources)
+}
+
+pub fn resolve_data_dir(fallback_app_data: Option<PathBuf>) -> PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let mut legacy_sources = Vec::new();
+    if let Some(ref ed) = exe_dir {
+        legacy_sources.push(ed.clone());
+    }
+    if let Some(ref fb) = fallback_app_data {
+        legacy_sources.push(fb.clone());
+    }
+    if let Some(d) = dirs::data_dir() {
+        legacy_sources.push(d.join("com.arcshell.workbench"));
+    }
+    if let Some(d) = dirs::data_local_dir() {
+        legacy_sources.push(d.join("com.arcshell.workbench"));
+        legacy_sources.push(d.join("ArcShell"));
+    }
+    resolve_data_dir_internal(exe_dir.as_deref(), fallback_app_data, &legacy_sources)
+}
+
+fn resolve_data_dir_internal(
+    exe_dir: Option<&Path>,
+    fallback_app_data: Option<PathBuf>,
+    legacy_sources: &[PathBuf],
+) -> PathBuf {
+    let target = if let Some(ed) = exe_dir {
+        if !is_inside_macos_app_bundle(ed) {
+            let portable = ed.join(PORTABLE_CONFIG_DIR_NAME);
+            if dir_is_writable_or_creatable(&portable) {
+                Some(portable)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+    .or(fallback_app_data)
+    .or_else(|| dirs::data_dir().map(|p| p.join("com.arcshell.workbench")))
+    .or_else(|| dirs::data_local_dir().map(|p| p.join("ArcShell")))
+    .unwrap_or_else(|| PathBuf::from(PORTABLE_CONFIG_DIR_NAME));
+
+    migrate_legacy_configs_if_needed(legacy_sources, &target);
+    target
+}
 
 pub struct StorageManager {
     data_dir: PathBuf,
@@ -588,6 +735,422 @@ impl StorageManager {
         save_json(&self.data_dir.join("hosts.json"), &*guard)?;
         Ok(guard.iter().map(|h| self.to_public_view(h)).collect())
     }
+
+    pub async fn export_ssh_config(
+        &self,
+        host_ids: Option<Vec<String>>,
+        include_notes: bool,
+    ) -> Result<String> {
+        let guard = self.hosts.read().await;
+        let id_to_host: HashMap<&str, &HostConfig> =
+            guard.iter().map(|h| (h.id.as_str(), h)).collect();
+        let selected: Vec<&HostConfig> = match host_ids {
+            Some(ids) if !ids.is_empty() => {
+                let wanted: HashSet<String> = ids.into_iter().collect();
+                guard.iter().filter(|h| wanted.contains(&h.id)).collect()
+            }
+            _ => guard.iter().collect(),
+        };
+
+        let mut out = String::from("# Exported by ArcShell SSH Workbench\n\n");
+        for h in selected {
+            if h.protocol == HostProtocol::Telnet {
+                out.push_str(&format!(
+                    "# Skipped Telnet session: {} ({}:{})\n\n",
+                    h.name, h.host, h.port
+                ));
+                continue;
+            }
+            let alias = sanitize_ssh_alias(&h.name, &h.host);
+            if include_notes {
+                out.push_str(&format!("# {} [{}]\n", h.name, h.group));
+                if let Some(notes) = &h.notes {
+                    let trimmed = notes.trim();
+                    if !trimmed.is_empty() {
+                        for line in trimmed.lines() {
+                            out.push_str(&format!("# {line}\n"));
+                        }
+                    }
+                }
+            }
+            out.push_str(&format!("Host {alias}\n"));
+            out.push_str(&format!("    HostName {}\n", h.host));
+            if h.port != 22 {
+                out.push_str(&format!("    Port {}\n", h.port));
+            }
+            if !h.username.trim().is_empty() {
+                out.push_str(&format!("    User {}\n", h.username.trim()));
+            }
+            if let Some(key_path) = &h.private_key_path {
+                let trimmed = key_path.trim();
+                if !trimmed.is_empty() {
+                    out.push_str(&format!("    IdentityFile {}\n", format_ssh_path(trimmed)));
+                    out.push_str("    IdentitiesOnly yes\n");
+                }
+            }
+            if h.keepalive_sec > 0 {
+                out.push_str(&format!("    ServerAliveInterval {}\n", h.keepalive_sec));
+            }
+            if let Some(jump_id) = &h.jump_host_id {
+                if let Some(jump) = id_to_host.get(jump_id.as_str()) {
+                    let jump_alias = sanitize_ssh_alias(&jump.name, &jump.host);
+                    out.push_str(&format!("    ProxyJump {jump_alias}\n"));
+                }
+            }
+            for t in h.auto_tunnels.iter().filter(|t| t.enabled) {
+                match t.kind {
+                    TunnelKind::Local => {
+                        out.push_str(&format!(
+                            "    LocalForward {}:{} {}:{}\n",
+                            t.local_host, t.local_port, t.remote_host, t.remote_port
+                        ));
+                    }
+                    TunnelKind::Remote => {
+                        out.push_str(&format!(
+                            "    RemoteForward {} {}:{}\n",
+                            t.remote_port, t.local_host, t.local_port
+                        ));
+                    }
+                    TunnelKind::Dynamic => {
+                        out.push_str(&format!(
+                            "    DynamicForward {}:{}\n",
+                            t.local_host, t.local_port
+                        ));
+                    }
+                }
+            }
+            out.push('\n');
+        }
+        Ok(out)
+    }
+
+    pub async fn export_xshell_xsh(&self, host_id: &str) -> Result<String> {
+        let guard = self.hosts.read().await;
+        let h = guard
+            .iter()
+            .find(|item| item.id == host_id)
+            .ok_or_else(|| anyhow!("host not found: {host_id}"))?;
+
+        let protocol = match h.protocol {
+            HostProtocol::Ssh => "SSH",
+            HostProtocol::Telnet => "TELNET",
+        };
+        let auth_method = match h.auth_type {
+            AuthType::Password => "Password",
+            AuthType::PrivateKey => "Public Key",
+        };
+        let desc = h.notes.as_deref().unwrap_or("").replace('\n', " ");
+        let mut ini = String::new();
+        ini.push_str("[SessionInfo]\nVersion=7.0\n\n");
+        ini.push_str("[CONNECTION]\n");
+        ini.push_str(&format!("Host={}\n", h.host));
+        ini.push_str(&format!("Port={}\n", h.port));
+        ini.push_str(&format!("Protocol={protocol}\n"));
+        ini.push_str(&format!("Description={desc}\n"));
+        ini.push_str(&format!("KeepAliveInterval={}\n\n", h.keepalive_sec));
+        ini.push_str("[CONNECTION:AUTHENTICATION]\n");
+        ini.push_str(&format!("UserName={}\n", h.username));
+        ini.push_str(&format!("Method={auth_method}\n"));
+        if let Some(key_path) = &h.private_key_path {
+            if !key_path.trim().is_empty() {
+                ini.push_str(&format!("UserKey={}\n", key_path.trim()));
+            }
+        }
+        ini.push_str("\n[TERMINAL]\n");
+        ini.push_str(&format!(
+            "Type={}\n",
+            h.term_type.as_deref().unwrap_or("xterm-256color")
+        ));
+        Ok(ini)
+    }
+
+    pub async fn export_config_bundle(&self, opts: ConfigBundleExportOptions) -> Result<String> {
+        let passphrase = opts
+            .encrypt_passphrase
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let reveal_secrets = opts.include_secrets || passphrase.is_some();
+
+        let hosts = if opts.include_hosts {
+            let guard = self.hosts.read().await;
+            let mut out = Vec::with_capacity(guard.len());
+            for h in guard.iter() {
+                if reveal_secrets {
+                    out.push(self.decrypt_host(h.clone())?);
+                } else {
+                    let mut sanitized = h.clone();
+                    sanitized.password = None;
+                    sanitized.private_key_pem = None;
+                    sanitized.passphrase = None;
+                    if let Some(proxy) = &sanitized.proxy_url {
+                        if let Ok(dec) = self.vault.decrypt(proxy) {
+                            sanitized.proxy_url = redact_proxy_credentials(&dec);
+                        } else {
+                            sanitized.proxy_url = redact_proxy_credentials(proxy);
+                        }
+                    }
+                    out.push(sanitized);
+                }
+            }
+            Some(out)
+        } else {
+            None
+        };
+
+        let snippets = if opts.include_snippets {
+            Some(self.snippets.read().await.clone())
+        } else {
+            None
+        };
+
+        let settings = if opts.include_settings {
+            let mut s = self.settings.read().await.clone();
+            if !reveal_secrets {
+                s.mcp.auth_token = String::new();
+            }
+            Some(s)
+        } else {
+            None
+        };
+
+        let known_hosts = if opts.include_known_hosts {
+            Some(self.known_hosts.read().await.clone())
+        } else {
+            None
+        };
+
+        let payload = ConfigBundlePayload {
+            hosts,
+            snippets,
+            settings,
+            known_hosts,
+        };
+
+        let envelope = if let Some(pp) = passphrase {
+            let mut raw = serde_json::to_string(&payload)?;
+            let encrypted_payload = encrypt_with_passphrase(&raw, &pp)?;
+            raw.zeroize();
+            ConfigBundleEnvelope {
+                format: BUNDLE_FORMAT_ID.to_string(),
+                version: 1,
+                config_version: 1,
+                exported_at: Utc::now().timestamp(),
+                encrypted: true,
+                includes_secrets: true,
+                encrypted_payload: Some(encrypted_payload),
+                payload: None,
+            }
+        } else {
+            ConfigBundleEnvelope {
+                format: BUNDLE_FORMAT_ID.to_string(),
+                version: 1,
+                config_version: 1,
+                exported_at: Utc::now().timestamp(),
+                encrypted: false,
+                includes_secrets: reveal_secrets,
+                encrypted_payload: None,
+                payload: Some(payload),
+            }
+        };
+
+        Ok(serde_json::to_string_pretty(&envelope)?)
+    }
+
+    pub async fn import_config_bundle(
+        &self,
+        raw_json: &str,
+        passphrase: Option<&str>,
+        merge: bool,
+    ) -> Result<ConfigBundleImportResult> {
+        let trimmed = raw_json.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow!("import content is empty"));
+        }
+
+        // Backward compatibility: allow importing a raw hosts.json array directly
+        if trimmed.starts_with('[') {
+            let hosts = self.import_hosts_json(trimmed, merge).await?;
+            return Ok(ConfigBundleImportResult {
+                hosts_imported: hosts.len(),
+                snippets_imported: 0,
+                known_hosts_imported: 0,
+                settings_updated: false,
+                merge,
+            });
+        }
+
+        let env: ConfigBundleEnvelope = serde_json::from_str(trimmed)
+            .context("invalid ArcShell config bundle JSON")?;
+        if env.format != BUNDLE_FORMAT_ID {
+            return Err(anyhow!("unsupported config bundle format: {}", env.format));
+        }
+
+        let payload = if env.encrypted {
+            let cipher_str = env
+                .encrypted_payload
+                .as_deref()
+                .ok_or_else(|| anyhow!("encrypted bundle is missing encryptedPayload"))?;
+            let pp = passphrase
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| anyhow!("passphrase required to decrypt backup bundle"))?;
+            let mut plain = decrypt_with_passphrase(cipher_str, pp)?;
+            let parsed: ConfigBundlePayload = serde_json::from_str(&plain)
+                .context("failed parsing decrypted backup bundle payload")?;
+            plain.zeroize();
+            parsed
+        } else {
+            env.payload
+                .ok_or_else(|| anyhow!("bundle is missing payload"))?
+        };
+
+        let mut hosts_imported = 0usize;
+        if let Some(hosts) = payload.hosts {
+            let count = hosts.len();
+            let mut json = serde_json::to_string(&hosts)?;
+            let _ = self.import_hosts_json(&json, merge).await?;
+            json.zeroize();
+            hosts_imported = count;
+        }
+
+        let mut snippets_imported = 0usize;
+        if let Some(snippets) = payload.snippets {
+            let count = snippets.len();
+            let json = serde_json::to_string(&snippets)?;
+            let _ = self.import_snippets_json(&json, merge).await?;
+            snippets_imported = count;
+        }
+
+        let mut known_hosts_imported = 0usize;
+        if let Some(known_hosts) = payload.known_hosts {
+            known_hosts_imported = known_hosts.len();
+            let mut guard = self.known_hosts.write().await;
+            if merge {
+                for rec in known_hosts {
+                    if let Some(pos) = guard
+                        .iter()
+                        .position(|k| k.host == rec.host && k.port == rec.port)
+                    {
+                        guard[pos] = rec;
+                    } else {
+                        guard.push(rec);
+                    }
+                }
+            } else {
+                *guard = known_hosts;
+            }
+            save_json(&self.data_dir.join("known_hosts.json"), &*guard)?;
+        }
+
+        let mut settings_updated = false;
+        if let Some(mut next_settings) = payload.settings {
+            let current_token = self.settings.read().await.mcp.auth_token.clone();
+            if next_settings.mcp.auth_token.trim().is_empty()
+                || next_settings.mcp.auth_token.trim() == "<REDACTED>"
+            {
+                next_settings.mcp.auth_token = current_token;
+            }
+            let _ = self.save_settings(next_settings).await?;
+            settings_updated = true;
+        }
+
+        Ok(ConfigBundleImportResult {
+            hosts_imported,
+            snippets_imported,
+            known_hosts_imported,
+            settings_updated,
+            merge,
+        })
+    }
+}
+
+const BUNDLE_FORMAT_ID: &str = "arcshell.config.bundle";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigBundlePayload {
+    #[serde(default)]
+    hosts: Option<Vec<HostConfig>>,
+    #[serde(default)]
+    snippets: Option<Vec<Snippet>>,
+    #[serde(default)]
+    settings: Option<AppSettings>,
+    #[serde(default)]
+    known_hosts: Option<Vec<KnownHostRecord>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigBundleEnvelope {
+    format: String,
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    config_version: u32,
+    #[serde(default)]
+    exported_at: i64,
+    #[serde(default)]
+    encrypted: bool,
+    #[serde(default)]
+    includes_secrets: bool,
+    #[serde(default)]
+    encrypted_payload: Option<String>,
+    #[serde(default)]
+    payload: Option<ConfigBundlePayload>,
+}
+
+fn sanitize_ssh_alias(name: &str, host: &str) -> String {
+    let raw = if name.trim().is_empty() {
+        host.trim()
+    } else {
+        name.trim()
+    };
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
+            out.push(ch);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "arcshell-host".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn format_ssh_path(p: &str) -> String {
+    if p.contains(' ') {
+        format!("\"{p}\"")
+    } else {
+        p.to_string()
+    }
+}
+
+pub fn render_ssh_config_for_ad_hoc(
+    alias: &str,
+    host: &str,
+    port: u16,
+    username: &str,
+    identity_file: Option<&str>,
+) -> String {
+    let clean_alias = sanitize_ssh_alias(alias, host);
+    let mut out = format!("# Exported active SSH session by ArcShell\nHost {clean_alias}\n    HostName {host}\n");
+    if port != 22 {
+        out.push_str(&format!("    Port {port}\n"));
+    }
+    if !username.trim().is_empty() {
+        out.push_str(&format!("    User {}\n", username.trim()));
+    }
+    if let Some(key) = identity_file.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(&format!("    IdentityFile {}\n", format_ssh_path(key)));
+    }
+    out.push_str("    ServerAliveInterval 15\n");
+    out
 }
 
 fn redact_proxy_credentials(raw: &str) -> Option<String> {
@@ -1628,5 +2191,213 @@ Host *
         local_delete(&renamed.to_string_lossy(), true).unwrap();
         local_delete(&base.to_string_lossy(), true).unwrap();
         assert!(!base.exists());
+    }
+
+    #[tokio::test]
+    async fn portable_dir_migrates_legacy_v010_configs_and_decrypts_vault() {
+        let root = std::env::temp_dir().join(format!("arcshell_portable_{}", Uuid::new_v4()));
+        let exe_dir = root.join("bin");
+        let legacy_dir = root.join("legacy_appdata");
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::create_dir_all(&legacy_dir).unwrap();
+
+        // Populate legacy v0.1.0-style data directory with encrypted host + custom settings
+        let legacy_mgr = StorageManager::init(legacy_dir.clone()).unwrap();
+        legacy_mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "LegacyProd".into(),
+                group: "Prod".into(),
+                host: "10.9.8.7".into(),
+                port: 2222,
+                username: "deploy".into(),
+                auth_type: AuthType::Password,
+                password: Some("legacy-secret-pw".into()),
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let mut legacy_settings = legacy_mgr.get_settings().await;
+        legacy_settings.font_size = 16;
+        legacy_mgr.save_settings(legacy_settings).await.unwrap();
+        drop(legacy_mgr);
+
+        // Resolve portable dir next to exe_dir -> <exe_dir>/config and migrate non-destructively
+        let target = resolve_data_dir_with(Some(&exe_dir), Some(legacy_dir.clone()));
+        assert_eq!(target, exe_dir.join(PORTABLE_CONFIG_DIR_NAME));
+        assert!(target.join("hosts.json").is_file());
+        assert!(target.join(".vault.key").is_file());
+
+        let new_mgr = StorageManager::init(target.clone()).unwrap();
+        let hosts = new_mgr.list_hosts().await;
+        assert_eq!(hosts.len(), 1);
+        let dec = new_mgr.get_host_decrypted(&hosts[0].id).await.unwrap();
+        assert_eq!(dec.password.as_deref(), Some("legacy-secret-pw"));
+        assert_eq!(new_mgr.get_settings().await.font_size, 16);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn exports_openssh_config_and_xshell_xsh_cleanly() {
+        let dir = std::env::temp_dir().join(format!("arcshell_export_{}", Uuid::new_v4()));
+        let mgr = StorageManager::init(dir.clone()).unwrap();
+        let bastion = mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "Prod Bastion".into(),
+                group: "Prod".into(),
+                host: "bastion.example.com".into(),
+                port: 22,
+                username: "ops".into(),
+                auth_type: AuthType::PrivateKey,
+                password: None,
+                private_key_path: Some("C:/Users/demo/.ssh/id_ed25519".into()),
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: Some(20),
+                notes: Some("Primary gateway".into()),
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+
+        let web = mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "Web App 01".into(),
+                group: "Prod".into(),
+                host: "10.0.2.15".into(),
+                port: 2200,
+                username: "root".into(),
+                auth_type: AuthType::Password,
+                password: Some("super-secret-do-not-export-in-xsh".into()),
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: Some(bastion.id.clone()),
+                color_tag: None,
+                tags: None,
+                keepalive_sec: Some(15),
+                notes: Some("Internal node".into()),
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: Some("xterm-256color".into()),
+                auto_tunnels: vec![crate::models::SavedTunnelSpec {
+                    id: "t1".into(),
+                    name: Some("pg".into()),
+                    kind: TunnelKind::Local,
+                    local_host: "127.0.0.1".into(),
+                    local_port: 15432,
+                    remote_host: "127.0.0.1".into(),
+                    remote_port: 5432,
+                    enabled: true,
+                }],
+            })
+            .await
+            .unwrap();
+
+        let ssh_cfg = mgr.export_ssh_config(None, true).await.unwrap();
+        assert!(ssh_cfg.contains("Host Prod-Bastion"));
+        assert!(ssh_cfg.contains("Host Web-App-01"));
+        assert!(ssh_cfg.contains("HostName 10.0.2.15"));
+        assert!(ssh_cfg.contains("Port 2200"));
+        assert!(ssh_cfg.contains("ProxyJump Prod-Bastion"));
+        assert!(ssh_cfg.contains("LocalForward 127.0.0.1:15432 127.0.0.1:5432"));
+
+        let xsh = mgr.export_xshell_xsh(&web.id).await.unwrap();
+        assert!(xsh.contains("Host=10.0.2.15"));
+        assert!(xsh.contains("Port=2200"));
+        assert!(xsh.contains("UserName=root"));
+        assert!(!xsh.contains("super-secret-do-not-export-in-xsh"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn config_bundle_encrypted_export_and_cross_vault_import_restores_secrets() {
+        let src_dir = std::env::temp_dir().join(format!("arcshell_src_vault_{}", Uuid::new_v4()));
+        let dst_dir = std::env::temp_dir().join(format!("arcshell_dst_vault_{}", Uuid::new_v4()));
+        let src_mgr = StorageManager::init(src_dir.clone()).unwrap();
+        src_mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "MigratedBox".into(),
+                group: "Cloud".into(),
+                host: "203.0.113.5".into(),
+                port: 22,
+                username: "admin".into(),
+                auth_type: AuthType::Password,
+                password: Some("MigrateMe!2026".into()),
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let mut settings = src_mgr.get_settings().await;
+        settings.theme = "obsidian".into();
+        src_mgr.save_settings(settings).await.unwrap();
+
+        let encrypted_bundle = src_mgr
+            .export_config_bundle(ConfigBundleExportOptions {
+                include_secrets: true,
+                encrypt_passphrase: Some("BundleKey#99".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(!encrypted_bundle.contains("MigrateMe!2026"));
+
+        let dst_mgr = StorageManager::init(dst_dir.clone()).unwrap();
+        assert!(dst_mgr
+            .import_config_bundle(&encrypted_bundle, Some("wrong-pw"), true)
+            .await
+            .is_err());
+
+        let summary = dst_mgr
+            .import_config_bundle(&encrypted_bundle, Some("BundleKey#99"), false)
+            .await
+            .unwrap();
+        assert_eq!(summary.hosts_imported, 1);
+        assert!(summary.settings_updated);
+
+        let dst_hosts = dst_mgr.list_hosts().await;
+        let dec = dst_mgr.get_host_decrypted(&dst_hosts[0].id).await.unwrap();
+        assert_eq!(dec.password.as_deref(), Some("MigrateMe!2026"));
+        assert_eq!(dst_mgr.get_settings().await.theme, "obsidian");
+
+        let _ = fs::remove_dir_all(src_dir);
+        let _ = fs::remove_dir_all(dst_dir);
     }
 }

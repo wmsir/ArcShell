@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for ArcShell desktop window and plugins",
-  "windows": ["main"],
+  "windows": ["main", "xftp-*"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

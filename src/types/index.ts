@@ -255,6 +255,7 @@ export type UiThemeId = "obsidian" | "light" | "amber";
 export type TerminalThemeId = "arc-obsidian" | "tokyo-night" | "catppuccin-mocha" | "nord-light";
 
 export interface AppSettings {
+  configVersion?: number;
   theme: UiThemeId;
   terminalTheme: TerminalThemeId;
   fontFamily: string;
@@ -405,4 +406,30 @@ export interface PendingMultilinePaste {
   paneId: string;
   text: string;
   lineCount: number;
+}
+
+export interface ActiveSessionSummary {
+  sessionId: string;
+  hostLabel: string;
+  host: string;
+  port: number;
+  username: string;
+  homeDir: string;
+}
+
+export interface ConfigBundleExportOptions {
+  includeSecrets?: boolean;
+  encryptPassphrase?: string | null;
+  includeHosts?: boolean;
+  includeSnippets?: boolean;
+  includeSettings?: boolean;
+  includeKnownHosts?: boolean;
+}
+
+export interface ConfigBundleImportResult {
+  hostsImported: number;
+  snippetsImported: number;
+  knownHostsImported: number;
+  settingsUpdated: boolean;
+  merge: boolean;
 }

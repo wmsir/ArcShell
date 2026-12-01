@@ -18,7 +18,10 @@ import {
 import { DEFAULT_HIGHLIGHT_RULES } from "./highlightEngine";
 import { decodeBase64ToBytes } from "./terminalRegistry";
 import type {
+  ActiveSessionSummary,
   AppSettings,
+  ConfigBundleExportOptions,
+  ConfigBundleImportResult,
   ConnectResult,
   CreateTunnelRequest,
   GenerateKeyRequest,
@@ -940,6 +943,213 @@ export const bridge = {
   },
   async closeWindow(): Promise<void> {
     if (isTauriRuntime()) await getCurrentWindow().close();
+  },
+
+  async getDataDir(): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("get_data_dir");
+    }
+    return "<exe_dir>/config (Browser LocalStorage Sandbox)";
+  },
+
+  async openDataDir(): Promise<void> {
+    if (isTauriRuntime()) {
+      return callBackend<void>("open_data_dir");
+    }
+    throw new Error("打开本地配置文件夹仅在桌面客户端中可用");
+  },
+
+  async listActiveSshSessions(): Promise<ActiveSessionSummary[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<ActiveSessionSummary[]>("list_active_ssh_sessions");
+    }
+    return [];
+  },
+
+  async openXftpWindow(sessionId?: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return callBackend<string>("open_xftp_window", { sessionId: sessionId ?? null });
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("mode", "xftp");
+    if (sessionId) url.searchParams.set("session", sessionId);
+    else url.searchParams.delete("session");
+    window.open(url.toString(), "_blank", "noopener,noreferrer");
+    return "xftp-browser";
+  },
+
+  async subscribeXftpSelectSession(cb: (sessionId: string) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<string>("xftp-select-session", (e) => cb(e.payload));
+    }
+    return () => {};
+  },
+
+  async exportSshConfig(opts?: {
+    hostIds?: string[];
+    sessionId?: string;
+    includeNotes?: boolean;
+  }): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("export_ssh_config", {
+        hostIds: opts?.hostIds ?? null,
+        sessionId: opts?.sessionId ?? null,
+        includeNotes: opts?.includeNotes ?? true,
+      });
+    }
+    const hosts = await bridge.listHosts();
+    const idMap = new Map(hosts.map((h) => [h.id, h]));
+    const selected =
+      opts?.hostIds && opts.hostIds.length > 0
+        ? hosts.filter((h) => opts.hostIds?.includes(h.id))
+        : hosts;
+    const sanitizeAlias = (name: string, host: string) =>
+      (name.trim() || host.trim()).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") ||
+      "arcshell-host";
+    const lines = ["# Exported by ArcShell SSH Workbench\n"];
+    for (const h of selected) {
+      if (h.protocol === "telnet") {
+        lines.push(`# Skipped Telnet session: ${h.name} (${h.host}:${h.port})\n`);
+        continue;
+      }
+      const alias = sanitizeAlias(h.name, h.host);
+      if (opts?.includeNotes !== false) {
+        lines.push(`# ${h.name} [${h.group}]`);
+      }
+      lines.push(`Host ${alias}`);
+      lines.push(`    HostName ${h.host}`);
+      if (h.port !== 22) lines.push(`    Port ${h.port}`);
+      if (h.username) lines.push(`    User ${h.username}`);
+      if (h.privateKeyPath) {
+        lines.push(`    IdentityFile ${h.privateKeyPath}`);
+        lines.push(`    IdentitiesOnly yes`);
+      }
+      if (h.keepaliveSec > 0) lines.push(`    ServerAliveInterval ${h.keepaliveSec}`);
+      if (h.jumpHostId && idMap.has(h.jumpHostId)) {
+        const j = idMap.get(h.jumpHostId)!;
+        lines.push(`    ProxyJump ${sanitizeAlias(j.name, j.host)}`);
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
+  },
+
+  async exportXshellXsh(hostId: string): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("export_xshell_xsh", { hostId });
+    }
+    const hosts = await bridge.listHosts();
+    const h = hosts.find((x) => x.id === hostId);
+    if (!h) throw new Error(`Host not found: ${hostId}`);
+    return [
+      "[SessionInfo]",
+      "Version=7.0",
+      "",
+      "[CONNECTION]",
+      `Host=${h.host}`,
+      `Port=${h.port}`,
+      `Protocol=${h.protocol === "telnet" ? "TELNET" : "SSH"}`,
+      `Description=${(h.notes || "").replace(/\r?\n/g, " ")}`,
+      `KeepAliveInterval=${h.keepaliveSec}`,
+      "",
+      "[CONNECTION:AUTHENTICATION]",
+      `UserName=${h.username}`,
+      `Method=${h.authType === "private_key" ? "Public Key" : "Password"}`,
+      ...(h.privateKeyPath ? [`UserKey=${h.privateKeyPath}`] : []),
+      "",
+      "[TERMINAL]",
+      `Type=${h.termType || "xterm-256color"}`,
+      "",
+    ].join("\n");
+  },
+
+  async exportConfigBundle(options: ConfigBundleExportOptions = {}): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("export_config_bundle", { options });
+    }
+    const [hosts, snippets, settings, knownHosts] = await Promise.all([
+      options.includeHosts !== false ? bridge.listHosts() : Promise.resolve(undefined),
+      options.includeSnippets !== false ? bridge.listSnippets() : Promise.resolve(undefined),
+      options.includeSettings !== false ? bridge.getSettings() : Promise.resolve(undefined),
+      options.includeKnownHosts !== false ? bridge.listKnownHosts() : Promise.resolve(undefined),
+    ]);
+    return JSON.stringify(
+      {
+        format: "arcshell.config.bundle",
+        version: 1,
+        configVersion: 1,
+        exportedAt: Math.floor(Date.now() / 1000),
+        encrypted: false,
+        includesSecrets: Boolean(options.includeSecrets),
+        payload: { hosts, snippets, settings, knownHosts },
+      },
+      null,
+      2
+    );
+  },
+
+  async importConfigBundle(
+    rawJson: string,
+    passphrase?: string,
+    merge = true
+  ): Promise<ConfigBundleImportResult> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<ConfigBundleImportResult>("import_config_bundle", {
+        rawJson,
+        passphrase: passphrase || null,
+        merge,
+      });
+    }
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (Array.isArray(parsed)) {
+      const imported = await bridge.importHostsJson(rawJson, merge);
+      return {
+        hostsImported: imported.length,
+        snippetsImported: 0,
+        knownHostsImported: 0,
+        settingsUpdated: false,
+        merge,
+      };
+    }
+    if (parsed.format !== "arcshell.config.bundle") {
+      throw new Error("不支持的配置文件格式");
+    }
+    if (parsed.encrypted) {
+      throw new Error("AES-256-GCM 加密备份包解密需要在桌面端运行");
+    }
+    const payload = (parsed.payload || {}) as {
+      hosts?: HostPublicView[];
+      snippets?: Snippet[];
+      settings?: AppSettings;
+      knownHosts?: KnownHostRecord[];
+    };
+    let hostsImported = 0;
+    let snippetsImported = 0;
+    let knownHostsImported = 0;
+    let settingsUpdated = false;
+    if (Array.isArray(payload.hosts)) {
+      await bridge.importHostsJson(JSON.stringify(payload.hosts), merge);
+      hostsImported = payload.hosts.length;
+    }
+    if (Array.isArray(payload.snippets)) {
+      await bridge.importSnippetsJson(JSON.stringify(payload.snippets), merge);
+      snippetsImported = payload.snippets.length;
+    }
+    if (Array.isArray(payload.knownHosts)) {
+      localStorage.setItem(LS_KNOWN_HOSTS, JSON.stringify(payload.knownHosts));
+      knownHostsImported = payload.knownHosts.length;
+    }
+    if (payload.settings) {
+      await bridge.saveSettings(payload.settings);
+      settingsUpdated = true;
+    }
+    return {
+      hostsImported,
+      snippetsImported,
+      knownHostsImported,
+      settingsUpdated,
+      merge,
+    };
   },
 
   // Event subscriptions

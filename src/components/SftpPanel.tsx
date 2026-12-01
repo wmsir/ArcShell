@@ -180,17 +180,17 @@ const RemoteTreeRow: React.FC<TreeNodeProps> = ({
 
         {entry.isDir ? (
           isExpanded ? (
-            <FolderOpen className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+            <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
           ) : (
-            <Folder className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+            <Folder className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
           )
         ) : /\.(yml|yaml|json|conf|sh|ts|rs|py|js|env|toml|md|log)$/i.test(entry.name) ? (
-          <FileCode2 className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
+          <FileCode2 className="w-3.5 h-3.5 text-[var(--sig-violet)] shrink-0" />
         ) : (
           <File className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
         )}
 
-        <span className="truncate flex-1 flex items-center gap-1">
+        <span className="truncate flex-1 min-w-0 flex items-center gap-1">
           <span className="truncate">{entry.name}</span>
           {entry.isSymlink && (
             <span
@@ -576,30 +576,40 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
   return (
     <div className="flex flex-col h-full bg-[var(--bg-surface)] select-none relative">
       {/* Header & Toolbar */}
-      <div className="px-2.5 py-2 border-b border-[var(--border-hairline)] space-y-1.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 min-w-0">
+      <div className="px-2.5 py-2 border-b border-[var(--border-hairline)] space-y-1.5 bg-[var(--bg-surface)]">
+        {/* Row 1: Title + Session Pill + Xftp Launcher */}
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span className="text-[11.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap shrink-0">
               SFTP 目录树
             </span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] font-mono-code truncate">
-              {activeSession?.label}
-            </span>
+            {activeSession?.label && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[var(--text-muted)] font-mono-code truncate min-w-0"
+                title={activeSession.label}
+              >
+                {activeSession.label}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => useAppStore.getState().openXftpTab(activeSession?.sessionId)}
-              className="px-1.5 h-5 mr-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
-              title="在全屏主工作区打开 Xftp 双栏文件传输面板 (Alt+F)"
-            >
-              <ArrowLeftRight className="w-3 h-3" />
-              <span>Xftp</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => useAppStore.getState().openXftpTab(activeSession?.sessionId)}
+            className="h-[22px] px-2 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] hover:brightness-110 text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            title="打开 Xftp 双栏文件传输工作区 (Alt+F)"
+          >
+            <ArrowLeftRight className="w-3 h-3 shrink-0" />
+            <span>Xftp 双栏</span>
+          </button>
+        </div>
+
+        {/* Row 2: Compact Grouped Action Strip */}
+        <div className="flex items-center justify-between gap-1 px-1 py-0.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] shadow-[var(--shadow-xs)] overflow-hidden">
+          <div className="flex items-center gap-0.5 min-w-0">
             <button
               type="button"
               onClick={() => void fetchDir(parentPosix(rootPath), true)}
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="w-6 h-6 shrink-0 flex items-center justify-center rounded-[4px] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               title="返回上级目录"
             >
               <ArrowUp className="w-3.5 h-3.5" />
@@ -607,7 +617,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
             <button
               type="button"
               onClick={() => void fetchDir(rootPath, false)}
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="w-6 h-6 shrink-0 flex items-center justify-center rounded-[4px] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               title="刷新目录"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -621,7 +631,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
                   value: "",
                 })
               }
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="w-6 h-6 shrink-0 flex items-center justify-center rounded-[4px] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               title="新建远程文件夹"
             >
               <FolderPlus className="w-3.5 h-3.5" />
@@ -635,25 +645,29 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
                   value: "",
                 })
               }
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="w-6 h-6 shrink-0 flex items-center justify-center rounded-[4px] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               title="新建空文件"
             >
               <FilePlus className="w-3.5 h-3.5" />
             </button>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => void handleUploadPicker(false)}
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer"
-              title="上传文件"
+              className="h-6 px-2 shrink-0 flex items-center gap-1 rounded-[4px] bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 text-[10.5px] font-medium whitespace-nowrap cursor-pointer"
+              title="快速上传本地文件到当前目录"
             >
-              <Upload className="w-3.5 h-3.5" />
+              <Upload className="w-3 h-3 shrink-0" />
+              <span>上传</span>
             </button>
             <button
               type="button"
               onClick={() =>
                 void updateSettings({ autoFollowCwd: !settings.autoFollowCwd })
               }
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              className="w-6 h-6 shrink-0 flex items-center justify-center rounded-[4px] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
               title={
                 settings.autoFollowCwd
                   ? "终端 cd 自动同步 SFTP 目录 (已开启)"
@@ -671,7 +685,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
               onClick={() =>
                 void updateSettings({ sftpShowHidden: !settings.sftpShowHidden })
               }
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              className="w-6 h-6 shrink-0 flex items-center justify-center rounded-[4px] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
               title={settings.sftpShowHidden ? "隐藏点文件" : "显示隐藏文件"}
             >
               {settings.sftpShowHidden ? (
@@ -683,30 +697,30 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           </div>
         </div>
 
-        {/* Path Bar */}
+        {/* Row 3: Path Bar */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void fetchDir(pathInput || "/", true);
           }}
-          className="flex items-center gap-1"
+          className="flex items-center gap-1 min-w-0"
         >
           <input
             type="text"
             value={pathInput}
             onChange={(e) => setPathInput(e.target.value)}
-            className="flex-1 h-[24px] px-2 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11px] font-mono-code text-[var(--text-primary)]"
+            className="min-w-0 flex-1 h-[26px] px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11px] font-mono-code text-[var(--text-primary)]"
           />
           <button
             type="submit"
-            className="h-[24px] px-2 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="h-[26px] px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap shrink-0"
           >
             跳转
           </button>
           <button
             type="button"
             onClick={() => void handleCdInTerminal(rootPath)}
-            className="h-[24px] px-1.5 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer flex items-center"
+            className="w-[26px] h-[26px] rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer flex items-center justify-center shrink-0"
             title="在终端中 cd 到当前目录"
           >
             <Terminal className="w-3 h-3" />
@@ -717,19 +731,10 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
               void bridge.copyText(rootPath);
               toast.success(`已复制远端路径: ${rootPath}`);
             }}
-            className="h-[24px] px-1.5 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer flex items-center"
+            className="w-[26px] h-[26px] rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer flex items-center justify-center shrink-0"
             title="复制当前远端路径"
           >
             <Copy className="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleUploadPicker(false)}
-            className="h-[24px] px-2 rounded-[4px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] hover:brightness-110 text-[10.5px] font-medium cursor-pointer flex items-center gap-1 shrink-0"
-            title="快速上传本地文件到当前目录"
-          >
-            <Upload className="w-3 h-3" />
-            <span>上传</span>
           </button>
         </form>
 

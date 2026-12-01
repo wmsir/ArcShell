@@ -1,12 +1,13 @@
 use arcshell_core::mcp::McpEngine;
 use arcshell_core::models::{
-    AppSettings, CreateTunnelRequest, GenerateKeyRequest, HostInput, QuickConnectRequest, Snippet,
+    AppSettings, ConfigBundleExportOptions, CreateTunnelRequest, GenerateKeyRequest, HostInput,
+    QuickConnectRequest, Snippet,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
 use arcshell_core::storage::{
     list_local_dir, list_local_roots, local_create_dir, local_delete, local_rename,
-    save_text_atomic,
+    render_ssh_config_for_ad_hoc, resolve_data_dir, save_text_atomic,
 };
 use arcshell_core::tunnel::TunnelUpdateCallback;
 use arcshell_core::ArcShellCore;
@@ -39,9 +40,10 @@ static RUNTIME: OnceCell<OhosRuntime> = OnceCell::new();
 fn get_runtime() -> Result<&'static OhosRuntime, String> {
     RUNTIME.get_or_try_init(|| {
         let rt = Runtime::new().map_err(|e| format!("failed creating tokio runtime: {e}"))?;
-        let data_dir = dirs::data_local_dir()
+        let fallback = dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("/data/storage/el2/base/haps/entry/files"))
             .join("ArcShell");
+        let data_dir = resolve_data_dir(Some(fallback));
         let core = Arc::new(
             ArcShellCore::new(data_dir).map_err(|e| format!("failed init core: {e}"))?,
         );
@@ -551,6 +553,76 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                 let is_dir = args["isDir"].as_bool().unwrap_or(false);
                 local_delete(path, is_dir).map_err(|e| e.to_string())?;
                 Ok(Value::Null)
+            }
+            "get_data_dir" => Ok(json!(core.storage.data_dir().to_string_lossy().to_string())),
+            "list_active_ssh_sessions" => Ok(json!(core.ssh.list_active_sessions().await)),
+            "export_ssh_config" => {
+                let host_ids: Option<Vec<String>> = args
+                    .get("hostIds")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                let session_id = args["sessionId"].as_str().map(str::trim).filter(|s| !s.is_empty());
+                let include_notes = args["includeNotes"].as_bool().unwrap_or(true);
+                if let Some(sid) = session_id {
+                    let active = core.ssh.list_active_sessions().await;
+                    if let Some(sess) = active.into_iter().find(|s| s.session_id == sid) {
+                        let saved = core.storage.list_hosts().await;
+                        if let Some(matched) = saved.iter().find(|h| {
+                            h.host == sess.host && h.port == sess.port && h.username == sess.username
+                        }) {
+                            let cfg = core
+                                .storage
+                                .export_ssh_config(Some(vec![matched.id.clone()]), include_notes)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            return Ok(json!(cfg));
+                        }
+                        return Ok(json!(render_ssh_config_for_ad_hoc(
+                            &sess.host_label,
+                            &sess.host,
+                            sess.port,
+                            &sess.username,
+                            None,
+                        )));
+                    }
+                }
+                let cfg = core
+                    .storage
+                    .export_ssh_config(host_ids, include_notes)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(cfg))
+            }
+            "export_xshell_xsh" => {
+                let host_id = args["hostId"].as_str().unwrap_or("");
+                let xsh = core
+                    .storage
+                    .export_xshell_xsh(host_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(xsh))
+            }
+            "export_config_bundle" => {
+                let opts: ConfigBundleExportOptions = args
+                    .get("options")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let bundle = core
+                    .storage
+                    .export_config_bundle(opts)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(bundle))
+            }
+            "import_config_bundle" => {
+                let raw_json = args["rawJson"].as_str().unwrap_or("");
+                let passphrase = args["passphrase"].as_str();
+                let merge = args["merge"].as_bool().unwrap_or(true);
+                let res = core
+                    .storage
+                    .import_config_bundle(raw_json, passphrase, merge)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(res))
             }
             "mcp_list_tools" => Ok(json!(McpEngine::tool_definitions())),
             "mcp_get_status" => {

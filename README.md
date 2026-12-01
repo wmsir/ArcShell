@@ -5,8 +5,14 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 
 ---
 
-## 核心特性 / Key Features (v0.4.0)
+## 核心特性 / Key Features (v0.4.1)
 
+- **绿色便携配置目录 & 无缝升级迁移 (`<exe_dir>/config/`)**
+  - 默认优先在可执行文件同级 `config/` 目录持久化主机配置、AES-256-GCM 密钥库、命令片段、已知指纹与全局设置（可在「设置 → 外观与终端」一键查看并打开），替换升级新版后自动兼容并无损继承旧版系统目录及早期配置。
+- **独立 Xftp OS 窗口 + 全屏双栏工作区 (`/?mode=xftp`)**
+  - 支持将 **Xftp 双栏文件传输** 从主窗口标签页进一步弹窗为 **独立桌面窗口**（仍与主终端窗口实时共享活跃 SSH 会话，支持顶部工具栏、Tab 右键菜单、`Alt+F` 与 `Ctrl+K` 命令面板开启），并修复窄侧栏 SFTP 目录树排版与按钮截断，全局去除浏览器无关右键菜单（保留输入框原生复制粘贴）。
+- **全面配置导出与跨机迁移（OpenSSH / Xshell `.xsh` / AES-256-GCM 全量备份）**
+  - 在「设置 → 备份与迁移」及标签页右键菜单中支持一键导出 **OpenSSH `~/.ssh/config`**（支持全部已保存主机或当前活跃 SSH 会话）、**Xshell `.xsh`** 会话文件，以及可选 **AES-256-GCM 口令加密（含全部密码与私钥）** 的 `.arcshell.json` 全量迁移包。
 - **全新默认明亮外观 (Nordic Paper Light Mode Default)**
   - 默认以清爽通透的 **Nordic Paper** 明亮主题搭配 **Nord Light** 终端配色启动（无黑屏闪烁），并在顶栏快捷按钮及全局设置中无缝切换 **Nordic Paper / Obsidian Slate / Midnight Amber** 三套主题。
 - **全屏工作区级 Xftp 双栏文件传输管理器 (`XftpWorkspace`, `Alt+F`)**
@@ -71,11 +77,11 @@ npm run tauri dev
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-local.ps1
 ```
-编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe`、`arcshell-mcp.exe` 与 NSIS 安装包 `ArcShell_0.4.0_x64-setup.exe`）。
+编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe`、`arcshell-mcp.exe` 与 NSIS 安装包 `ArcShell_0.4.1_x64-setup.exe`）。
 
 ### 4. GitHub Actions 自动多平台编译发布
 推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 全平台包、`arcshell-mcp` CLI 可执行文件与鸿蒙 PC (`.hap`) 编译并发布到 GitHub Releases：
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.4.1
+git push origin v0.4.1
 ```

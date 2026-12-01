@@ -1,12 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  Archive,
   Check,
   Copy,
   Cpu,
+  Download,
   Eye,
   EyeOff,
+  FileCode2,
+  FolderOpen,
   Highlighter,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -14,18 +19,19 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
+  Upload,
   X,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge, DEFAULT_WEB_MCP_SETTINGS } from "../lib/bridge";
+import { bridge, DEFAULT_WEB_MCP_SETTINGS, isTauriRuntime } from "../lib/bridge";
 import { formatDateShort } from "../lib/format";
 import { DEFAULT_HIGHLIGHT_RULES, validateHighlightPattern } from "../lib/highlightEngine";
 import { TERMINAL_THEMES, UI_THEMES } from "../lib/themes";
 import { useAppStore } from "../store/useAppStore";
 import type { HighlightRule, McpSettings, TerminalThemeId, UiThemeId } from "../types";
 
-type SettingsTabId = "general" | "highlight" | "security" | "mcp";
+type SettingsTabId = "general" | "highlight" | "security" | "backup" | "mcp";
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -33,11 +39,17 @@ export const SettingsModal: React.FC = () => {
     setSettingsOpen,
     settingsInitialTab,
     setKeyManagerOpen,
+    hosts,
+    sessions,
     settings,
     updateSettings,
     knownHosts,
     loadKnownHosts,
     removeKnownHost,
+    exportSshConfig,
+    exportXshellXsh,
+    exportConfigBundle,
+    importConfigBundle,
     mcpStatus,
     mcpAuditLogs,
     refreshMcpState,
@@ -58,6 +70,20 @@ export const SettingsModal: React.FC = () => {
   const [portDraft, setPortDraft] = useState("17890");
   const [pinging, setPinging] = useState(false);
 
+  const [dataDir, setDataDir] = useState("");
+  const [sshExportScope, setSshExportScope] = useState<"all" | "active">("all");
+  const [sshExportPreview, setSshExportPreview] = useState("");
+  const [selectedXshHostId, setSelectedXshHostId] = useState("");
+  const [bundleIncludeHosts, setBundleIncludeHosts] = useState(true);
+  const [bundleIncludeSnippets, setBundleIncludeSnippets] = useState(true);
+  const [bundleIncludeSettings, setBundleIncludeSettings] = useState(true);
+  const [bundleIncludeKnownHosts, setBundleIncludeKnownHosts] = useState(true);
+  const [bundleEncrypt, setBundleEncrypt] = useState(false);
+  const [bundlePassphrase, setBundlePassphrase] = useState("");
+  const [importPassphrase, setImportPassphrase] = useState("");
+  const [importMerge, setImportMerge] = useState(true);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
+
   const mcpCfg: McpSettings = settings.mcp ?? DEFAULT_WEB_MCP_SETTINGS;
 
   useEffect(() => {
@@ -67,10 +93,20 @@ export const SettingsModal: React.FC = () => {
     void loadKnownHosts();
     void refreshMcpState();
     void bridge
+      .getDataDir()
+      .then((dir) => setDataDir(dir))
+      .catch(() => {});
+    void bridge
       .mcpListTools()
       .then((list) => setToolsList(list))
       .catch(() => {});
   }, [settingsOpen, settingsInitialTab, loadKnownHosts, refreshMcpState, mcpCfg.port]);
+
+  useEffect(() => {
+    if (!selectedXshHostId && hosts.length > 0) {
+      setSelectedXshHostId(hosts[0].id);
+    }
+  }, [hosts, selectedXshHostId]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -225,6 +261,7 @@ export const SettingsModal: React.FC = () => {
               { id: "general", label: "外观与终端" },
               { id: "highlight", label: "交互与高亮" },
               { id: "security", label: "安全与密钥" },
+              { id: "backup", label: "备份与迁移" },
               { id: "mcp", label: "AI / MCP 接口" },
             ] as const
           ).map((t) => (
@@ -232,12 +269,13 @@ export const SettingsModal: React.FC = () => {
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id)}
-              className={`px-3 py-1.5 text-[12px] rounded-t-[6px] border-t border-x transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-[12px] rounded-t-[6px] border-t border-x transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeTab === t.id
                   ? "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--accent)] font-semibold -mb-px pb-2"
                   : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
+              {t.id === "backup" && <Archive className="w-3.5 h-3.5" />}
               {t.id === "mcp" && <Cpu className="w-3.5 h-3.5" />}
               <span>{t.label}</span>
               {t.id === "mcp" && mcpCfg.enabled && (
@@ -360,6 +398,55 @@ export const SettingsModal: React.FC = () => {
                   onChange={(e) => void updateSettings({ defaultDownloadDir: e.target.value })}
                   className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
                 />
+              </div>
+
+              {/* Portable Config Directory Card */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                    <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span>便携配置目录 (Exe 同级目录)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!dataDir) return;
+                        void bridge.copyText(dataDir);
+                        toast.success("已复制配置目录路径");
+                      }}
+                      className="h-6 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>复制路径</span>
+                    </button>
+                    {isTauriRuntime() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void bridge
+                            .openDataDir()
+                            .catch((err) => toast.error(`无法打开目录: ${String(err)}`))
+                        }
+                        className="h-6 px-2 rounded bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent)] text-[10.5px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <FolderOpen className="w-3 h-3" />
+                        <span>打开文件夹</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div
+                  data-testid="portable-config-dir"
+                  className="px-2.5 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] break-all select-all"
+                >
+                  {dataDir || "正在读取配置路径..."}
+                </div>
+                <p className="text-[10.5px] text-[var(--text-muted)] leading-relaxed">
+                  配置默认存放在可执行程序同级{" "}
+                  <code className="font-mono-code">config/</code>{" "}
+                  目录中；升级新版覆盖程序或从旧版本安装目录迁入时，会自动识别并无缝继承原有主机库、AES-256-GCM 密钥库、命令片段与设置。
+                </p>
               </div>
             </>
           )}
@@ -669,6 +756,359 @@ export const SettingsModal: React.FC = () => {
                 </div>
               </div>
             </>
+          )}
+
+          {activeTab === "backup" && (
+            <div className="space-y-4">
+              {/* 1. OpenSSH ~/.ssh/config Export */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                    <FileCode2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                    <span>OpenSSH Config 导出 (可用于 ~/.ssh/config、Git / SCP / VS Code)</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSshExportScope("all")}
+                      className={`h-6 px-2 rounded text-[10.5px] border cursor-pointer whitespace-nowrap ${
+                        sshExportScope === "all"
+                          ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
+                          : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      全部已保存主机 ({hosts.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSshExportScope("active")}
+                      className={`h-6 px-2 rounded text-[10.5px] border cursor-pointer whitespace-nowrap ${
+                        sshExportScope === "active"
+                          ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
+                          : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      当前已连接 SSH (
+                      {
+                        Object.values(sessions).filter(
+                          (s) => s.kind === "ssh" && s.status === "connected"
+                        ).length
+                      }
+                      )
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const run = async () => {
+                        if (sshExportScope === "active") {
+                          const activeSsh = Object.values(sessions).filter(
+                            (s) => s.kind === "ssh" && s.status === "connected"
+                          );
+                          if (activeSsh.length === 0) {
+                            const fallback = await exportSshConfig({ includeNotes: true });
+                            setSshExportPreview(fallback);
+                            toast.info("当前无活跃真实 SSH 会话，已回退展示全部已保存主机配置");
+                            return;
+                          }
+                          const chunks = await Promise.all(
+                            activeSsh.map((s) =>
+                              exportSshConfig({ sessionId: s.sessionId, includeNotes: true })
+                            )
+                          );
+                          setSshExportPreview(chunks.join("\n"));
+                        } else {
+                          const txt = await exportSshConfig({ includeNotes: true });
+                          setSshExportPreview(txt);
+                        }
+                      };
+                      void run().catch((err) => toast.error(`生成 SSH 配置失败: ${String(err)}`));
+                    }}
+                    className="h-7 px-2.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>生成 / 刷新预览</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const run = async () => {
+                        const txt =
+                          sshExportPreview || (await exportSshConfig({ includeNotes: true }));
+                        setSshExportPreview(txt);
+                        await bridge.copyText(txt);
+                        toast.success("已复制 OpenSSH 配置到剪贴板");
+                      };
+                      void run().catch((err) => toast.error(`复制失败: ${String(err)}`));
+                    }}
+                    className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>复制配置</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const run = async () => {
+                        const txt =
+                          sshExportPreview || (await exportSshConfig({ includeNotes: true }));
+                        setSshExportPreview(txt);
+                        const defaultName = "ssh_config";
+                        if (isTauriRuntime()) {
+                          const path = await bridge.pickSaveFile(defaultName);
+                          if (!path) return;
+                          await bridge.saveTextToPath(path, txt);
+                          toast.success(`已导出 OpenSSH 配置 → ${path}`);
+                        } else {
+                          await bridge.saveTextToPath(defaultName, txt);
+                          toast.success("已导出 ssh_config 文件");
+                        }
+                      };
+                      void run().catch((err) => toast.error(`保存失败: ${String(err)}`));
+                    }}
+                    className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3 h-3 text-[var(--sig-emerald)]" />
+                    <span>保存为文件</span>
+                  </button>
+                </div>
+
+                {sshExportPreview && (
+                  <textarea
+                    readOnly
+                    rows={6}
+                    value={sshExportPreview}
+                    data-testid="ssh-config-preview"
+                    className="w-full p-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none resize-y"
+                  />
+                )}
+              </div>
+
+              {/* 2. Xshell .xsh Export */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2">
+                <div className="text-[12px] font-semibold text-[var(--text-primary)]">
+                  Xshell 会话文件 (.xsh) 导出
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={selectedXshHostId}
+                    onChange={(e) => setSelectedXshHostId(e.target.value)}
+                    className="flex-1 min-w-[180px] h-7 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                  >
+                    {hosts.length === 0 && <option value="">暂无已保存主机</option>}
+                    {hosts.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.name} ({h.username}@{h.host}:{h.port})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedXshHostId}
+                    onClick={() => {
+                      const target = hosts.find((h) => h.id === selectedXshHostId);
+                      const base = (target?.name || "arcshell-session").replace(
+                        /[^a-zA-Z0-9._\u4e00-\u9fa5-]+/g,
+                        "_"
+                      );
+                      const run = async () => {
+                        const xsh = await exportXshellXsh(selectedXshHostId);
+                        if (isTauriRuntime()) {
+                          const p = await bridge.pickSaveFile(`${base}.xsh`, [
+                            { name: "Xshell Session", extensions: ["xsh"] },
+                          ]);
+                          if (!p) return;
+                          await bridge.saveTextToPath(p, xsh);
+                          toast.success(`已导出 .xsh 会话 → ${p}`);
+                        } else {
+                          await bridge.saveTextToPath(`${base}.xsh`, xsh);
+                          toast.success(`已导出 ${base}.xsh`);
+                        }
+                      };
+                      void run().catch((err) => toast.error(`导出 .xsh 失败: ${String(err)}`));
+                    }}
+                    className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] disabled:opacity-45 text-[11px] font-medium text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3 h-3 text-[var(--accent)]" />
+                    <span>导出 .xsh 文件</span>
+                  </button>
+                </div>
+                <p className="text-[10.5px] text-[var(--text-muted)]">
+                  兼容 Xshell 7+ INI 格式；为防止明文泄露，.xsh 导出仅包含主机地址、端口、用户名、公钥路径与 KeepAlive 参数，不包含明文密码。
+                </p>
+              </div>
+
+              {/* 3. Full Config Bundle Export & Cross-Machine Import */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                  <Archive className="w-4 h-4 text-[var(--sig-emerald)] shrink-0" />
+                  <span>全量配置备份与跨机迁移 (.arcshell.json)</span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px] text-[var(--text-secondary)]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bundleIncludeHosts}
+                      onChange={(e) => setBundleIncludeHosts(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>主机资产</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bundleIncludeSnippets}
+                      onChange={(e) => setBundleIncludeSnippets(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>命令片段</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bundleIncludeSettings}
+                      onChange={(e) => setBundleIncludeSettings(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>全局设置</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bundleIncludeKnownHosts}
+                      onChange={(e) => setBundleIncludeKnownHosts(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>主机指纹库</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bundleEncrypt}
+                      onChange={(e) => setBundleEncrypt(e.target.checked)}
+                      className="accent-[var(--sig-amber)]"
+                    />
+                    <Lock className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
+                    <span>使用 AES-256-GCM 口令加密导出 (含全部 SSH 密码与私钥)</span>
+                  </label>
+                  {bundleEncrypt && (
+                    <input
+                      type="password"
+                      value={bundlePassphrase}
+                      onChange={(e) => setBundlePassphrase(e.target.value)}
+                      placeholder="输入备份加密口令..."
+                      className="flex-1 min-w-[160px] h-7 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--sig-amber)]/60 text-[11.5px] text-[var(--text-primary)] outline-none"
+                    />
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (bundleEncrypt && !bundlePassphrase.trim()) {
+                        toast.error("开启口令加密导出时必须输入备份口令");
+                        return;
+                      }
+                      const run = async () => {
+                        const raw = await exportConfigBundle({
+                          includeSecrets: bundleEncrypt,
+                          encryptPassphrase: bundleEncrypt ? bundlePassphrase.trim() : null,
+                          includeHosts: bundleIncludeHosts,
+                          includeSnippets: bundleIncludeSnippets,
+                          includeSettings: bundleIncludeSettings,
+                          includeKnownHosts: bundleIncludeKnownHosts,
+                        });
+                        const fileName = `arcshell-backup-${new Date().toISOString().slice(0, 10)}.arcshell.json`;
+                        if (isTauriRuntime()) {
+                          const p = await bridge.pickSaveFile(fileName, [
+                            { name: "ArcShell Backup", extensions: ["json"] },
+                          ]);
+                          if (!p) return;
+                          await bridge.saveTextToPath(p, raw);
+                          toast.success(`已导出配置备份 → ${p}`);
+                        } else {
+                          await bridge.saveTextToPath(fileName, raw);
+                          toast.success(`已导出 ${fileName}`);
+                        }
+                      };
+                      void run().catch((err) => toast.error(`导出备份失败: ${String(err)}`));
+                    }}
+                    className="h-7 px-3 rounded-[5px] bg-[var(--sig-emerald)] text-[#06101B] font-semibold text-[11.5px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>导出全量配置备份</span>
+                  </button>
+                </div>
+
+                <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2">
+                  <div className="text-[11.5px] font-medium text-[var(--text-primary)]">
+                    从备份文件或旧版 hosts.json 恢复配置
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importMerge}
+                        onChange={(e) => setImportMerge(e.target.checked)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>与现有配置合并 (取消勾选则覆盖替换)</span>
+                    </label>
+                    <input
+                      type="password"
+                      value={importPassphrase}
+                      onChange={(e) => setImportPassphrase(e.target.value)}
+                      placeholder="若导入加密备份包请在此输入口令..."
+                      className="flex-1 min-w-[180px] h-7 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                    />
+                    <input
+                      ref={backupFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        void file
+                          .text()
+                          .then((text) =>
+                            importConfigBundle(
+                              text,
+                              importPassphrase.trim() || undefined,
+                              importMerge
+                            )
+                          )
+                          .then((res) =>
+                            toast.success(
+                              `已导入 ${res.hostsImported} 台主机、${res.snippetsImported} 条片段、${res.knownHostsImported} 条指纹${
+                                res.settingsUpdated ? " 及全局设置" : ""
+                              }`
+                            )
+                          )
+                          .catch((err) => toast.error(`导入备份失败: ${String(err)}`));
+                      }}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => backupFileInputRef.current?.click()}
+                      className="h-7 px-3 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] text-[11.5px] font-medium text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>选择备份文件导入</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
 
           {activeTab === "mcp" && (
