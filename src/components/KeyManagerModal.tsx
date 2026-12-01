@@ -24,6 +24,7 @@ export const KeyManagerModal: React.FC = () => {
   const [generating, setGenerating] = useState(false);
   const [deployingId, setDeployingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
 
   const [name, setName] = useState("arcshell_ed25519");
   const [algorithm, setAlgorithm] = useState<GenerateKeyRequest["algorithm"]>("ed25519");
@@ -69,9 +70,22 @@ export const KeyManagerModal: React.FC = () => {
 
   useEffect(() => {
     if (keyManagerOpen) {
+      setConfirmDeletePath(null);
       void loadKeys();
     }
   }, [keyManagerOpen, loadKeys]);
+
+  useEffect(() => {
+    if (!keyManagerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setConfirmDeletePath(null);
+        setKeyManagerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keyManagerOpen, setKeyManagerOpen]);
 
   if (!keyManagerOpen) return null;
 
@@ -110,6 +124,7 @@ export const KeyManagerModal: React.FC = () => {
   const handleDelete = async (k: SshKeyInfo) => {
     try {
       await bridge.deleteSshKey(k.path);
+      setConfirmDeletePath(null);
       setKeys((prev) => prev.filter((item) => item.path !== k.path));
       toast.success(`已删除密钥 ${k.name}`);
     } catch (err) {
@@ -338,14 +353,33 @@ export const KeyManagerModal: React.FC = () => {
                       <span>{deployingId === k.id ? "部署中..." : "部署到当前会话"}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(k)}
-                      className="p-1.5 rounded-[5px] hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer"
-                      title="删除密钥文件"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmDeletePath === k.path ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(k)}
+                          className="h-7 px-2 rounded-[5px] bg-[var(--sig-crimson)] text-white text-[10.5px] font-semibold cursor-pointer"
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePath(null)}
+                          className="h-7 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[10.5px] text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePath(k.path)}
+                        className="p-1.5 rounded-[5px] hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer"
+                        title="删除密钥文件"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 

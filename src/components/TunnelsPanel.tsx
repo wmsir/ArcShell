@@ -91,8 +91,12 @@ export const TunnelsPanel: React.FC = () => {
       toast.error("本地端口必须在 1-65535 之间");
       return;
     }
-    if (kind !== "dynamic" && (!Number.isInteger(rp) || rp < 1 || rp > 65535)) {
+    if (kind === "local" && (!Number.isInteger(rp) || rp < 1 || rp > 65535)) {
       toast.error("远程端口必须在 1-65535 之间");
+      return;
+    }
+    if (kind === "remote" && (!Number.isInteger(rp) || rp < 0 || rp > 65535)) {
+      toast.error("远程监听端口必须在 0-65535 之间 (0 表示由服务端自动分配)");
       return;
     }
 
@@ -229,11 +233,12 @@ export const TunnelsPanel: React.FC = () => {
               />
               <input
                 type="number"
-                min={1}
+                min={0}
                 max={65535}
                 value={remotePort}
                 onChange={(e) => setRemotePort(e.target.value)}
-                placeholder="8080"
+                placeholder="0 (自动)"
+                title="填写 0 表示由远程 SSH 服务端自动分配监听端口"
                 className="col-span-5 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] tabular-nums text-[var(--text-primary)] outline-none"
               />
             </div>

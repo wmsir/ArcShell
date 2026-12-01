@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -15,6 +15,15 @@ const TERMINAL_COALESCE_MS: u64 = 12;
 struct LocalPaneHandle {
     master: StdMutex<Box<dyn MasterPty + Send>>,
     writer: StdMutex<Box<dyn Write + Send>>,
+    killer: StdMutex<Box<dyn ChildKiller + Send + Sync>>,
+}
+
+impl Drop for LocalPaneHandle {
+    fn drop(&mut self) {
+        if let Ok(mut k) = self.killer.lock() {
+            let _ = k.kill();
+        }
+    }
 }
 
 pub struct LocalShellManager {
@@ -65,6 +74,7 @@ impl LocalShellManager {
 
         let mut child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
+        let killer = child.clone_killer();
 
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
@@ -72,6 +82,7 @@ impl LocalShellManager {
         let handle = Arc::new(LocalPaneHandle {
             master: StdMutex::new(pair.master),
             writer: StdMutex::new(writer),
+            killer: StdMutex::new(killer),
         });
         self.panes.lock().await.insert(pane_id.to_string(), handle);
 
@@ -151,12 +162,18 @@ impl LocalShellManager {
                 .cloned()
                 .ok_or_else(|| anyhow!("local shell pane not found: {pane_id}"))?
         };
-        let mut w = handle
-            .writer
-            .lock()
-            .map_err(|_| anyhow!("local shell writer lock poisoned"))?;
-        w.write_all(data)?;
-        w.flush()?;
+        let payload = data.to_vec();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut w = handle
+                .writer
+                .lock()
+                .map_err(|_| anyhow!("local shell writer lock poisoned"))?;
+            w.write_all(&payload)?;
+            w.flush()?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| anyhow!("local shell write task failed: {e}"))??;
         Ok(())
     }
 
@@ -179,7 +196,12 @@ impl LocalShellManager {
     }
 
     pub async fn close_shell(&self, pane_id: &str) -> Result<()> {
-        self.panes.lock().await.remove(pane_id);
+        let removed = self.panes.lock().await.remove(pane_id);
+        if let Some(handle) = removed {
+            if let Ok(mut k) = handle.killer.lock() {
+                let _ = k.kill();
+            }
+        }
         Ok(())
     }
 }

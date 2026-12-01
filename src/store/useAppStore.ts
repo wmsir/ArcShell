@@ -215,6 +215,7 @@ interface AppState {
   editorState: EditorState | null;
   chmodState: ChmodState | null;
   hostKeyPrompt: HostKeyPromptEvent | null;
+  hostKeyQueue: HostKeyPromptEvent[];
   snippetModalOpen: boolean;
   editingSnippet: Snippet | null;
   snippetVarPrompt: { snippet: Snippet; scope: "pane" | "tab" | "all" } | null;
@@ -304,6 +305,8 @@ interface AppState {
   setEditorState: (s: EditorState | null) => void;
   setChmodState: (s: ChmodState | null) => void;
   setHostKeyPrompt: (evt: HostKeyPromptEvent | null) => void;
+  enqueueHostKeyPrompt: (evt: HostKeyPromptEvent) => void;
+  shiftHostKeyPrompt: (promptId?: string) => void;
   openSnippetModal: (snippet?: Snippet | null) => void;
   closeSnippetModal: () => void;
   setSnippetVarPrompt: (v: { snippet: Snippet; scope: "pane" | "tab" | "all" } | null) => void;
@@ -370,6 +373,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   editorState: null,
   chmodState: null,
   hostKeyPrompt: null,
+  hostKeyQueue: [],
   snippetModalOpen: false,
   editingSnippet: null,
   snippetVarPrompt: null,
@@ -957,6 +961,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!source) return;
 
     const meta = sessions[source.sessionId];
+    if (meta?.protocol === "telnet" || tab.protocol === "telnet") {
+      toast.info("Telnet 为单连接协议，已为您打开新会话标签");
+      void get().duplicateTab(tab.id);
+      return;
+    }
     const newPaneId = uid("pane");
     const count = leaves.length + 1;
     const newLeaf: Extract<PaneNode, { type: "leaf" }> = {
@@ -1448,7 +1457,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   setKeyManagerOpen: (open) => set({ keyManagerOpen: open }),
   setEditorState: (s) => set({ editorState: s }),
   setChmodState: (s) => set({ chmodState: s }),
-  setHostKeyPrompt: (evt) => set({ hostKeyPrompt: evt }),
+  setHostKeyPrompt: (evt) => {
+    if (evt) get().enqueueHostKeyPrompt(evt);
+    else get().shiftHostKeyPrompt();
+  },
+  enqueueHostKeyPrompt: (evt) =>
+    set((s) => {
+      if (s.hostKeyQueue.some((q) => q.promptId === evt.promptId)) {
+        return s;
+      }
+      const next = [...s.hostKeyQueue, evt];
+      return { hostKeyQueue: next, hostKeyPrompt: next[0] ?? null };
+    }),
+  shiftHostKeyPrompt: (promptId) =>
+    set((s) => {
+      const next = promptId
+        ? s.hostKeyQueue.filter((q) => q.promptId !== promptId)
+        : s.hostKeyQueue.slice(1);
+      return { hostKeyQueue: next, hostKeyPrompt: next[0] ?? null };
+    }),
   openSnippetModal: (snippet = null) =>
     set({ snippetModalOpen: true, editingSnippet: snippet }),
   closeSnippetModal: () => set({ snippetModalOpen: false, editingSnippet: null }),

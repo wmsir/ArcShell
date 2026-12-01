@@ -4,29 +4,36 @@ import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 
 export const HostKeyModal: React.FC = () => {
-  const { hostKeyPrompt, setHostKeyPrompt } = useAppStore();
+  const { hostKeyPrompt, hostKeyQueue, shiftHostKeyPrompt } = useAppStore();
 
   if (!hostKeyPrompt) return null;
 
   const respond = async (trust: boolean) => {
     await bridge.resolveHostKeyPrompt(hostKeyPrompt.promptId, trust);
-    setHostKeyPrompt(null);
+    shiftHostKeyPrompt(hostKeyPrompt.promptId);
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
       <div className="w-full max-w-[460px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[10px] shadow-2xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center gap-2">
-          {hostKeyPrompt.mismatch ? (
-            <ShieldAlert className="w-4 h-4 text-[var(--sig-crimson)]" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 text-[var(--sig-amber)]" />
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {hostKeyPrompt.mismatch ? (
+              <ShieldAlert className="w-4 h-4 text-[var(--sig-crimson)]" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-[var(--sig-amber)]" />
+            )}
+            <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+              {hostKeyPrompt.mismatch
+                ? "警告：远程主机密钥指纹已发生变化！"
+                : "验证远程主机公钥指纹"}
+            </span>
+          </div>
+          {hostKeyQueue.length > 1 && (
+            <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-mono-code shrink-0">
+              待确认 1 / {hostKeyQueue.length}
+            </span>
           )}
-          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-            {hostKeyPrompt.mismatch
-              ? "警告：远程主机密钥指纹已发生变化！"
-              : "验证远程主机公钥指纹"}
-          </span>
         </div>
 
         <div className="p-4 space-y-3 text-[12px] text-[var(--text-secondary)]">

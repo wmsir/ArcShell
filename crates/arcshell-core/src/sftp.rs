@@ -80,6 +80,14 @@ impl SftpManager {
         Ok(arc_sftp)
     }
 
+    async fn invalidate_sftp(&self, session_id: &str) {
+        if let Ok(session) = self.ssh.get_session(session_id).await {
+            if let Some(old) = session.sftp.lock().await.take() {
+                let _ = old.close().await;
+            }
+        }
+    }
+
     pub async fn cancel_transfer(&self, task_id: &str) {
         let handle = {
             let guard = self.cancels.lock().await;
@@ -100,6 +108,17 @@ impl SftpManager {
     }
 
     pub async fn list_dir(&self, session_id: &str, path: &str) -> Result<(String, Vec<SftpEntry>)> {
+        match self.list_dir_once(session_id, path).await {
+            Ok(res) => Ok(res),
+            Err(err) if is_recoverable_sftp_err(&err) => {
+                self.invalidate_sftp(session_id).await;
+                self.list_dir_once(session_id, path).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn list_dir_once(&self, session_id: &str, path: &str) -> Result<(String, Vec<SftpEntry>)> {
         if path.contains('\0') {
             return Err(anyhow!("invalid remote path containing NUL byte"));
         }
@@ -130,24 +149,32 @@ impl SftpManager {
             let perms_raw = meta.permissions.unwrap_or(0);
             let perms_mode = perms_raw & 0o7777;
             let perms_octal = format!("{:03o}", perms_raw & 0o777);
+            let is_symlink = file_type.is_symlink();
+            let full_path = join_posix(&resolved, &name);
+            let is_dir = if is_symlink {
+                sftp.metadata(&full_path)
+                    .await
+                    .is_ok_and(|target| target.is_dir())
+            } else {
+                file_type.is_dir()
+            };
             let perms_str = format!(
                 "{}{}",
-                if file_type.is_dir() {
-                    "d"
-                } else if file_type.is_symlink() {
+                if is_symlink {
                     "l"
+                } else if is_dir {
+                    "d"
                 } else {
                     "-"
                 },
                 FilePermissions::from(perms_mode)
             );
-            let full_path = join_posix(&resolved, &name);
 
             entries.push(SftpEntry {
                 name,
                 path: full_path,
-                is_dir: file_type.is_dir(),
-                is_symlink: file_type.is_symlink(),
+                is_dir,
+                is_symlink,
                 size: meta.size.unwrap_or(0),
                 permissions_octal: perms_octal,
                 permissions_str: perms_str,
@@ -228,6 +255,17 @@ impl SftpManager {
     }
 
     pub async fn read_text_file(&self, session_id: &str, path: &str) -> Result<String> {
+        match self.read_text_file_once(session_id, path).await {
+            Ok(res) => Ok(res),
+            Err(err) if is_recoverable_sftp_err(&err) => {
+                self.invalidate_sftp(session_id).await;
+                self.read_text_file_once(session_id, path).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn read_text_file_once(&self, session_id: &str, path: &str) -> Result<String> {
         let clean = sanitize_remote_path(path)?;
         let sftp = self.get_sftp(session_id).await?;
         let meta = sftp.metadata(&clean).await?;
@@ -247,6 +285,17 @@ impl SftpManager {
     }
 
     pub async fn write_text_file(&self, session_id: &str, path: &str, content: &str) -> Result<()> {
+        match self.write_text_file_once(session_id, path, content).await {
+            Ok(()) => Ok(()),
+            Err(err) if is_recoverable_sftp_err(&err) => {
+                self.invalidate_sftp(session_id).await;
+                self.write_text_file_once(session_id, path, content).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn write_text_file_once(&self, session_id: &str, path: &str, content: &str) -> Result<()> {
         let clean = sanitize_remote_path(path)?;
         if clean == "/" {
             return Err(anyhow!("cannot write file to '/'"));
@@ -873,6 +922,23 @@ async fn run_download_task(
             });
         }
     }
+}
+
+fn is_recoverable_sftp_err(err: &anyhow::Error) -> bool {
+    let msg = format!("{err:#}").to_ascii_lowercase();
+    [
+        "closed",
+        "eof",
+        "broken pipe",
+        "reset by peer",
+        "timed out",
+        "timeout",
+        "channel",
+        "transport",
+        "unexpected",
+    ]
+    .iter()
+    .any(|kw| msg.contains(kw))
 }
 
 pub fn sanitize_remote_path(path: &str) -> Result<String> {

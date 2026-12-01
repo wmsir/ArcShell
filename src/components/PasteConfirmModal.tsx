@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { AlertTriangle, ClipboardPaste, CornerDownLeft, X } from "lucide-react";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
@@ -7,6 +7,15 @@ import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
 export const PasteConfirmModal: React.FC = () => {
   const { pendingMultilinePaste, setPendingMultilinePaste, tabs, lockedPanes } = useAppStore();
+
+  useEffect(() => {
+    if (!pendingMultilinePaste) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPendingMultilinePaste(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingMultilinePaste, setPendingMultilinePaste]);
 
   if (!pendingMultilinePaste) return null;
 
@@ -25,19 +34,20 @@ export const PasteConfirmModal: React.FC = () => {
     const rec = termRegistry.get(paneId);
 
     if (tab?.broadcastMode) {
+      const normalized = payload.replace(/\r?\n/g, "\r");
       for (const leaf of collectLeafPanes(tab.root)) {
         if (!lockedPanes[leaf.paneId]) {
-          await bridge.writeShellPane(leaf.kind, leaf.paneId, payload);
+          await bridge.writeShellPane(leaf.kind, leaf.paneId, normalized);
         }
       }
     } else if (rec) {
+      rec.term.paste(payload);
+      rec.term.focus();
+    } else {
       const leaf = tab ? collectLeafPanes(tab.root).find((p) => p.paneId === paneId) : undefined;
       if (leaf) {
-        await bridge.writeShellPane(leaf.kind, leaf.paneId, payload);
-      } else {
-        rec.term.paste(payload);
+        await bridge.writeShellPane(leaf.kind, leaf.paneId, payload.replace(/\r?\n/g, "\r"));
       }
-      rec.term.focus();
     }
     setPendingMultilinePaste(null);
   };

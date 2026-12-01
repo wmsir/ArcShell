@@ -5,7 +5,7 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 
 ---
 
-## 核心特性 / Key Features (v0.3.1)
+## 核心特性 / Key Features (v0.3.2)
 
 - **Xshell 级多会话效率工具栏 (Compose Bar & Quick Command Bar)**
   - **撰写栏 (`ComposeBar`, `Alt+C`)**：支持多行命令草稿、目标作用域一键切换（`当前窗格` / `当前标签分屏` / `全部会话` 含高危指令二次确认防误操作）、可检索并可清空的命令历史弹层（最多 200 条去重持久化）及一键「存为片段」。
@@ -16,7 +16,7 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 - **全套 SSH 端口转发隧道 (`-L` / `-R` / `-D` SOCKS5)**
   - 支持 **本地转发 (`-L`)**、**远程转发 (`-R` / `tcpip_forward`，支持服务端自动分配临时端口 `0`)** 与 **动态 SOCKS5 代理 (`-D`, RFC 1928)**，支持主机级 `autoTunnels` 连接/重连后自动拉起，实时展示活跃连接数与 RX/TX 流量统计。
 - **用户密钥管理器与一键部署 (`Key Manager` & `ssh-copy-id`)**
-  - 内置密钥生成与管理弹窗：支持生成 **Ed25519 / RSA-2048 / RSA-4096** OpenSSH 密钥对（可选口令加密与注释）、扫描 `~/.ssh` 与应用托管目录、自动展开 `~/.ssh/...` 路径并探测默认公钥、安全边界校验删除，以及 **一键部署公钥到当前会话 (`ssh-copy-id`)**。
+  - 内置密钥生成与管理弹窗：支持生成 **Ed25519 / RSA-2048 / RSA-4096** OpenSSH 密钥对（可选口令加密与注释）、扫描 `~/.ssh` 与应用托管目录、自动展开 `~/.ssh/...` 路径并探测默认公钥、二次确认与安全边界校验删除，以及 **一键部署公钥到当前会话 (`ssh-copy-id`)**。
 - **多协议、代理、Xshell 会话迁移与分组管理**
   - 原生支持 **SSH + Telnet (RFC 854/855/1073 NAWS)** 协议、**HTTP CONNECT / SOCKS5 代理**（编辑主机未改代理时保留已加密账密并支持清空）、自定义 `TERM` 类型与连接后自动执行 **启动命令 (`startupCommand`)**，并可选开启 **SSH 意外断线自动退避重连**（最多 3 次）。
   - 支持 **`.xsh` (Xshell UTF-16LE / UTF-8 INI) 多文件导入**、`~/.ssh/config` 导入、主机 JSON 导入/导出（默认脱敏）、主机克隆与 **一键连接整组**。
@@ -25,12 +25,12 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
   - 标签右键菜单：`复制会话`、`重新连接`、`重命名标签`、`切换全标签广播`、`关闭其他/右侧/全部标签`。
   - 全局快捷键：`Ctrl+K` 命令面板（支持上下键选择与回车执行）、`Alt+1..9` 切换标签、`Alt+N` / `Ctrl+Shift+T` 新建主机、`Ctrl+Tab` / `Ctrl+Shift+Tab` 轮切标签、`Alt+C` 撰写栏、`Alt+Q` 快捷命令栏、`Alt+L` 锁定输入。
 - **左侧 SFTP 目录树与高性能并发传输**
-  - 懒加载目录树、OS 原生拖拽上传、256KB 流式 3 路并发队列、在线编辑 (`Ctrl+S`)、`chmod`、`复制远端路径` 与 **`打包 .tar.gz` / `解压归档`**（严格 POSIX 单引号转义）。
+  - 懒加载目录树（支持符号链接目录目标识别、掉线自动重建 SFTP 通道、Windows/POSIX 双栏本地上级路径解析）、OS 原生拖拽上传、256KB 流式 3 路并发队列、在线编辑 (`Ctrl+S`、未保存退出提醒与 `Tab` 缩进)、`chmod`、`复制远端路径` 与 **`打包 .tar.gz` / `解压归档`**（严格 POSIX 单引号转义）。
 - **服务器负载仪表盘 & 监听端口排查 (Live Telemetry & Ports)**
   - 底部 34px 常驻监控条 + 全景大盘（CPU 多核、内存/Swap、磁盘、网卡 RX/TX、Top 进程 `SIGTERM`），新增 **监听端口 (`Ports`)** 标签页（`ss`/`netstat` 自动解析）与一键排障指令。
-- **企业级安全加固 (Security Hardening)**
+- **企业级安全与可靠性加固 (Security & Reliability)**
   - **AES-256-GCM + `zeroize`**：密码、私钥 PEM、口令与代理 URL 加密落盘并在释放时内存清零。
-  - **严格 TOFU 主机指纹校验**：默认开启未知主机与指纹变更强校验弹窗；桌面端启用严格 CSP 与原子落盘。
+  - **严格 TOFU 与并发弹窗队列**：支持多主机并发连接时的指纹校验队列（`待确认 1 / N`）及握手超时自动清理；本地 PTY 关闭/退出时自动回收子进程，桌面端启用严格 CSP 与原子落盘。
 
 ---
 
@@ -62,11 +62,11 @@ npm run tauri dev
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-local.ps1
 ```
-编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe` 与 NSIS 安装包 `ArcShell_0.3.1_x64-setup.exe`）。
+编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe` 与 NSIS 安装包 `ArcShell_0.3.2_x64-setup.exe`）。
 
 ### 4. GitHub Actions 自动多平台编译发布
 推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 与鸿蒙 PC (`.hap`) 全平台编译并发布到 GitHub Releases：
 ```bash
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.3.2
+git push origin v0.3.2
 ```

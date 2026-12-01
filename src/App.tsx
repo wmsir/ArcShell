@@ -49,7 +49,7 @@ export const App: React.FC = () => {
     setCommandPaletteOpen,
     pushTransferEvent,
     markPaneClosed,
-    setHostKeyPrompt,
+    enqueueHostKeyPrompt,
     upsertTunnelUpdate,
     updateSettings,
     openHostModal,
@@ -131,7 +131,7 @@ export const App: React.FC = () => {
     );
     register(
       bridge.subscribeHostKeyVerify((evt) => {
-        setHostKeyPrompt(evt);
+        enqueueHostKeyPrompt(evt);
       })
     );
     register(
@@ -144,7 +144,7 @@ export const App: React.FC = () => {
       cancelled = true;
       unsubs.forEach((fn) => fn());
     };
-  }, [markPaneClosed, pushTransferEvent, setHostKeyPrompt, upsertTunnelUpdate]);
+  }, [markPaneClosed, pushTransferEvent, enqueueHostKeyPrompt, upsertTunnelUpdate]);
 
   // Global Xshell & App shortcuts
   useEffect(() => {

@@ -880,14 +880,21 @@ scrape_configs:
     const localHost = (req.localHost || "127.0.0.1").trim() || "127.0.0.1";
     const remoteHost =
       kind === "dynamic" ? "*" : (req.remoteHost || "").trim() || "127.0.0.1";
-    const remotePort = kind === "dynamic" ? 0 : (req.remotePort ?? 0);
+    const rawRemotePort = kind === "dynamic" ? 0 : (req.remotePort ?? 0);
 
     if (req.localPort < 1 || req.localPort > 65535) {
       throw new Error("本地端口必须在 1 到 65535 之间");
     }
-    if (kind !== "dynamic" && (remotePort < 1 || remotePort > 65535)) {
+    if (kind === "local" && (rawRemotePort < 1 || rawRemotePort > 65535)) {
       throw new Error("远程端口必须在 1 到 65535 之间");
     }
+    if (kind === "remote" && (rawRemotePort < 0 || rawRemotePort > 65535)) {
+      throw new Error("远程监听端口必须在 0 到 65535 之间");
+    }
+    const remotePort =
+      kind === "remote" && rawRemotePort === 0
+        ? Math.floor(32768 + Math.random() * 20000)
+        : rawRemotePort;
 
     for (const existing of this.tunnels.values()) {
       if (existing.status !== "active") continue;

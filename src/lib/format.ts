@@ -70,3 +70,25 @@ export function parentPosix(path: string): string {
   if (idx <= 0) return "/";
   return clean.slice(0, idx);
 }
+
+export function parentLocalPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed === "/" || /^[A-Za-z]:[/\\]?$/.test(trimmed)) {
+    if (/^[A-Za-z]:/.test(trimmed)) {
+      return `${trimmed.slice(0, 2)}\\`;
+    }
+    return trimmed === "/" ? "/" : "";
+  }
+
+  // Windows path with drive letter (C:\foo\bar or C:/foo/bar)
+  if (/^[A-Za-z]:/.test(trimmed)) {
+    const clean = trimmed.replace(/[/\\]+$/, "");
+    const idx = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+    if (idx <= 2) {
+      return `${clean.slice(0, 2)}\\`;
+    }
+    return clean.slice(0, idx);
+  }
+
+  return parentPosix(trimmed);
+}

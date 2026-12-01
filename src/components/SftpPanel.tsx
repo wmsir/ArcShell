@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { bridge, isTauriRuntime } from "../lib/bridge";
-import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentPosix } from "../lib/format";
+import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentLocalPath, parentPosix } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { SessionKind, SftpEntry } from "../types";
 
@@ -189,7 +189,17 @@ const RemoteTreeRow: React.FC<TreeNodeProps> = ({
           <File className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
         )}
 
-        <span className="truncate flex-1">{entry.name}</span>
+        <span className="truncate flex-1 flex items-center gap-1">
+          <span className="truncate">{entry.name}</span>
+          {entry.isSymlink && (
+            <span
+              className="text-[9.5px] font-mono-code text-[var(--sig-amber)] shrink-0"
+              title="符号链接 (Symlink)"
+            >
+              ↗
+            </span>
+          )}
+        </span>
 
         <span className="text-[10px] font-mono-code tabular-nums text-[var(--text-muted)] opacity-75 shrink-0">
           {entry.isDir ? entry.permissionsOctal : formatBytes(entry.size, 0)}
@@ -785,6 +795,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           }}
           onDragLeave={() => setNativeDropping(false)}
           onDrop={async (e) => {
+            if (isTauriRuntime()) return;
             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
               e.preventDefault();
               setNativeDropping(false);
@@ -838,7 +849,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
               </span>
               <button
                 type="button"
-                onClick={() => void loadLocalDir(parentPosix(localDirPath.replace(/\\/g, "/")))}
+                onClick={() => void loadLocalDir(parentLocalPath(localDirPath))}
                 className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
                 title="本地上级目录"
               >

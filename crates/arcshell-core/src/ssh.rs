@@ -89,6 +89,29 @@ struct ShellPaneHandle {
     writer: Arc<ChannelWriteHalf<Msg>>,
 }
 
+struct PromptCleanupGuard {
+    map: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
+    id: String,
+}
+
+impl PromptCleanupGuard {
+    fn disarm(&mut self) {
+        self.id.clear();
+    }
+}
+
+impl Drop for PromptCleanupGuard {
+    fn drop(&mut self) {
+        let id = std::mem::take(&mut self.id);
+        if !id.is_empty() {
+            let map = self.map.clone();
+            tokio::spawn(async move {
+                map.lock().await.remove(&id);
+            });
+        }
+    }
+}
+
 pub struct ClientHandler {
     host: String,
     port: u16,
@@ -122,6 +145,10 @@ impl client::Handler for ClientHandler {
                     let mut map = self.pending_prompts.lock().await;
                     map.insert(prompt_id.clone(), tx);
                 }
+                let mut guard = PromptCleanupGuard {
+                    map: self.pending_prompts.clone(),
+                    id: prompt_id.clone(),
+                };
                 cb(HostKeyPromptEvent {
                     prompt_id: prompt_id.clone(),
                     host: self.host.clone(),
@@ -132,6 +159,7 @@ impl client::Handler for ClientHandler {
                     previous_fingerprint: Some(known.fingerprint),
                 });
                 let trusted = rx.await.unwrap_or(false);
+                guard.disarm();
                 if trusted {
                     let _ = self
                         .storage
@@ -159,6 +187,10 @@ impl client::Handler for ClientHandler {
                 let mut map = self.pending_prompts.lock().await;
                 map.insert(prompt_id.clone(), tx);
             }
+            let mut guard = PromptCleanupGuard {
+                map: self.pending_prompts.clone(),
+                id: prompt_id.clone(),
+            };
             cb(HostKeyPromptEvent {
                 prompt_id,
                 host: self.host.clone(),
@@ -169,6 +201,7 @@ impl client::Handler for ClientHandler {
                 previous_fingerprint: None,
             });
             let trusted = rx.await.unwrap_or(false);
+            guard.disarm();
             if trusted {
                 let _ = self
                     .storage
@@ -1150,5 +1183,38 @@ mod tests {
             expand_tilde_path("/etc/ssh/key"),
             PathBuf::from("/etc/ssh/key")
         );
+    }
+
+    #[tokio::test]
+    async fn pending_prompt_cleaned_up_on_timeout() {
+        let dir = std::env::temp_dir().join(format!("arcshell_prompt_drop_{}", Uuid::new_v4()));
+        let storage = Arc::new(StorageManager::init(dir.clone()).unwrap());
+        let pub1 = PublicKeyOrCertificate::from(PublicKey::new(
+            KeyData::Ed25519(Ed25519PublicKey([9u8; 32])),
+            "timeout-test",
+        ));
+
+        let pending_prompts = Arc::new(Mutex::new(HashMap::new()));
+        let mut handler = ClientHandler {
+            host: "10.9.9.9".into(),
+            port: 22,
+            storage,
+            pending_prompts: pending_prompts.clone(),
+            on_host_key_prompt: Some(Arc::new(|_evt| {
+                // Intentionally never resolve
+            })),
+            remote_forwards: Arc::new(RwLock::new(HashMap::new())),
+        };
+
+        let timed = tokio::time::timeout(
+            Duration::from_millis(40),
+            handler.check_server_key(&pub1),
+        )
+        .await;
+        assert!(timed.is_err());
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(pending_prompts.lock().await.is_empty());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
