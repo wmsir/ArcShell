@@ -110,7 +110,7 @@ export const ChmodModal: React.FC = () => {
           </button>
           <button
             type="submit"
-            className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[12px] font-semibold cursor-pointer"
+            className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer"
           >
             应用权限
           </button>

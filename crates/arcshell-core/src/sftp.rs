@@ -118,6 +118,13 @@ impl SftpManager {
         }
     }
 
+    pub async fn is_remote_dir(&self, session_id: &str, path: &str) -> Result<bool> {
+        let clean = sanitize_remote_path(path)?;
+        let sftp = self.get_sftp(session_id).await?;
+        let meta = sftp.metadata(&clean).await?;
+        Ok(meta.is_dir())
+    }
+
     async fn list_dir_once(&self, session_id: &str, path: &str) -> Result<(String, Vec<SftpEntry>)> {
         if path.contains('\0') {
             return Err(anyhow!("invalid remote path containing NUL byte"));

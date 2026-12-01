@@ -1,5 +1,5 @@
 import React from "react";
-import { Highlighter, Lock, ShieldCheck, Terminal, Unlock, Wifi, Zap } from "lucide-react";
+import { Cpu, Highlighter, Lock, ShieldCheck, Terminal, Unlock, Wifi, Zap } from "lucide-react";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
 export const StatusBar: React.FC = () => {
@@ -13,13 +13,17 @@ export const StatusBar: React.FC = () => {
     updateSettings,
     lockedPanes,
     togglePaneLock,
+    mcpStatus,
+    openSettingsTab,
   } = useAppStore();
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
   const metrics = activeSession ? latestTelemetry[activeSession.sessionId] : undefined;
   const runningTx = transfers.filter((t) => t.status === "running").length;
-  const paneCount = activeTab ? collectLeafPanes(activeTab.root).length : 0;
+  const paneCount = activeTab && activeTab.viewMode !== "xftp" ? collectLeafPanes(activeTab.root).length : 0;
   const activePaneLocked = activeTab ? Boolean(lockedPanes[activeTab.activePaneId]) : false;
+  const mcpEnabled = Boolean(settings.mcp?.enabled);
+  const mcpPort = mcpStatus?.port || settings.mcp?.port || 17890;
 
   return (
     <footer className="h-[24px] shrink-0 px-3 bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] flex items-center justify-between text-[11px] text-[var(--text-secondary)] select-none tabular-nums">
@@ -106,6 +110,20 @@ export const StatusBar: React.FC = () => {
             <span className="hidden md:inline">{activePaneLocked ? "已锁定" : "未锁"}</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => openSettingsTab("mcp")}
+          className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+            mcpEnabled
+              ? "text-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          }`}
+          title="打开 AI / MCP 大模型接口配置"
+        >
+          <Cpu className="w-3 h-3" />
+          <span>{mcpEnabled ? `MCP :${mcpPort}` : "MCP"}</span>
+        </button>
 
         {metrics && (
           <span className="flex items-center gap-1 text-[var(--sig-emerald)] pl-1">

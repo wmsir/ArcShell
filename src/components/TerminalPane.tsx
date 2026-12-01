@@ -5,6 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   CircleDot,
   ClipboardPaste,
@@ -76,6 +77,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     toggleMaximizePane,
     closePane,
     reconnectPane,
+    openXftpTab,
+    sessions,
   } = useAppStore();
 
   const isLocked = Boolean(lockedPanes[paneId]);
@@ -520,6 +523,19 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {(kind === "ssh" || kind === "demo") && sessions[sessionId]?.protocol !== "telnet" && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openXftpTab(sessionId);
+              }}
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer transition-colors"
+              title="打开 Xftp 双栏文件传输 (Alt+F)"
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+            </button>
+          )}
           {/* Lock Input Toggle */}
           <button
             type="button"

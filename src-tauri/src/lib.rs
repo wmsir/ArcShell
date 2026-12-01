@@ -1,13 +1,18 @@
 mod local_shell;
 
+use arcshell_core::mcp::{McpAuditCallback, McpEngine};
+use arcshell_core::mcp_http::McpServerController;
 use arcshell_core::models::{
     AppSettings, ConnectResult, CreateTunnelRequest, ExecResult, GenerateKeyRequest, HostInput,
-    HostPublicView, KnownHostRecord, LocalFsEntry, QuickConnectRequest, ServerMetrics, SftpEntry,
-    Snippet, SshKeyInfo, TunnelInfo,
+    HostPublicView, KnownHostRecord, LocalFsEntry, LocalRootItem, McpAuditEntry, McpServerStatus,
+    QuickConnectRequest, ServerMetrics, SftpEntry, Snippet, SshKeyInfo, TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
-use arcshell_core::storage::{list_local_dir, save_text_atomic};
+use arcshell_core::storage::{
+    list_local_dir, list_local_roots, local_create_dir, local_delete as core_local_delete,
+    local_rename as core_local_rename, save_text_atomic,
+};
 use arcshell_core::tunnel::TunnelUpdateCallback;
 use arcshell_core::ArcShellCore;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -20,6 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub struct AppState {
     pub core: Arc<ArcShellCore>,
     pub local_shell: Arc<LocalShellManager>,
+    pub mcp: Arc<McpServerController>,
 }
 
 #[derive(Clone, Serialize)]
@@ -259,12 +265,14 @@ async fn save_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    state
+    let saved = state
         .core
         .storage
         .save_settings(settings)
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    state.mcp.apply_settings(&saved.mcp).await;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -720,6 +728,100 @@ async fn local_list_dir(path: Option<String>) -> Result<LocalDirPayload, String>
     })
 }
 
+#[tauri::command]
+async fn local_list_roots() -> Result<Vec<LocalRootItem>, String> {
+    Ok(list_local_roots())
+}
+
+#[tauri::command]
+async fn local_mkdir(path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || local_create_dir(&path))
+        .await
+        .map_err(|e| format!("local_mkdir task failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn local_rename(old_path: String, new_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core_local_rename(&old_path, &new_path))
+        .await
+        .map_err(|e| format!("local_rename task failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn local_delete(path: String, is_dir: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core_local_delete(&path, is_dir))
+        .await
+        .map_err(|e| format!("local_delete task failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn mcp_get_status(state: State<'_, AppState>) -> Result<McpServerStatus, String> {
+    Ok(state.mcp.get_status().await)
+}
+
+#[tauri::command]
+async fn mcp_regenerate_token(state: State<'_, AppState>) -> Result<McpServerStatus, String> {
+    let saved = state
+        .core
+        .storage
+        .regenerate_mcp_token()
+        .await
+        .map_err(map_err)?;
+    Ok(state.mcp.apply_settings(&saved.mcp).await)
+}
+
+#[tauri::command]
+async fn mcp_get_audit_log(state: State<'_, AppState>) -> Result<Vec<McpAuditEntry>, String> {
+    Ok(state.mcp.engine.get_audit_log().await)
+}
+
+#[tauri::command]
+async fn mcp_clear_audit_log(state: State<'_, AppState>) -> Result<(), String> {
+    state.mcp.engine.clear_audit_log().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mcp_list_tools() -> Result<Vec<serde_json::Value>, String> {
+    Ok(McpEngine::tool_definitions())
+}
+
+#[tauri::command]
+async fn mcp_test_ping(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let init = state
+        .mcp
+        .engine
+        .handle_jsonrpc(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize"
+        }))
+        .await;
+    let tools = state
+        .mcp
+        .engine
+        .handle_jsonrpc(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list"
+        }))
+        .await;
+    Ok(serde_json::json!({
+        "ok": true,
+        "initialize": init,
+        "toolCount": tools
+            .as_ref()
+            .and_then(|v| v.get("result"))
+            .and_then(|r| r.get("tools"))
+            .and_then(|t| t.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0)
+    }))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -740,7 +842,35 @@ pub fn run() {
                 ArcShellCore::new(data_dir).expect("failed initializing ArcShellCore storage"),
             );
             let local_shell = Arc::new(LocalShellManager::new());
-            app.manage(AppState { core, local_shell });
+            let app_transfer = app.handle().clone();
+            let mcp_progress: ProgressCallback = Arc::new(move |evt| {
+                let _ = app_transfer.emit("transfer-progress", evt);
+            });
+            let app_audit = app.handle().clone();
+            let mcp_audit: McpAuditCallback = Arc::new(move |entry| {
+                let _ = app_audit.emit("mcp-audit", entry);
+            });
+            let mcp_engine = Arc::new(McpEngine::new(
+                core.clone(),
+                Some(make_host_key_cb(app.handle().clone())),
+                Some(mcp_progress),
+                Some(mcp_audit),
+            ));
+            let mcp = Arc::new(McpServerController::new(mcp_engine));
+            let mcp_boot = mcp.clone();
+            let core_boot = core.clone();
+            tauri::async_runtime::spawn(async move {
+                let settings = core_boot.storage.get_settings().await;
+                if settings.mcp.enabled {
+                    mcp_boot.apply_settings(&settings.mcp).await;
+                }
+            });
+
+            app.manage(AppState {
+                core,
+                local_shell,
+                mcp,
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -795,6 +925,16 @@ pub fn run() {
             sftp_download,
             sftp_cancel_transfer,
             local_list_dir,
+            local_list_roots,
+            local_mkdir,
+            local_rename,
+            local_delete,
+            mcp_get_status,
+            mcp_regenerate_token,
+            mcp_get_audit_log,
+            mcp_clear_audit_log,
+            mcp_list_tools,
+            mcp_test_ping,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ArcShell");

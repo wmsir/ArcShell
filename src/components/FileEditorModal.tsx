@@ -130,7 +130,7 @@ export const FileEditorModal: React.FC = () => {
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave()}
-                  className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[12px] font-semibold flex items-center gap-1.5 hover:brightness-110 cursor-pointer"
+                  className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold flex items-center gap-1.5 hover:brightness-110 cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{saving ? "保存中..." : "保存 (Ctrl+S)"}</span>

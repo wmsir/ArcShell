@@ -95,7 +95,7 @@ export const QuickCommandBar: React.FC = () => {
             onClick={() => setScope("pane")}
             className={`px-1.5 h-5 cursor-pointer ${
               scope === "pane"
-                ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                ? "bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -106,7 +106,7 @@ export const QuickCommandBar: React.FC = () => {
             onClick={() => setScope("all")}
             className={`px-1.5 h-5 cursor-pointer ${
               scope === "all"
-                ? "bg-[var(--sig-amber)] text-[#06101B] font-semibold"
+                ? "bg-[var(--sig-amber)] text-[var(--accent-fg)] font-semibold"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
             title={`全部会话 (${tabs.length})`}

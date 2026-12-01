@@ -73,7 +73,7 @@ export const HostKeyModal: React.FC = () => {
             className={`h-7 px-3.5 rounded-[5px] text-[12px] font-semibold cursor-pointer ${
               hostKeyPrompt.mismatch
                 ? "bg-[var(--sig-crimson)] text-white"
-                : "bg-[var(--accent)] text-[#06101B]"
+                : "bg-[var(--accent)] text-[var(--accent-fg)]"
             }`}
           >
             信任并继续

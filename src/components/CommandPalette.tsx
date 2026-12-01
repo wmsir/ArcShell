@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Cable, Code2, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
+import { ArrowLeftRight, Cable, Code2, Cpu, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 
@@ -18,6 +18,8 @@ export const CommandPalette: React.FC = () => {
     toggleTelemetry,
     setSidebarView,
     setKeyManagerOpen,
+    openXftpTab,
+    openSettingsTab,
     togglePaneLock,
     updateSettings,
   } = useAppStore();
@@ -44,6 +46,22 @@ export const CommandPalette: React.FC = () => {
       run: () => void;
     }> = [];
 
+    list.push({
+      id: "act-xftp",
+      kind: "SFTP",
+      title: "打开 Xftp 全屏双栏文件传输工作区 (Alt+F)",
+      subtitle: "本地与远程大表格对比、同步浏览、多选拖拽与传输队列管理",
+      icon: <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => openXftpTab(),
+    });
+    list.push({
+      id: "act-mcp",
+      kind: "AI / MCP",
+      title: "配置 AI / MCP 大模型调用接口",
+      subtitle: "启用本地 Streamable HTTP / arcshell-mcp Stdio 协议与令牌管理",
+      icon: <Cpu className="w-4 h-4 text-[var(--sig-emerald)]" />,
+      run: () => openSettingsTab("mcp"),
+    });
     list.push({
       id: "act-demo",
       kind: "Action",
@@ -171,6 +189,8 @@ export const CommandPalette: React.FC = () => {
     toggleTelemetry,
     setSidebarView,
     setKeyManagerOpen,
+    openXftpTab,
+    openSettingsTab,
     togglePaneLock,
     updateSettings,
   ]);

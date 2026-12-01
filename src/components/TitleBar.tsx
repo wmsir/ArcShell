@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  ArrowLeftRight,
   Command,
   CopyPlus,
   Cpu,
@@ -35,6 +36,7 @@ export const TitleBar: React.FC = () => {
     toggleBroadcastMode,
     openDemoSession,
     openLocalSession,
+    openXftpTab,
     openHostModal,
     setCommandPaletteOpen,
     setSettingsOpen,
@@ -170,7 +172,12 @@ export const TitleBar: React.FC = () => {
               ) : (
                 <span className="truncate flex-1">{tab.title}</span>
               )}
-              {tab.protocol === "telnet" && (
+              {tab.viewMode === "xftp" && (
+                <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">
+                  XFTP
+                </span>
+              )}
+              {tab.viewMode !== "xftp" && tab.protocol === "telnet" && (
                 <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]">
                   TEL
                 </span>
@@ -226,6 +233,15 @@ export const TitleBar: React.FC = () => {
           >
             <Sparkles className="w-3 h-3" />
             <span>Demo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openXftpTab()}
+            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 border border-[var(--accent)]/30 transition-colors cursor-pointer"
+            title="打开 Xftp 全屏双栏文件传输工作区 (Alt+F)"
+          >
+            <ArrowLeftRight className="w-3 h-3" />
+            <span className="hidden md:inline">Xftp 传输</span>
           </button>
         </div>
       </div>
@@ -287,6 +303,16 @@ export const TitleBar: React.FC = () => {
           }}
           className="fixed z-50 w-[195px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl text-[12px]"
         >
+          {menuTab.viewMode !== "xftp" && menuTab.kind !== "local" && menuTab.protocol !== "telnet" && (
+            <button
+              type="button"
+              onClick={() => openXftpTab(menuTab.primarySessionId)}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer text-left"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>打开 Xftp 文件传输</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void duplicateTab(menuTab.id)}

@@ -1,5 +1,6 @@
-import React, { useRef, useState } from "react";
+import React, { Suspense, lazy, useRef, useState } from "react";
 import {
+  ArrowLeftRight,
   FileDown,
   FolderTree,
   Plus,
@@ -11,6 +12,10 @@ import {
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 import type { PaneNode, TabItem } from "../types";
 import { TerminalPane } from "./TerminalPane";
+
+const XftpWorkspace = lazy(() =>
+  import("./XftpWorkspace").then((m) => ({ default: m.XftpWorkspace }))
+);
 
 interface SplitRendererProps {
   tab: TabItem;
@@ -96,6 +101,7 @@ export const TerminalStage: React.FC = () => {
     connectSavedHost,
     openDemoSession,
     openLocalSession,
+    openXftpTab,
     openHostModal,
     importSshConfig,
     toggleBroadcastMode,
@@ -175,6 +181,25 @@ export const TerminalStage: React.FC = () => {
               </div>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => openXftpTab()}
+            className="w-full px-4 py-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] flex items-center justify-between text-left transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5">
+              <ArrowLeftRight className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              <div>
+                <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                  打开 Xftp 全屏双栏文件传输工作区 (Alt+F)
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  本地与远程双向拖拽、目录对比、同步浏览、多文件队列与操作审计
+                </div>
+              </div>
+            </div>
+            <span className="text-[11px] font-medium text-[var(--accent)] shrink-0">打开 →</span>
+          </button>
 
           {/* Saved Hosts Quick Pick + SSH Config Import */}
           <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden">
@@ -273,7 +298,17 @@ export const TerminalStage: React.FC = () => {
               }}
               className={`absolute inset-0 ${visible ? "flex" : "hidden"}`}
             >
-              {maximizedLeaf ? (
+              {tab.viewMode === "xftp" ? (
+                <Suspense
+                  fallback={
+                    <div className="flex-1 flex items-center justify-center text-[12px] text-[var(--text-muted)]">
+                      正在加载 Xftp 文件传输工作区...
+                    </div>
+                  }
+                >
+                  <XftpWorkspace tab={tab} />
+                </Suspense>
+              ) : maximizedLeaf ? (
                 <TerminalPane
                   tabId={tab.id}
                   paneId={maximizedLeaf.paneId}

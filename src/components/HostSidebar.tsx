@@ -243,7 +243,7 @@ export const HostSidebar: React.FC = () => {
           </div>
           <button
             type="submit"
-            className="h-7 px-2 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[11px] font-semibold hover:brightness-110 cursor-pointer shrink-0"
+            className="h-7 px-2 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold hover:brightness-110 cursor-pointer shrink-0"
           >
             直连
           </button>

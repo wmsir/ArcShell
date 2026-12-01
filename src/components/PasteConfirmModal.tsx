@@ -115,7 +115,7 @@ export const PasteConfirmModal: React.FC = () => {
           <button
             type="button"
             onClick={() => void deliverText(text)}
-            className="h-8 px-3.5 rounded-[6px] bg-[var(--sig-amber)] text-[#06101B] text-[12px] font-semibold hover:brightness-110 flex items-center gap-1.5 cursor-pointer"
+            className="h-8 px-3.5 rounded-[6px] bg-[var(--sig-amber)] text-[var(--accent-fg)] text-[12px] font-semibold hover:brightness-110 flex items-center gap-1.5 cursor-pointer"
           >
             <ClipboardPaste className="w-3.5 h-3.5" />
             <span>确认粘贴</span>

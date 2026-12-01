@@ -365,6 +365,53 @@ pub struct LocalFsEntry {
     pub modified_ts: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalRootItem {
+    pub label: String,
+    pub path: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveSessionSummary {
+    pub session_id: String,
+    pub host_label: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub home_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpAuditEntry {
+    pub id: String,
+    pub timestamp_ms: i64,
+    pub tool: String,
+    pub summary: String,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub url: String,
+    pub bind_host: String,
+    pub port: u16,
+    pub auth_token: String,
+    pub allow_exec: bool,
+    pub allow_sftp_write: bool,
+    pub auto_trust_known_hosts: bool,
+    pub tool_count: usize,
+    pub last_error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TransferDirection {
@@ -585,13 +632,56 @@ pub struct AppSettings {
     pub highlight_rules: Vec<HighlightRule>,
     #[serde(default)]
     pub auto_reconnect: bool,
+    #[serde(default)]
+    pub mcp: McpSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_mcp_bind_host")]
+    pub bind_host: String,
+    #[serde(default = "default_mcp_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub auth_token: String,
+    #[serde(default = "default_true")]
+    pub allow_exec: bool,
+    #[serde(default = "default_true")]
+    pub allow_sftp_write: bool,
+    #[serde(default)]
+    pub auto_trust_known_hosts: bool,
+}
+
+fn default_mcp_bind_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_mcp_port() -> u16 {
+    17890
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_host: default_mcp_bind_host(),
+            port: default_mcp_port(),
+            auth_token: String::new(),
+            allow_exec: true,
+            allow_sftp_write: true,
+            auto_trust_known_hosts: false,
+        }
+    }
 }
 
 fn default_ui_theme() -> String {
-    "obsidian".to_string()
+    "light".to_string()
 }
 fn default_term_theme() -> String {
-    "arc-obsidian".to_string()
+    "nord-light".to_string()
 }
 fn default_font_family() -> String {
     "\"JetBrains Mono\", \"Cascadia Code\", \"Fira Code\", Consolas, monospace".to_string()
@@ -634,6 +724,7 @@ impl Default for AppSettings {
             highlight_enabled: true,
             highlight_rules: default_highlight_rules(),
             auto_reconnect: false,
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -767,6 +858,14 @@ mod tests {
     #[test]
     fn tofu_strict_default_and_xshell_settings_defaults() {
         let def = AppSettings::default();
+        assert_eq!(def.theme, "light");
+        assert_eq!(def.terminal_theme, "nord-light");
+        assert!(!def.mcp.enabled);
+        assert_eq!(def.mcp.bind_host, "127.0.0.1");
+        assert_eq!(def.mcp.port, 17890);
+        assert!(def.mcp.allow_exec);
+        assert!(def.mcp.allow_sftp_write);
+        assert!(!def.mcp.auto_trust_known_hosts);
         assert!(!def.auto_accept_unknown_host_key);
         assert!(!def.right_click_paste);
         assert!(def.copy_on_select);
@@ -778,6 +877,10 @@ mod tests {
         assert!(!def.auto_reconnect);
 
         let parsed: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed.theme, "light");
+        assert_eq!(parsed.terminal_theme, "nord-light");
+        assert!(!parsed.mcp.enabled);
+        assert_eq!(parsed.mcp.port, 17890);
         assert!(!parsed.auto_accept_unknown_host_key);
         assert!(!parsed.right_click_paste);
         assert!(parsed.copy_on_select);

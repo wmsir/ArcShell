@@ -151,7 +151,7 @@ export const TunnelsPanel: React.FC = () => {
             onClick={() => handleKindChange("local")}
             className={`h-6 rounded-[4px] font-medium cursor-pointer transition-colors ${
               kind === "local"
-                ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                ? "bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -162,7 +162,7 @@ export const TunnelsPanel: React.FC = () => {
             onClick={() => handleKindChange("remote")}
             className={`h-6 rounded-[4px] font-medium cursor-pointer transition-colors ${
               kind === "remote"
-                ? "bg-[var(--sig-amber)] text-[#06101B] font-semibold"
+                ? "bg-[var(--sig-amber)] text-[var(--accent-fg)] font-semibold"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -173,7 +173,7 @@ export const TunnelsPanel: React.FC = () => {
             onClick={() => handleKindChange("dynamic")}
             className={`h-6 rounded-[4px] font-medium cursor-pointer transition-colors ${
               kind === "dynamic"
-                ? "bg-[var(--sig-emerald)] text-[#06101B] font-semibold"
+                ? "bg-[var(--sig-emerald)] text-[var(--accent-fg)] font-semibold"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -330,7 +330,7 @@ export const TunnelsPanel: React.FC = () => {
         <button
           type="submit"
           disabled={submitting || remoteSessions.length === 0}
-          className="w-full h-7 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[11.5px] font-semibold flex items-center justify-center gap-1 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+          className="w-full h-7 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-semibold flex items-center justify-center gap-1 hover:brightness-110 disabled:opacity-50 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>

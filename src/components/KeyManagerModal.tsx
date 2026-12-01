@@ -265,7 +265,7 @@ export const KeyManagerModal: React.FC = () => {
                 <button
                   type="submit"
                   disabled={generating}
-                  className="w-full h-8 px-3 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[12px] font-semibold hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                  className="w-full h-8 px-3 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold hover:brightness-110 disabled:opacity-50 cursor-pointer"
                 >
                   {generating ? "生成中..." : "生成密钥对"}
                 </button>

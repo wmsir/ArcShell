@@ -1,5 +1,7 @@
 pub mod crypto;
 pub mod keygen;
+pub mod mcp;
+pub mod mcp_http;
 pub mod models;
 pub mod sftp;
 pub mod ssh;

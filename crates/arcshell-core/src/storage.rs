@@ -1,10 +1,11 @@
 use crate::crypto::VaultCrypto;
 use crate::models::{
     AppSettings, AuthType, HostConfig, HostInput, HostProtocol, HostPublicView, KnownHostRecord,
-    LocalFsEntry, Snippet,
+    LocalFsEntry, LocalRootItem, Snippet,
 };
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
+use rand::RngCore;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -36,13 +37,18 @@ impl StorageManager {
         }
         let known_hosts =
             load_json_or_default::<Vec<KnownHostRecord>>(&data_dir.join("known_hosts.json"))?;
-        let settings = if data_dir.join("settings.json").exists() {
-            load_json_or_default::<AppSettings>(&data_dir.join("settings.json"))?
+        let settings_path = data_dir.join("settings.json");
+        let mut settings = if settings_path.exists() {
+            load_json_or_default::<AppSettings>(&settings_path)?
         } else {
-            let def = AppSettings::default();
-            save_json(&data_dir.join("settings.json"), &def)?;
-            def
+            AppSettings::default()
         };
+        if !settings_path.exists() || settings.mcp.auth_token.trim().is_empty() {
+            if settings.mcp.auth_token.trim().is_empty() {
+                settings.mcp.auth_token = generate_mcp_token();
+            }
+            save_json(&settings_path, &settings)?;
+        }
 
         Ok(Self {
             data_dir,
@@ -372,11 +378,22 @@ impl StorageManager {
         self.settings.read().await.clone()
     }
 
-    pub async fn save_settings(&self, settings: AppSettings) -> Result<AppSettings> {
+    pub async fn save_settings(&self, mut settings: AppSettings) -> Result<AppSettings> {
+        if settings.mcp.auth_token.trim().is_empty() {
+            settings.mcp.auth_token = generate_mcp_token();
+        }
         let mut guard = self.settings.write().await;
         *guard = settings.clone();
         save_json(&self.data_dir.join("settings.json"), &*guard)?;
         Ok(settings)
+    }
+
+    pub async fn regenerate_mcp_token(&self) -> Result<AppSettings> {
+        let mut guard = self.settings.write().await;
+        guard.mcp.auth_token = generate_mcp_token();
+        let next = guard.clone();
+        save_json(&self.data_dir.join("settings.json"), &next)?;
+        Ok(next)
     }
 
     pub async fn list_known_hosts(&self) -> Vec<KnownHostRecord> {
@@ -921,6 +938,135 @@ fn strip_win_verbatim(p: &str) -> String {
     p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
 }
 
+pub fn generate_mcp_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+pub fn list_local_roots() -> Vec<LocalRootItem> {
+    let mut roots = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let mut push_if_exists = |label: String, pb: PathBuf, kind: &str| {
+        if !pb.exists() {
+            return;
+        }
+        let canonical = fs::canonicalize(&pb).unwrap_or(pb);
+        let p = strip_win_verbatim(&canonical.to_string_lossy());
+        if seen.insert(p.clone()) {
+            roots.push(LocalRootItem {
+                label,
+                path: p,
+                kind: kind.to_string(),
+            });
+        }
+    };
+
+    if let Some(home) = dirs::home_dir() {
+        push_if_exists("主目录 (Home)".to_string(), home, "home");
+    }
+    if let Some(desktop) = dirs::desktop_dir() {
+        push_if_exists("桌面 (Desktop)".to_string(), desktop, "desktop");
+    }
+    if let Some(download) = dirs::download_dir() {
+        push_if_exists("下载 (Downloads)".to_string(), download, "downloads");
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        for letter in b'A'..=b'Z' {
+            let ch = letter as char;
+            let raw = format!("{ch}:\\");
+            let pb = PathBuf::from(&raw);
+            if pb.exists() && seen.insert(raw.clone()) {
+                roots.push(LocalRootItem {
+                    label: format!("本地磁盘 ({ch}:)"),
+                    path: raw,
+                    kind: "drive".to_string(),
+                });
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        push_if_exists("根目录 (/)".to_string(), PathBuf::from("/"), "root");
+        push_if_exists("临时目录 (/tmp)".to_string(), PathBuf::from("/tmp"), "root");
+    }
+
+    roots
+}
+
+pub fn local_create_dir(path: &str) -> Result<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(anyhow!("invalid local directory path"));
+    }
+    fs::create_dir_all(trimmed)
+        .with_context(|| format!("failed creating local directory '{trimmed}'"))
+}
+
+pub fn local_rename(old_path: &str, new_path: &str) -> Result<()> {
+    let old_trimmed = old_path.trim();
+    let new_trimmed = new_path.trim();
+    if old_trimmed.is_empty()
+        || new_trimmed.is_empty()
+        || old_trimmed.contains('\0')
+        || new_trimmed.contains('\0')
+    {
+        return Err(anyhow!("invalid local rename path"));
+    }
+    fs::rename(old_trimmed, new_trimmed)
+        .with_context(|| format!("failed renaming '{old_trimmed}' to '{new_trimmed}'"))
+}
+
+fn is_protected_local_root(path: &Path) -> bool {
+    let raw = strip_win_verbatim(&path.to_string_lossy());
+    let norm = raw.trim().trim_end_matches(['/', '\\']);
+    if norm.is_empty() {
+        return true;
+    }
+    // Windows drive root such as "C:" or "C:\"
+    if norm.len() == 2 && norm.as_bytes()[0].is_ascii_alphabetic() && norm.as_bytes()[1] == b':' {
+        return true;
+    }
+    if let Some(home) = dirs::home_dir() {
+        let canonical_home = fs::canonicalize(&home).unwrap_or(home);
+        let canonical_target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if strip_win_verbatim(&canonical_home.to_string_lossy())
+            .eq_ignore_ascii_case(&strip_win_verbatim(&canonical_target.to_string_lossy()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn local_delete(path: &str, is_dir: bool) -> Result<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(anyhow!("invalid local path"));
+    }
+    let target = Path::new(trimmed);
+    if is_protected_local_root(target) {
+        return Err(anyhow!("refusing to delete protected system or home root path"));
+    }
+    if is_dir {
+        fs::remove_dir_all(target)
+            .with_context(|| format!("failed deleting local directory '{trimmed}'"))?;
+    } else {
+        fs::remove_file(target)
+            .with_context(|| format!("failed deleting local file '{trimmed}'"))?;
+    }
+    Ok(())
+}
+
 fn load_json_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
     if !path.exists() {
         return Ok(T::default());
@@ -1449,5 +1595,38 @@ Host *
         assert!(dec2.proxy_url.is_none());
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn local_fs_helpers_create_rename_delete_and_guard_roots() {
+        assert!(local_delete("/", true).is_err());
+        assert!(local_delete("C:\\", true).is_err());
+        assert!(local_delete("C:", true).is_err());
+        if let Some(home) = dirs::home_dir() {
+            assert!(local_delete(&home.to_string_lossy(), true).is_err());
+        }
+
+        let roots = list_local_roots();
+        assert!(!roots.is_empty());
+
+        let base = std::env::temp_dir().join(format!("arcshell_local_fs_{}", Uuid::new_v4()));
+        let sub = base.join("alpha");
+        let renamed = base.join("beta");
+        local_create_dir(&sub.to_string_lossy()).unwrap();
+        assert!(sub.is_dir());
+
+        let file_a = sub.join("hello.txt");
+        let file_b = sub.join("world.txt");
+        fs::write(&file_a, b"arcshell").unwrap();
+        local_rename(&file_a.to_string_lossy(), &file_b.to_string_lossy()).unwrap();
+        assert!(!file_a.exists() && file_b.is_file());
+
+        local_rename(&sub.to_string_lossy(), &renamed.to_string_lossy()).unwrap();
+        assert!(renamed.join("world.txt").is_file());
+
+        local_delete(&renamed.join("world.txt").to_string_lossy(), false).unwrap();
+        local_delete(&renamed.to_string_lossy(), true).unwrap();
+        local_delete(&base.to_string_lossy(), true).unwrap();
+        assert!(!base.exists());
     }
 }

@@ -2,9 +2,9 @@ import type { ITheme } from "@xterm/xterm";
 import type { TerminalThemeId, UiThemeId } from "../types";
 
 export const UI_THEMES: Array<{ id: UiThemeId; label: string; dot: string }> = [
+  { id: "light", label: "Nordic Paper (明亮)", dot: "#0284C7" },
   { id: "obsidian", label: "Obsidian Slate", dot: "#38BDF8" },
   { id: "amber", label: "Midnight Amber", dot: "#F59E0B" },
-  { id: "light", label: "Nordic Paper", dot: "#0284C7" },
 ];
 
 export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: ITheme }> = {
@@ -89,11 +89,11 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   "nord-light": {
     label: "Nord Light",
     theme: {
-      background: "#F8FAFC",
-      foreground: "#1E293B",
+      background: "#FFFFFF",
+      foreground: "#0F172A",
       cursor: "#0284C7",
-      cursorAccent: "#F8FAFC",
-      selectionBackground: "rgba(2, 132, 199, 0.22)",
+      cursorAccent: "#FFFFFF",
+      selectionBackground: "rgba(2, 132, 199, 0.20)",
       black: "#334155",
       red: "#DC2626",
       green: "#059669",

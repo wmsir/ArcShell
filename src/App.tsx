@@ -51,10 +51,14 @@ export const App: React.FC = () => {
     markPaneClosed,
     enqueueHostKeyPrompt,
     upsertTunnelUpdate,
+    pushMcpAudit,
     updateSettings,
     openHostModal,
+    openXftpTab,
     setActiveTab,
     togglePaneLock,
+    tabs,
+    activeTabId,
     settings,
     hostModalOpen,
     commandPaletteOpen,
@@ -139,12 +143,17 @@ export const App: React.FC = () => {
         upsertTunnelUpdate(info);
       })
     );
+    register(
+      bridge.subscribeMcpAudit((entry) => {
+        pushMcpAudit(entry);
+      })
+    );
 
     return () => {
       cancelled = true;
       unsubs.forEach((fn) => fn());
     };
-  }, [markPaneClosed, pushTransferEvent, enqueueHostKeyPrompt, upsertTunnelUpdate]);
+  }, [markPaneClosed, pushTransferEvent, enqueueHostKeyPrompt, upsertTunnelUpdate, pushMcpAudit]);
 
   // Global Xshell & App shortcuts
   useEffect(() => {
@@ -213,6 +222,13 @@ export const App: React.FC = () => {
         return;
       }
 
+      // Alt+F -> Open Xftp full-workspace transfer tab
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        openXftpTab();
+        return;
+      }
+
       // Font Zoom (Ctrl+=/Ctrl+-/Ctrl+0)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const target = e.target as HTMLElement | null;
@@ -238,7 +254,10 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openHostModal, setActiveTab, setCommandPaletteOpen, togglePaneLock, updateSettings]);
+  }, [openHostModal, openXftpTab, setActiveTab, setCommandPaletteOpen, togglePaneLock, updateSettings]);
+
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const isXftpActive = activeTab?.viewMode === "xftp";
 
   const handleSidebarResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -287,11 +306,11 @@ export const App: React.FC = () => {
           className="split-gutter-h shrink-0"
         />
 
-        {/* Center Stage: Split Terminal + Quick Command Bar + Compose Bar + Server Load Telemetry */}
+        {/* Center Stage: Split Terminal / Xftp + Quick Command Bar + Compose Bar + Server Load Telemetry */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           <TerminalStage />
-          <QuickCommandBar />
-          <ComposeBar />
+          {!isXftpActive && <QuickCommandBar />}
+          {!isXftpActive && <ComposeBar />}
           <TelemetryPanel />
         </main>
 

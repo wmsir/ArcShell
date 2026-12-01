@@ -113,6 +113,54 @@ export interface LocalFsEntry {
   modifiedTs: number;
 }
 
+export interface LocalRootItem {
+  label: string;
+  path: string;
+  kind: string;
+}
+
+export interface McpSettings {
+  enabled: boolean;
+  bindHost: string;
+  port: number;
+  authToken: string;
+  allowExec: boolean;
+  allowSftpWrite: boolean;
+  autoTrustKnownHosts: boolean;
+}
+
+export interface McpAuditEntry {
+  id: string;
+  timestampMs: number;
+  tool: string;
+  summary: string;
+  ok: boolean;
+  error?: string | null;
+  durationMs: number;
+}
+
+export interface McpServerStatus {
+  enabled: boolean;
+  running: boolean;
+  url: string;
+  bindHost: string;
+  port: number;
+  authToken: string;
+  allowExec: boolean;
+  allowSftpWrite: boolean;
+  autoTrustKnownHosts: boolean;
+  toolCount: number;
+  lastError?: string | null;
+}
+
+export interface XftpLogEntry {
+  id: string;
+  timestampMs: number;
+  op: string;
+  detail: string;
+  ok: boolean;
+}
+
 export type TransferDirection = "upload" | "download";
 export type TransferStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -226,6 +274,7 @@ export interface AppSettings {
   highlightEnabled: boolean;
   highlightRules: HighlightRule[];
   autoReconnect: boolean;
+  mcp?: McpSettings;
 }
 
 export interface KnownHostRecord {
@@ -344,6 +393,7 @@ export interface TabItem {
   colorTag: string;
   kind: SessionKind;
   protocol?: HostProtocol;
+  viewMode?: "terminal" | "xftp";
   primarySessionId: string;
   root: PaneNode;
   activePaneId: string;

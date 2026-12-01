@@ -5,7 +5,16 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 
 ---
 
-## 核心特性 / Key Features (v0.3.2)
+## 核心特性 / Key Features (v0.4.0)
+
+- **全新默认明亮外观 (Nordic Paper Light Mode Default)**
+  - 默认以清爽通透的 **Nordic Paper** 明亮主题搭配 **Nord Light** 终端配色启动（无黑屏闪烁），并在顶栏快捷按钮及全局设置中无缝切换 **Nordic Paper / Obsidian Slate / Midnight Amber** 三套主题。
+- **全屏工作区级 Xftp 双栏文件传输管理器 (`XftpWorkspace`, `Alt+F`)**
+  - **独立全屏标签工作区**：支持顶栏 `Xftp 传输`、侧栏按钮、终端窗格右上角按钮、Tab 右键菜单及 `Ctrl+K` 命令面板一键打开，左右双栏可调分栏占比，彻底告别窄侧栏小框限制。
+  - **完整 Xftp 专业体验**：左侧本地计算机（盘符/桌面/下载/主目录快捷切换、`mkdir`/`rename`/`delete`、多选、面包屑+可编辑路径栏）对照右侧远程 SFTP 服务器（书签导航、在线编辑、`chmod`、打包/解压、终端 `cd`）；内置 **同步浏览 (Sync Browse)**、**目录对比 (Compare Dirs：自动识别仅本地/仅远端/较新/大小差异并一键同步差异)**、键盘导航 (`Enter`/`Backspace`/`F2`/`F5`/`Delete`/`Ctrl+A`) 与底部 **可调高传输队列 + 操作日志 Dock**。
+- **内置 AI / MCP 大模型调用接口 (`Model Context Protocol`)**
+  - **本地回环 Streamable HTTP MCP 服务端**（默认 `127.0.0.1:17890/mcp` + 64 位 CSPRNG Bearer Token 恒定时间鉴权）+ **独立 Stdio 桥接/无头 CLI `arcshell-mcp`**（共享 AES-256-GCM 密库与已知主机指纹库，优先复用运行中的桌面端进程及实时 UI 传输队列）。
+  - **预留 15 项大模型工具 + 3 类资源**：`list_hosts` / `list_sessions` / `ssh_connect` / `ssh_disconnect` / `ssh_exec` / `ssh_exec_script`（通过 stdin 稳定流式执行多行脚本与本地脚本文件）/ `list_snippets` / `run_snippet` / `sftp_list_dir` / `sftp_read_file` / `sftp_write_file` / `sftp_upload` / `sftp_download` / `sftp_manage` / `server_telemetry`，在设置窗 **AI / MCP 接口** 标签页内一键复制 Claude Desktop / Antigravity / Cursor 客户端配置并实时审计调用日志。
 
 - **Xshell 级多会话效率工具栏 (Compose Bar & Quick Command Bar)**
   - **撰写栏 (`ComposeBar`, `Alt+C`)**：支持多行命令草稿、目标作用域一键切换（`当前窗格` / `当前标签分屏` / `全部会话` 含高危指令二次确认防误操作）、可检索并可清空的命令历史弹层（最多 200 条去重持久化）及一键「存为片段」。
@@ -62,11 +71,11 @@ npm run tauri dev
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-local.ps1
 ```
-编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe` 与 NSIS 安装包 `ArcShell_0.3.2_x64-setup.exe`）。
+编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe`、`arcshell-mcp.exe` 与 NSIS 安装包 `ArcShell_0.4.0_x64-setup.exe`）。
 
 ### 4. GitHub Actions 自动多平台编译发布
-推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 与鸿蒙 PC (`.hap`) 全平台编译并发布到 GitHub Releases：
+推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 全平台包、`arcshell-mcp` CLI 可执行文件与鸿蒙 PC (`.hap`) 编译并发布到 GitHub Releases：
 ```bash
-git tag v0.3.2
-git push origin v0.3.2
+git tag v0.4.0
+git push origin v0.4.0
 ```

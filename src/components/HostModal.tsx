@@ -176,7 +176,7 @@ export const HostModal: React.FC = () => {
                   onClick={() => handleProtocolSwitch("ssh")}
                   className={`rounded-[4px] cursor-pointer ${
                     protocol === "ssh"
-                      ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
                       : "text-[var(--text-secondary)]"
                   }`}
                 >
@@ -187,7 +187,7 @@ export const HostModal: React.FC = () => {
                   onClick={() => handleProtocolSwitch("telnet")}
                   className={`rounded-[4px] cursor-pointer ${
                     protocol === "telnet"
-                      ? "bg-[var(--sig-amber)] text-[#06101B] font-semibold"
+                      ? "bg-[var(--sig-amber)] text-[var(--accent-fg)] font-semibold"
                       : "text-[var(--text-secondary)]"
                   }`}
                 >
@@ -625,7 +625,7 @@ export const HostModal: React.FC = () => {
             <button
               type="submit"
               disabled={saving}
-              className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-[#06101B] text-[12px] font-semibold hover:brightness-110 disabled:opacity-60 cursor-pointer"
+              className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold hover:brightness-110 disabled:opacity-60 cursor-pointer"
             >
               {saving ? "保存中..." : "保存主机"}
             </button>

@@ -180,7 +180,7 @@ export const SnippetsPanel: React.FC = () => {
                 onClick={() => setCategory(cat)}
                 className={`px-2 py-0.5 rounded-[4px] text-[10.5px] cursor-pointer transition-colors ${
                   category === cat
-                    ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
                     : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -218,7 +218,7 @@ export const SnippetsPanel: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleTrigger(s, false)}
-                    className="h-6 px-2 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[#06101B] text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                    className="h-6 px-2 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                     title="一键发送到当前终端"
                   >
                     <Play className="w-2.5 h-2.5 fill-current" />
@@ -431,7 +431,7 @@ const SnippetEditorModal: React.FC<{
           </button>
           <button
             type="submit"
-            className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[12px] font-semibold cursor-pointer"
+            className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer"
           >
             保存片段
           </button>
@@ -511,7 +511,7 @@ const SnippetVariableModal: React.FC<{
           </button>
           <button
             type="submit"
-            className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[12px] font-semibold cursor-pointer"
+            className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer"
           >
             {scope === "all" ? "全部会话执行" : scope === "tab" ? "本页广播执行" : "发送执行"}
           </button>

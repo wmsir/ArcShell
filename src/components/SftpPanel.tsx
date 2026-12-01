@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Archive,
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowUp,
   ChevronDown,
   ChevronRight,
@@ -588,6 +589,15 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           <div className="flex items-center gap-0.5">
             <button
               type="button"
+              onClick={() => useAppStore.getState().openXftpTab(activeSession?.sessionId)}
+              className="px-1.5 h-5 mr-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+              title="在全屏主工作区打开 Xftp 双栏文件传输面板 (Alt+F)"
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+              <span>Xftp</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void fetchDir(parentPosix(rootPath), true)}
               className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               title="返回上级目录"
@@ -768,7 +778,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           />
           <button
             type="submit"
-            className="h-6 px-2 rounded bg-[var(--accent)] text-[#06101B] text-[11px] font-semibold cursor-pointer"
+            className="h-6 px-2 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold cursor-pointer"
           >
             确定
           </button>

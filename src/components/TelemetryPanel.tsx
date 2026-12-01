@@ -401,7 +401,7 @@ export const TelemetryPanel: React.FC = () => {
                   onClick={() => setRightTab("processes")}
                   className={`px-1.5 py-0.5 rounded-[3px] cursor-pointer ${
                     rightTab === "processes"
-                      ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -412,7 +412,7 @@ export const TelemetryPanel: React.FC = () => {
                   onClick={() => setRightTab("ports")}
                   className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-1 cursor-pointer ${
                     rightTab === "ports"
-                      ? "bg-[var(--sig-emerald)] text-[#06101B] font-semibold"
+                      ? "bg-[var(--sig-emerald)] text-[var(--accent-fg)] font-semibold"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >

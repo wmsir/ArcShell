@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag (optional for manual run)"
         required: false
-        default: "v0.3.2"
+        default: "v0.4.0"
 
 permissions:
   contents: write
@@ -92,6 +92,14 @@ jobs:
           set -e
           ${{ matrix.build_cmds }}
 
+      - name: Build MCP Stdio CLI (${{ matrix.label }})
+        shell: bash
+        run: |
+          set -e
+          for t in ${{ matrix.rust_targets }}; do
+            cargo build --release -p arcshell-mcp --target "$t"
+          done
+
       - name: Collect Desktop Artifacts
         shell: bash
         run: |
@@ -105,6 +113,11 @@ jobs:
             fi
             if [[ "${{ matrix.label }}" == windows-* ]] && [ -f "target/$t/release/arcshell.exe" ]; then
               cp "target/$t/release/arcshell.exe" "upload-bundle/ArcShell-${{ matrix.label }}.exe"
+            fi
+            if [[ "${{ matrix.label }}" == windows-* ]] && [ -f "target/$t/release/arcshell-mcp.exe" ]; then
+              cp "target/$t/release/arcshell-mcp.exe" "upload-bundle/arcshell-mcp-${{ matrix.label }}.exe"
+            elif [ -f "target/$t/release/arcshell-mcp" ]; then
+              cp "target/$t/release/arcshell-mcp" "upload-bundle/arcshell-mcp-${t}"
             fi
           done
 

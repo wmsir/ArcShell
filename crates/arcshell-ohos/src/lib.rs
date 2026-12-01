@@ -1,9 +1,13 @@
+use arcshell_core::mcp::McpEngine;
 use arcshell_core::models::{
     AppSettings, CreateTunnelRequest, GenerateKeyRequest, HostInput, QuickConnectRequest, Snippet,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
-use arcshell_core::storage::{list_local_dir, save_text_atomic};
+use arcshell_core::storage::{
+    list_local_dir, list_local_roots, local_create_dir, local_delete, local_rename,
+    save_text_atomic,
+};
 use arcshell_core::tunnel::TunnelUpdateCallback;
 use arcshell_core::ArcShellCore;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -530,6 +534,68 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                 let (resolved, entries) = list_local_dir(path).map_err(|e| e.to_string())?;
                 Ok(json!({ "path": resolved, "entries": entries }))
             }
+            "local_list_roots" => Ok(json!(list_local_roots())),
+            "local_mkdir" => {
+                let path = args["path"].as_str().unwrap_or("");
+                local_create_dir(path).map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "local_rename" => {
+                let old_path = args["oldPath"].as_str().unwrap_or("");
+                let new_path = args["newPath"].as_str().unwrap_or("");
+                local_rename(old_path, new_path).map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "local_delete" => {
+                let path = args["path"].as_str().unwrap_or("");
+                let is_dir = args["isDir"].as_bool().unwrap_or(false);
+                local_delete(path, is_dir).map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }
+            "mcp_list_tools" => Ok(json!(McpEngine::tool_definitions())),
+            "mcp_get_status" => {
+                let settings = core.storage.get_settings().await.mcp;
+                Ok(json!({
+                    "enabled": settings.enabled,
+                    "running": false,
+                    "url": format!("http://{}:{}/mcp", settings.bind_host, settings.port),
+                    "bindHost": settings.bind_host,
+                    "port": settings.port,
+                    "authToken": settings.auth_token,
+                    "allowExec": settings.allow_exec,
+                    "allowSftpWrite": settings.allow_sftp_write,
+                    "autoTrustKnownHosts": settings.auto_trust_known_hosts,
+                    "toolCount": McpEngine::tool_definitions().len(),
+                    "lastError": null
+                }))
+            }
+            "mcp_get_audit_log" => Ok(json!([])),
+            "mcp_clear_audit_log" => Ok(Value::Null),
+            "mcp_regenerate_token" => {
+                let saved = core
+                    .storage
+                    .regenerate_mcp_token()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mcp = saved.mcp;
+                Ok(json!({
+                    "enabled": mcp.enabled,
+                    "running": false,
+                    "url": format!("http://{}:{}/mcp", mcp.bind_host, mcp.port),
+                    "bindHost": mcp.bind_host,
+                    "port": mcp.port,
+                    "authToken": mcp.auth_token,
+                    "allowExec": mcp.allow_exec,
+                    "allowSftpWrite": mcp.allow_sftp_write,
+                    "autoTrustKnownHosts": mcp.auto_trust_known_hosts,
+                    "toolCount": McpEngine::tool_definitions().len(),
+                    "lastError": null
+                }))
+            }
+            "mcp_test_ping" => Ok(json!({
+                "ok": true,
+                "toolCount": McpEngine::tool_definitions().len()
+            })),
             other => Err(format!("unsupported OHOS command: {other}")),
         }
     });

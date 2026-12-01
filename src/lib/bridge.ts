@@ -28,6 +28,10 @@ import type {
   HostPublicView,
   KnownHostRecord,
   LocalFsEntry,
+  LocalRootItem,
+  McpAuditEntry,
+  McpServerStatus,
+  McpSettings,
   QuickConnectRequest,
   ServerMetrics,
   SftpEntry,
@@ -74,9 +78,19 @@ const LS_SNIPPETS = "arcshell_web_snippets_v1";
 const LS_SETTINGS = "arcshell_web_settings_v1";
 const LS_KNOWN_HOSTS = "arcshell_web_known_hosts_v1";
 
+export const DEFAULT_WEB_MCP_SETTINGS: McpSettings = {
+  enabled: false,
+  bindHost: "127.0.0.1",
+  port: 17890,
+  authToken: "demo-arcshell-mcp-token-8f4a9c2e",
+  allowExec: true,
+  allowSftpWrite: true,
+  autoTrustKnownHosts: false,
+};
+
 const DEFAULT_WEB_SETTINGS: AppSettings = {
-  theme: "obsidian",
-  terminalTheme: "arc-obsidian",
+  theme: "light",
+  terminalTheme: "nord-light",
   fontFamily: '"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace',
   fontSize: 13,
   lineHeight: 1.32,
@@ -94,7 +108,42 @@ const DEFAULT_WEB_SETTINGS: AppSettings = {
   highlightEnabled: true,
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
   autoReconnect: false,
+  mcp: DEFAULT_WEB_MCP_SETTINGS,
 };
+
+const WEB_MCP_TOOL_CATALOG: Array<{ name: string; description: string }> = [
+  { name: "list_hosts", description: "列出已保存的 SSH / Telnet 主机资产（脱敏）" },
+  { name: "list_sessions", description: "列出当前已建立的活动 SSH 会话" },
+  { name: "ssh_connect", description: "通过主机名/ID 或临时凭证发起 SSH 登录连接" },
+  { name: "ssh_disconnect", description: "断开指定 SSH 会话连接" },
+  { name: "ssh_exec", description: "在目标 SSH 会话上执行单条命令并获取退出码与输出" },
+  { name: "ssh_exec_script", description: "通过 stdin 安全执行多行脚本或本地脚本文件" },
+  { name: "list_snippets", description: "查询本地预设的运维命令片段库" },
+  { name: "run_snippet", description: "代入变量并一键执行指定命令片段" },
+  { name: "sftp_list_dir", description: "浏览远程服务器指定目录内容" },
+  { name: "sftp_read_file", description: "读取远程服务器文本文件" },
+  { name: "sftp_write_file", description: "写入或更新远程服务器文本文件" },
+  { name: "sftp_upload", description: "批量上传本地文件/目录并等待传输完成" },
+  { name: "sftp_download", description: "下载远程文件或目录到本地目录" },
+  { name: "sftp_manage", description: "远程 mkdir / rename / chmod / delete 文件管理" },
+  { name: "server_telemetry", description: "采集服务器 CPU、内存、磁盘、网络实时负载" },
+];
+
+const webMcpAuditLog: McpAuditEntry[] = [];
+const webMcpAuditListeners = new Set<(entry: McpAuditEntry) => void>();
+
+function readWebMcpSettings(): McpSettings {
+  try {
+    const raw = localStorage.getItem(LS_SETTINGS);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      if (parsed.mcp) return { ...DEFAULT_WEB_MCP_SETTINGS, ...parsed.mcp };
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_WEB_MCP_SETTINGS };
+}
 
 const ohosEventSubscribers = new Map<string, Set<(payload: unknown) => void>>();
 let ohosPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -550,6 +599,16 @@ export const bridge = {
     return callBackend<ServerMetrics>("poll_server_metrics", { sessionId });
   },
 
+  async execRemoteCommand(
+    sessionId: string,
+    command: string
+  ): Promise<{ stdout: string; stderr: string; exitCode: number; rttMs: number }> {
+    return callBackend<{ stdout: string; stderr: string; exitCode: number; rttMs: number }>(
+      "exec_remote_command",
+      { sessionId, command }
+    );
+  },
+
   async killProcess(kind: "ssh" | "local" | "demo", sessionId: string, pid: number): Promise<void> {
     if (kind === "demo" || sessionId.startsWith("demo-")) {
       demoEngine.killProcess(pid);
@@ -701,14 +760,116 @@ export const bridge = {
         path: path ?? null,
       });
     }
+    return demoEngine.localListDir(path);
+  },
+
+  async localListRoots(): Promise<LocalRootItem[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<LocalRootItem[]>("local_list_roots");
+    }
+    return demoEngine.localListRoots();
+  },
+
+  async localMkdir(path: string): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("local_mkdir", { path });
+    }
+    demoEngine.localMkdir(path);
+  },
+
+  async localRename(oldPath: string, newPath: string): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("local_rename", { oldPath, newPath });
+    }
+    demoEngine.localRename(oldPath, newPath);
+  },
+
+  async localDelete(path: string, isDir: boolean): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("local_delete", { path, isDir });
+    }
+    demoEngine.localDelete(path);
+  },
+
+  // MCP (Model Context Protocol) control & audit APIs
+  async mcpGetStatus(): Promise<McpServerStatus> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<McpServerStatus>("mcp_get_status");
+    }
+    const mcp = readWebMcpSettings();
     return {
-      path: path || "~/Downloads",
-      entries: [
-        { name: "deploy-bundle.tar.gz", path: "~/Downloads/deploy-bundle.tar.gz", isDir: false, size: 18_420_000, modifiedTs: Math.floor(Date.now() / 1000) - 600 },
-        { name: "nginx-prod.conf", path: "~/Downloads/nginx-prod.conf", isDir: false, size: 4_210, modifiedTs: Math.floor(Date.now() / 1000) - 3200 },
-        { name: "releases", path: "~/Downloads/releases", isDir: true, size: 0, modifiedTs: Math.floor(Date.now() / 1000) - 9400 },
-      ],
+      enabled: mcp.enabled,
+      running: mcp.enabled,
+      url: `http://${mcp.bindHost}:${mcp.port}/mcp`,
+      bindHost: mcp.bindHost,
+      port: mcp.port,
+      authToken: mcp.authToken,
+      allowExec: mcp.allowExec,
+      allowSftpWrite: mcp.allowSftpWrite,
+      autoTrustKnownHosts: mcp.autoTrustKnownHosts,
+      toolCount: WEB_MCP_TOOL_CATALOG.length,
+      lastError: null,
     };
+  },
+
+  async mcpRegenerateToken(): Promise<McpServerStatus> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<McpServerStatus>("mcp_regenerate_token");
+    }
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const nextToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    try {
+      const raw = localStorage.getItem(LS_SETTINGS);
+      const cur = raw ? (JSON.parse(raw) as AppSettings) : DEFAULT_WEB_SETTINGS;
+      const updated: AppSettings = {
+        ...cur,
+        mcp: { ...(cur.mcp || DEFAULT_WEB_MCP_SETTINGS), authToken: nextToken },
+      };
+      localStorage.setItem(LS_SETTINGS, JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
+    return this.mcpGetStatus();
+  },
+
+  async mcpGetAuditLog(): Promise<McpAuditEntry[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<McpAuditEntry[]>("mcp_get_audit_log");
+    }
+    return [...webMcpAuditLog];
+  },
+
+  async mcpClearAuditLog(): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("mcp_clear_audit_log");
+    }
+    webMcpAuditLog.length = 0;
+  },
+
+  async mcpListTools(): Promise<Array<{ name: string; description: string }>> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<Array<{ name: string; description: string }>>("mcp_list_tools");
+    }
+    return WEB_MCP_TOOL_CATALOG;
+  },
+
+  async mcpTestPing(): Promise<{ ok: boolean; toolCount: number }> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<{ ok: boolean; toolCount: number }>("mcp_test_ping");
+    }
+    const entry: McpAuditEntry = {
+      id: `mcp-ping-${Date.now().toString(36)}`,
+      timestampMs: Date.now(),
+      tool: "initialize / tools/list",
+      summary: "MCP 协议自检连通性 (15 tools ready)",
+      ok: true,
+      error: null,
+      durationMs: 2,
+    };
+    webMcpAuditLog.push(entry);
+    webMcpAuditListeners.forEach((cb) => cb(entry));
+    return { ok: true, toolCount: WEB_MCP_TOOL_CATALOG.length };
   },
 
   async pickLocalFiles(directory = false): Promise<string[] | null> {
@@ -873,6 +1034,21 @@ export const bridge = {
       return subscribeOhosEvent("host-key-verify", cb);
     }
     return () => {};
+  },
+
+  async subscribeMcpAudit(cb: (entry: McpAuditEntry) => void): Promise<UnlistenFn> {
+    webMcpAuditListeners.add(cb);
+    const offWeb = () => {
+      webMcpAuditListeners.delete(cb);
+    };
+    if (isTauriRuntime()) {
+      const offTauri = await listen<McpAuditEntry>("mcp-audit", (e) => cb(e.payload));
+      return () => {
+        offWeb();
+        offTauri();
+      };
+    }
+    return offWeb;
   },
 
   async subscribeNativeFileDrop(

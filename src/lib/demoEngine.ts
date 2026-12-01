@@ -6,6 +6,8 @@ import type {
   HostProtocol,
   HostPublicView,
   KnownHostRecord,
+  LocalFsEntry,
+  LocalRootItem,
   ServerMetrics,
   SftpEntry,
   Snippet,
@@ -1192,6 +1194,124 @@ scrape_configs:
 
   killProcess(pid: number) {
     this.killedPids.add(pid);
+  }
+
+  private localFsMap: Record<string, LocalFsEntry[]> = {
+    "~/Downloads": [
+      {
+        name: "releases",
+        path: "~/Downloads/releases",
+        isDir: true,
+        size: 0,
+        modifiedTs: Math.floor(Date.now() / 1000) - 9400,
+      },
+      {
+        name: "deploy-bundle.tar.gz",
+        path: "~/Downloads/deploy-bundle.tar.gz",
+        isDir: false,
+        size: 18_420_000,
+        modifiedTs: Math.floor(Date.now() / 1000) - 600,
+      },
+      {
+        name: "nginx-prod.conf",
+        path: "~/Downloads/nginx-prod.conf",
+        isDir: false,
+        size: 4_210,
+        modifiedTs: Math.floor(Date.now() / 1000) - 3200,
+      },
+      {
+        name: "docker-compose.yml",
+        path: "~/Downloads/docker-compose.yml",
+        isDir: false,
+        size: 1_240,
+        modifiedTs: Math.floor(Date.now() / 1000) - 1800,
+      },
+    ],
+    "~/Downloads/releases": [
+      {
+        name: "arcshell-v0.4.0.tar.gz",
+        path: "~/Downloads/releases/arcshell-v0.4.0.tar.gz",
+        isDir: false,
+        size: 9_840_000,
+        modifiedTs: Math.floor(Date.now() / 1000) - 1200,
+      },
+    ],
+    "~/Desktop": [
+      {
+        name: "ops-runbook.sh",
+        path: "~/Desktop/ops-runbook.sh",
+        isDir: false,
+        size: 860,
+        modifiedTs: Math.floor(Date.now() / 1000) - 4200,
+      },
+    ],
+  };
+
+  localListRoots(): LocalRootItem[] {
+    return [
+      { label: "下载 (Downloads)", path: "~/Downloads", kind: "downloads" },
+      { label: "桌面 (Desktop)", path: "~/Desktop", kind: "desktop" },
+      { label: "主目录 (Home)", path: "~", kind: "home" },
+    ];
+  }
+
+  localListDir(path?: string): { path: string; entries: LocalFsEntry[] } {
+    const trimmed = (path || "").trim().replace(/\/+$/, "");
+    const clean =
+      !trimmed || trimmed === "Downloads" || trimmed === "."
+        ? "~/Downloads"
+        : trimmed === "Desktop"
+        ? "~/Desktop"
+        : trimmed;
+    const entries = this.localFsMap[clean] ?? (clean === "~" ? [
+      { name: "Downloads", path: "~/Downloads", isDir: true, size: 0, modifiedTs: Math.floor(Date.now() / 1000) - 500 },
+      { name: "Desktop", path: "~/Desktop", isDir: true, size: 0, modifiedTs: Math.floor(Date.now() / 1000) - 900 },
+    ] : []);
+    const sorted = [...entries].sort((a, b) =>
+      a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1
+    );
+    return { path: clean, entries: sorted };
+  }
+
+  localMkdir(path: string): void {
+    const clean = path.replace(/\/+$/, "");
+    const idx = clean.lastIndexOf("/");
+    const parent = idx > 0 ? clean.slice(0, idx) : "~";
+    const name = idx >= 0 ? clean.slice(idx + 1) : clean;
+    if (!name) throw new Error("目录名不能为空");
+    const list = this.localFsMap[parent] ?? [];
+    if (list.some((e) => e.name === name)) throw new Error(`目录 ${name} 已存在`);
+    this.localFsMap[parent] = [
+      ...list,
+      { name, path: clean, isDir: true, size: 0, modifiedTs: Math.floor(Date.now() / 1000) },
+    ];
+    this.localFsMap[clean] = [];
+  }
+
+  localRename(oldPath: string, newPath: string): void {
+    const cleanOld = oldPath.replace(/\/+$/, "");
+    const cleanNew = newPath.replace(/\/+$/, "");
+    const idx = cleanOld.lastIndexOf("/");
+    const parent = idx > 0 ? cleanOld.slice(0, idx) : "~";
+    const newName = cleanNew.split("/").pop() || cleanNew;
+    const list = this.localFsMap[parent] ?? [];
+    this.localFsMap[parent] = list.map((e) =>
+      e.path === cleanOld ? { ...e, name: newName, path: cleanNew } : e
+    );
+    if (this.localFsMap[cleanOld]) {
+      this.localFsMap[cleanNew] = this.localFsMap[cleanOld];
+      delete this.localFsMap[cleanOld];
+    }
+  }
+
+  localDelete(path: string): void {
+    const clean = path.replace(/\/+$/, "");
+    const idx = clean.lastIndexOf("/");
+    const parent = idx > 0 ? clean.slice(0, idx) : "~";
+    if (this.localFsMap[parent]) {
+      this.localFsMap[parent] = this.localFsMap[parent].filter((e) => e.path !== clean);
+    }
+    delete this.localFsMap[clean];
   }
 }
 

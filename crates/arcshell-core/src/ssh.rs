@@ -1,4 +1,6 @@
-use crate::models::{AuthType, ConnectResult, ExecResult, HostConfig, HostKeyPromptEvent};
+use crate::models::{
+    ActiveSessionSummary, AuthType, ConnectResult, ExecResult, HostConfig, HostKeyPromptEvent,
+};
 use crate::storage::StorageManager;
 use anyhow::{anyhow, Context, Result};
 use base64::{
@@ -608,6 +610,16 @@ impl SshManager {
     }
 
     pub async fn exec_command(&self, session_id: &str, command: &str) -> Result<ExecResult> {
+        self.exec_command_with_timeout(session_id, command, Duration::from_secs(60))
+            .await
+    }
+
+    pub async fn exec_command_with_timeout(
+        &self,
+        session_id: &str,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<ExecResult> {
         let session = self.get_session(session_id).await?;
         let started = Instant::now();
         let mut channel = {
@@ -616,25 +628,32 @@ impl SshManager {
         };
         channel.exec(true, command.as_bytes()).await?;
 
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut exit_code = 0u32;
+        let read_fut = async {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut exit_code = 0u32;
 
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, ext } => {
-                    if ext == 1 {
-                        stderr.extend_from_slice(&data);
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                    ChannelMsg::ExtendedData { data, ext } => {
+                        if ext == 1 {
+                            stderr.extend_from_slice(&data);
+                        }
                     }
+                    ChannelMsg::ExitStatus { exit_status } => {
+                        exit_code = exit_status;
+                    }
+                    ChannelMsg::Close => break,
+                    _ => {}
                 }
-                ChannelMsg::ExitStatus { exit_status } => {
-                    exit_code = exit_status;
-                }
-                ChannelMsg::Close => break,
-                _ => {}
             }
-        }
+            (stdout, stderr, exit_code)
+        };
+
+        let (stdout, stderr, exit_code) = tokio::time::timeout(timeout, read_fut)
+            .await
+            .map_err(|_| anyhow!("remote command timed out after {}s", timeout.as_secs()))?;
 
         let rtt_ms = started.elapsed().as_millis() as u64;
         Ok(ExecResult {
@@ -643,6 +662,115 @@ impl SshManager {
             exit_code,
             rtt_ms,
         })
+    }
+
+    pub async fn exec_script(
+        &self,
+        session_id: &str,
+        interpreter: &str,
+        script: &str,
+        cwd: Option<&str>,
+        env: Option<&HashMap<String, String>>,
+        timeout: Duration,
+    ) -> Result<ExecResult> {
+        let interp = interpreter.trim();
+        let interp = if interp.is_empty() { "bash -s" } else { interp };
+        if interp.contains('\0') || interp.contains('\n') || interp.contains('\r') {
+            return Err(anyhow!("invalid script interpreter"));
+        }
+
+        let mut prefix = String::new();
+        if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            if dir.contains('\0') {
+                return Err(anyhow!("invalid cwd"));
+            }
+            prefix.push_str(&format!("cd {} && ", quote_posix_single(dir)));
+        }
+        if let Some(vars) = env {
+            for (k, v) in vars {
+                if k.is_empty()
+                    || !k
+                        .chars()
+                        .enumerate()
+                        .all(|(idx, c)| (idx == 0 && (c.is_ascii_alphabetic() || c == '_')) || (idx > 0 && (c.is_ascii_alphanumeric() || c == '_')))
+                {
+                    return Err(anyhow!("invalid environment variable name: '{k}'"));
+                }
+                if v.contains('\0') {
+                    return Err(anyhow!("invalid NUL byte in env value for '{k}'"));
+                }
+                prefix.push_str(&format!("{k}={} ", quote_posix_single(v)));
+            }
+        }
+        let remote_cmd = format!("{prefix}{interp}");
+
+        let session = self.get_session(session_id).await?;
+        let started = Instant::now();
+        let mut channel = {
+            let guard = session.handle.lock().await;
+            guard.channel_open_session().await?
+        };
+        channel.exec(true, remote_cmd.as_bytes()).await?;
+        channel.data(script.as_bytes()).await?;
+        channel.eof().await?;
+
+        let read_fut = async {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut exit_code = 0u32;
+
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                    ChannelMsg::ExtendedData { data, ext } => {
+                        if ext == 1 {
+                            stderr.extend_from_slice(&data);
+                        }
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => {
+                        exit_code = exit_status;
+                    }
+                    ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+            (stdout, stderr, exit_code)
+        };
+
+        let (stdout, stderr, exit_code) = tokio::time::timeout(timeout, read_fut)
+            .await
+            .map_err(|_| anyhow!("remote script timed out after {}s", timeout.as_secs()))?;
+
+        let rtt_ms = started.elapsed().as_millis() as u64;
+        Ok(ExecResult {
+            stdout: String::from_utf8_lossy(&stdout).to_string(),
+            stderr: String::from_utf8_lossy(&stderr).to_string(),
+            exit_code,
+            rtt_ms,
+        })
+    }
+
+    pub async fn list_active_sessions(&self) -> Vec<ActiveSessionSummary> {
+        let guard = self.sessions.read().await;
+        let mut out = Vec::with_capacity(guard.len());
+        for s in guard.values() {
+            let home_dir = s
+                .home_dir
+                .lock()
+                .await
+                .clone()
+                .unwrap_or_else(|| "/".to_string());
+            out.push(ActiveSessionSummary {
+                session_id: s.session_id.clone(),
+                host_label: s.host_label.clone(),
+                host: s.host_addr.clone(),
+                port: s.port,
+                username: s.username.clone(),
+                home_dir,
+            });
+        }
+        out.sort_by(|a, b| a.host_label.cmp(&b.host_label));
+        out
     }
 
     pub async fn disconnect_session(&self, session_id: &str) -> Result<()> {
@@ -678,6 +806,44 @@ impl SshManager {
         }
         Ok(())
     }
+}
+
+pub fn quote_posix_single(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+pub fn substitute_snippet_vars(template: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + 2..];
+        if let Some(end) = after_start.find("}}") {
+            let inner = after_start[..end].trim();
+            if inner.starts_with('.') {
+                // Keep Go/Docker format placeholders such as {{.Names}}
+                out.push_str(&rest[start..start + 2 + end + 2]);
+            } else {
+                let (key, default_val) = if let Some((k, d)) = inner.split_once(':') {
+                    (k.trim(), d.trim())
+                } else {
+                    (inner, "")
+                };
+                if let Some(v) = vars.get(key) {
+                    out.push_str(v);
+                } else {
+                    out.push_str(default_val);
+                }
+            }
+            rest = &after_start[end + 2..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn parse_proxy_url(raw: &str) -> Result<ProxyConfig> {
@@ -1216,5 +1382,17 @@ mod tests {
         assert!(pending_prompts.lock().await.is_empty());
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn substitutes_snippet_variables_without_touching_docker_templates() {
+        let mut vars = HashMap::new();
+        vars.insert("service".into(), "nginx".into());
+        let cmd = "docker ps --format '{{.Names}}' && journalctl -u {{service:app}} -n {{lines:150}}";
+        let rendered = substitute_snippet_vars(cmd, &vars);
+        assert_eq!(
+            rendered,
+            "docker ps --format '{{.Names}}' && journalctl -u nginx -n 150"
+        );
     }
 }

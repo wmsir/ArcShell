@@ -24,6 +24,7 @@ export const ActivityRail: React.FC = () => {
     activeTabId,
     toggleBroadcastMode,
     splitActivePane,
+    openXftpTab,
     keyManagerOpen,
     setKeyManagerOpen,
   } = useAppStore();
@@ -74,10 +75,10 @@ export const ActivityRail: React.FC = () => {
           () => setSidebarView("sftp")
         )}
         {navBtn(
-          sidebarView === "dual_sftp",
-          "本地 + 远程 SFTP 双栏传输",
+          activeTab?.viewMode === "xftp",
+          "Xftp 全屏双栏文件传输工作区 (Alt+F)",
           <ArrowLeftRight className="w-[18px] h-[18px]" />,
-          () => setSidebarView("dual_sftp")
+          () => openXftpTab()
         )}
         {navBtn(
           sidebarView === "tunnels",

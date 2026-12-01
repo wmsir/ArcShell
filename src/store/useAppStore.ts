@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { toast } from "sonner";
-import { bridge } from "../lib/bridge";
+import { bridge, DEFAULT_WEB_MCP_SETTINGS } from "../lib/bridge";
 import { DEFAULT_HIGHLIGHT_RULES } from "../lib/highlightEngine";
 import { disposePaneTerminal } from "../lib/terminalRegistry";
 import type {
@@ -12,6 +12,9 @@ import type {
   HostPublicView,
   KnownHostRecord,
   LocalFsEntry,
+  LocalRootItem,
+  McpAuditEntry,
+  McpServerStatus,
   PaneNode,
   PendingMultilinePaste,
   QuickConnectRequest,
@@ -23,6 +26,7 @@ import type {
   TabItem,
   TransferProgressEvent,
   TunnelInfo,
+  XftpLogEntry,
 } from "../types";
 
 const LS_CMD_HISTORY = "arcshell_cmd_history_v1";
@@ -198,8 +202,15 @@ interface AppState {
 
   localDirPath: string;
   localEntries: LocalFsEntry[];
+  localRoots: LocalRootItem[];
+  xftpLogs: XftpLogEntry[];
   sftpRefreshTick: number;
   sftpTargetPathBySession: Record<string, string>;
+
+  // MCP (Model Context Protocol) state
+  mcpStatus: McpServerStatus | null;
+  mcpAuditLogs: McpAuditEntry[];
+  settingsInitialTab: "general" | "highlight" | "security" | "mcp";
 
   // Xshell v0.3.0 UX states
   commandHistory: string[];
@@ -287,14 +298,25 @@ interface AppState {
   closeTab: (tabId: string) => Promise<void>;
   markPaneClosed: (paneId: string) => void;
 
-  // Telemetry & Transfers & Local FS
+  // Telemetry & Transfers & Local FS & Xftp & MCP
   pushTelemetry: (sessionId: string, metrics: ServerMetrics) => void;
   pushTransferEvent: (evt: TransferProgressEvent) => void;
   cancelTransfer: (taskId: string) => Promise<void>;
   clearCompletedTransfers: () => void;
   loadLocalDir: (path?: string) => Promise<void>;
+  loadLocalRoots: () => Promise<void>;
+  pushXftpLog: (entry: Omit<XftpLogEntry, "id" | "timestampMs">) => void;
+  clearXftpLogs: () => void;
+  openXftpTab: (sessionId?: string) => void;
+  switchXftpTabSession: (tabId: string, sessionId: string) => void;
+  openTerminalForSession: (sessionId: string) => void;
   bumpSftpRefresh: () => void;
   setSftpTargetPath: (sessionId: string, path: string) => void;
+  refreshMcpState: () => Promise<void>;
+  pushMcpAudit: (entry: McpAuditEntry) => void;
+  clearMcpAuditLogs: () => Promise<void>;
+  regenerateMcpToken: () => Promise<void>;
+  openSettingsTab: (tab: "general" | "highlight" | "security" | "mcp") => void;
 
   // Modal controls
   openHostModal: (host?: HostPublicView | null) => void;
@@ -313,8 +335,8 @@ interface AppState {
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
-  theme: "obsidian",
-  terminalTheme: "arc-obsidian",
+  theme: "light",
+  terminalTheme: "nord-light",
   fontFamily: '"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace',
   fontSize: 13,
   lineHeight: 1.32,
@@ -332,6 +354,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   highlightEnabled: true,
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
   autoReconnect: false,
+  mcp: DEFAULT_WEB_MCP_SETTINGS,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -358,8 +381,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   localDirPath: "",
   localEntries: [],
+  localRoots: [],
+  xftpLogs: [],
   sftpRefreshTick: 0,
   sftpTargetPathBySession: {},
+
+  mcpStatus: null,
+  mcpAuditLogs: [],
+  settingsInitialTab: "general",
 
   commandHistory: loadCommandHistory(),
   lockedPanes: {},
@@ -390,14 +419,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       const settings: AppSettings = {
         ...DEFAULT_SETTINGS,
         ...fetchedSettings,
+        mcp: {
+          ...DEFAULT_WEB_MCP_SETTINGS,
+          ...(fetchedSettings.mcp ?? {}),
+        },
         highlightRules:
           Array.isArray(fetchedSettings.highlightRules) && fetchedSettings.highlightRules.length > 0
             ? fetchedSettings.highlightRules
             : DEFAULT_HIGHLIGHT_RULES,
       };
-      document.documentElement.setAttribute("data-theme", settings.theme || "obsidian");
+      document.documentElement.setAttribute("data-theme", settings.theme || "light");
       set({ initialized: true, hosts, snippets, settings, knownHosts, tunnels });
-      await get().loadLocalDir(settings.defaultDownloadDir || undefined);
+      await Promise.all([
+        get().loadLocalDir(settings.defaultDownloadDir || undefined),
+        get().loadLocalRoots(),
+        get().refreshMcpState(),
+      ]);
     } catch (err) {
       toast.error(`初始化失败: ${String(err)}`);
       set({ initialized: true });
@@ -526,17 +563,34 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSettings: async (partial) => {
-    const merged = { ...get().settings, ...partial };
+    const prev = get().settings;
+    const merged: AppSettings = {
+      ...prev,
+      ...partial,
+      mcp: partial.mcp
+        ? { ...(prev.mcp ?? DEFAULT_WEB_MCP_SETTINGS), ...partial.mcp }
+        : prev.mcp ?? DEFAULT_WEB_MCP_SETTINGS,
+    };
     document.documentElement.setAttribute("data-theme", merged.theme);
     const saved = await bridge.saveSettings(merged);
     set({ settings: saved });
+    if (partial.mcp) {
+      await get().refreshMcpState();
+    }
   },
 
   cycleUiTheme: async () => {
-    const order: Array<AppSettings["theme"]> = ["obsidian", "amber", "light"];
+    const order: Array<AppSettings["theme"]> = ["light", "obsidian", "amber"];
     const cur = get().settings.theme;
+    const curTerm = get().settings.terminalTheme;
     const next = order[(order.indexOf(cur) + 1) % order.length];
-    await get().updateSettings({ theme: next });
+    const nextTerm =
+      next === "light" && curTerm === "arc-obsidian"
+        ? "nord-light"
+        : next !== "light" && curTerm === "nord-light"
+        ? "arc-obsidian"
+        : curTerm;
+    await get().updateSettings({ theme: next, terminalTheme: nextTerm });
   },
 
   saveSnippet: async (snippet) => {
@@ -668,10 +722,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     let rawTargets: Array<Extract<PaneNode, { type: "leaf" }>> = [];
     if (scope === "all") {
-      rawTargets = tabs.flatMap((t) => collectLeafPanes(t.root));
+      rawTargets = tabs
+        .filter((t) => t.viewMode !== "xftp")
+        .flatMap((t) => collectLeafPanes(t.root));
     } else {
       const tab = tabs.find((t) => t.id === activeTabId);
-      if (!tab) {
+      if (!tab || tab.viewMode === "xftp") {
         toast.error("请先选择一个活动终端标签");
         return;
       }
@@ -1279,8 +1335,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   closeTab: async (tabId) => {
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab) return;
-    const leaves = collectLeafPanes(tab.root);
-    const uniqueSessions = new Set(leaves.map((l) => l.sessionId));
+    const isXftpTab = tab.viewMode === "xftp";
+    const leaves = isXftpTab ? [] : collectLeafPanes(tab.root);
+    const uniqueSessions = new Set(
+      isXftpTab
+        ? tab.primarySessionId
+          ? [tab.primarySessionId]
+          : []
+        : leaves.map((l) => l.sessionId)
+    );
     for (const l of leaves) {
       clearAutoReconnect(l.paneId);
       disposePaneTerminal(l.paneId);
@@ -1289,10 +1352,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const closedSessions: string[] = [];
     for (const sid of uniqueSessions) {
-      // Only disconnect if no other tab references this sessionId
+      // Only disconnect if no other terminal OR xftp tab references this sessionId
       const usedElsewhere = get().tabs.some(
         (other) =>
-          other.id !== tabId && collectLeafPanes(other.root).some((p) => p.sessionId === sid)
+          other.id !== tabId &&
+          (other.primarySessionId === sid ||
+            (other.viewMode !== "xftp" &&
+              collectLeafPanes(other.root).some((p) => p.sessionId === sid)))
       );
       if (!usedElsewhere) {
         closedSessions.push(sid);
@@ -1342,13 +1408,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   markPaneClosed: (paneId) => {
     set((s) => {
-      const nextTabs = s.tabs.map((t) => ({
-        ...t,
-        root: updateLeafStatus(t.root, paneId, "disconnected"),
-      }));
+      const nextTabs = s.tabs.map((t) =>
+        t.viewMode === "xftp"
+          ? t
+          : {
+              ...t,
+              root: updateLeafStatus(t.root, paneId, "disconnected"),
+            }
+      );
       const nextSessions = { ...s.sessions };
       for (const sid of Object.keys(nextSessions)) {
-        const panes = nextTabs.flatMap((t) => collectLeafPanes(t.root)).filter((p) => p.sessionId === sid);
+        const panes = nextTabs
+          .filter((t) => t.viewMode !== "xftp")
+          .flatMap((t) => collectLeafPanes(t.root))
+          .filter((p) => p.sessionId === sid);
         if (panes.length > 0 && panes.every((p) => p.status === "disconnected")) {
           nextSessions[sid] = { ...nextSessions[sid], status: "disconnected" };
         }
@@ -1443,6 +1516,139 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  loadLocalRoots: async () => {
+    try {
+      const roots = await bridge.localListRoots();
+      set({ localRoots: roots });
+    } catch {
+      // ignore
+    }
+  },
+
+  pushXftpLog: (entry) =>
+    set((s) => ({
+      xftpLogs: [
+        {
+          id: uid("xlog"),
+          timestampMs: Date.now(),
+          ...entry,
+        },
+        ...s.xftpLogs,
+      ].slice(0, 120),
+    })),
+
+  clearXftpLogs: () => set({ xftpLogs: [] }),
+
+  openXftpTab: (sessionId) => {
+    const { tabs, activeTabId, sessions } = get();
+    const remoteList = Object.values(sessions).filter(
+      (s) => (s.kind === "ssh" || s.kind === "demo") && s.protocol !== "telnet"
+    );
+    const activeTab = tabs.find((t) => t.id === activeTabId);
+    const fallbackSid =
+      activeTab &&
+      (activeTab.kind === "ssh" || activeTab.kind === "demo") &&
+      activeTab.protocol !== "telnet"
+        ? activeTab.primarySessionId
+        : remoteList[0]?.sessionId ?? "";
+
+    const targetSid = sessionId ?? fallbackSid;
+    const existing = tabs.find(
+      (t) => t.viewMode === "xftp" && t.primarySessionId === targetSid
+    );
+    if (existing) {
+      set({ activeTabId: existing.id });
+      return;
+    }
+
+    const meta = targetSid ? sessions[targetSid] : undefined;
+    const tabId = uid("xftp");
+    const dummyPaneId = uid("xftp-pane");
+    const tab: TabItem = {
+      id: tabId,
+      title: meta ? `Xftp · ${meta.label}` : "Xftp 文件传输",
+      colorTag: meta?.colorTag || "#0284C7",
+      kind: meta?.kind || "demo",
+      protocol: "ssh",
+      viewMode: "xftp",
+      primarySessionId: targetSid,
+      root: {
+        type: "leaf",
+        paneId: dummyPaneId,
+        sessionId: targetSid,
+        kind: meta?.kind || "demo",
+        title: "Xftp",
+        status: "connected",
+      },
+      activePaneId: dummyPaneId,
+      maximizedPaneId: null,
+      broadcastMode: false,
+    };
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tabId,
+    }));
+  },
+
+  switchXftpTabSession: (tabId, sessionId) => {
+    const meta = get().sessions[sessionId];
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === tabId && t.viewMode === "xftp"
+          ? {
+              ...t,
+              primarySessionId: sessionId,
+              kind: meta?.kind || t.kind,
+              colorTag: meta?.colorTag || t.colorTag,
+              title: meta ? `Xftp · ${meta.label}` : "Xftp 文件传输",
+            }
+          : t
+      ),
+    }));
+  },
+
+  openTerminalForSession: (sessionId) => {
+    const { tabs, sessions } = get();
+    const existing = tabs.find(
+      (t) =>
+        t.viewMode !== "xftp" &&
+        (t.primarySessionId === sessionId ||
+          collectLeafPanes(t.root).some((p) => p.sessionId === sessionId))
+    );
+    if (existing) {
+      set({ activeTabId: existing.id });
+      return;
+    }
+    const meta = sessions[sessionId];
+    if (!meta) return;
+    const paneId = uid("pane");
+    const tabId = uid("tab");
+    const tab: TabItem = {
+      id: tabId,
+      title: meta.label,
+      colorTag: meta.colorTag,
+      kind: meta.kind,
+      protocol: meta.protocol,
+      viewMode: "terminal",
+      primarySessionId: sessionId,
+      root: {
+        type: "leaf",
+        paneId,
+        sessionId,
+        kind: meta.kind,
+        title: `${meta.label} · #1`,
+        status: meta.status,
+      },
+      activePaneId: paneId,
+      maximizedPaneId: null,
+      broadcastMode: false,
+    };
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tabId,
+    }));
+  },
+
   bumpSftpRefresh: () => set((s) => ({ sftpRefreshTick: s.sftpRefreshTick + 1 })),
 
   setSftpTargetPath: (sessionId, path) =>
@@ -1450,10 +1656,53 @@ export const useAppStore = create<AppState>((set, get) => ({
       sftpTargetPathBySession: { ...s.sftpTargetPathBySession, [sessionId]: path },
     })),
 
+  refreshMcpState: async () => {
+    try {
+      const [status, logs] = await Promise.all([
+        bridge.mcpGetStatus(),
+        bridge.mcpGetAuditLog(),
+      ]);
+      set({ mcpStatus: status, mcpAuditLogs: logs });
+    } catch {
+      // ignore
+    }
+  },
+
+  pushMcpAudit: (entry) =>
+    set((s) => ({
+      mcpAuditLogs: [...s.mcpAuditLogs.slice(-199), entry],
+    })),
+
+  clearMcpAuditLogs: async () => {
+    await bridge.mcpClearAuditLog();
+    set({ mcpAuditLogs: [] });
+  },
+
+  regenerateMcpToken: async () => {
+    const status = await bridge.mcpRegenerateToken();
+    set((s) => ({
+      mcpStatus: status,
+      settings: {
+        ...s.settings,
+        mcp: {
+          ...(s.settings.mcp ?? DEFAULT_WEB_MCP_SETTINGS),
+          authToken: status.authToken,
+        },
+      },
+    }));
+    toast.success("已重新生成 MCP Bearer Token");
+  },
+
+  openSettingsTab: (tab) => set({ settingsInitialTab: tab, settingsOpen: true }),
+
   openHostModal: (host = null) => set({ hostModalOpen: true, editingHost: host }),
   closeHostModal: () => set({ hostModalOpen: false, editingHost: null }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setSettingsOpen: (open) =>
+    set((s) => ({
+      settingsOpen: open,
+      settingsInitialTab: open ? s.settingsInitialTab : "general",
+    })),
   setKeyManagerOpen: (open) => set({ keyManagerOpen: open }),
   setEditorState: (s) => set({ editorState: s }),
   setChmodState: (s) => set({ chmodState: s }),

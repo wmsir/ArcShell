@@ -328,8 +328,8 @@ export const ComposeBar: React.FC = () => {
             disabled={!text.trim()}
             className={`h-[32px] px-3.5 rounded-[6px] text-[12px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 ${
               scope === "all"
-                ? "bg-[var(--sig-amber)] text-[#06101B] hover:brightness-110"
-                : "bg-[var(--accent)] text-[#06101B] hover:brightness-110"
+                ? "bg-[var(--sig-amber)] text-[var(--accent-fg)] hover:brightness-110"
+                : "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110"
             }`}
             title="发送命令 (Ctrl+Enter)"
           >
