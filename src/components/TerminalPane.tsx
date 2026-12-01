@@ -31,6 +31,7 @@ import {
   getPaneAuditLog,
   hasPaneAuditLog,
   isPaneRecording,
+  resetPaneParserState,
   setPaneRecording,
   termRegistry,
 } from "../lib/terminalRegistry";
@@ -160,6 +161,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const handleResetTerminal = useCallback(() => {
     const rec = termRegistry.get(paneId);
     if (!rec) return;
+    resetPaneParserState(paneId);
     rec.term.reset();
     toast.info("已重置终端状态");
   }, [paneId]);
@@ -258,6 +260,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         auditBytes: 0,
         decoder: new TextDecoder("utf-8", { fatal: false }),
         highlightDecoder: new TextDecoder("utf-8", { fatal: false }),
+        altScreen: false,
+        pendingAnsiTail: "",
       };
       termRegistry.set(paneId, rec);
     }
@@ -288,6 +292,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     } else if (rec.openedSessionId !== sessionId || rec.reconnectNonce !== reconnectNonce) {
       rec.openedSessionId = sessionId;
       rec.reconnectNonce = reconnectNonce;
+      resetPaneParserState(paneId);
       rec.term.write("\r\n\x1b[36m[ArcShell] Reconnecting session...\x1b[0m\r\n");
       try {
         rec.fit.fit();

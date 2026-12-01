@@ -27,6 +27,18 @@ import type {
 
 const LS_CMD_HISTORY = "arcshell_cmd_history_v1";
 const MAX_CMD_HISTORY = 200;
+const autoReconnectTimers = new Map<
+  string,
+  { timer: ReturnType<typeof setTimeout>; attempts: number }
+>();
+
+function clearAutoReconnect(paneId: string): void {
+  const rec = autoReconnectTimers.get(paneId);
+  if (rec) {
+    clearTimeout(rec.timer);
+    autoReconnectTimers.delete(paneId);
+  }
+}
 
 function loadCommandHistory(): string[] {
   try {
@@ -205,7 +217,7 @@ interface AppState {
   hostKeyPrompt: HostKeyPromptEvent | null;
   snippetModalOpen: boolean;
   editingSnippet: Snippet | null;
-  snippetVarPrompt: { snippet: Snippet; broadcast: boolean } | null;
+  snippetVarPrompt: { snippet: Snippet; scope: "pane" | "tab" | "all" } | null;
 
   // Actions
   bootstrap: () => Promise<void>;
@@ -239,6 +251,7 @@ interface AppState {
     autoEnter: boolean
   ) => Promise<void>;
   sendCommandToActive: (command: string, autoEnter: boolean, broadcast?: boolean) => Promise<void>;
+  clearCommandHistory: () => void;
   togglePaneLock: (paneId?: string) => void;
   setPendingMultilinePaste: (p: PendingMultilinePaste | null) => void;
 
@@ -293,7 +306,7 @@ interface AppState {
   setHostKeyPrompt: (evt: HostKeyPromptEvent | null) => void;
   openSnippetModal: (snippet?: Snippet | null) => void;
   closeSnippetModal: () => void;
-  setSnippetVarPrompt: (v: { snippet: Snippet; broadcast: boolean } | null) => void;
+  setSnippetVarPrompt: (v: { snippet: Snippet; scope: "pane" | "tab" | "all" } | null) => void;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -315,6 +328,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   quickCommandBarOpen: true,
   highlightEnabled: true,
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
+  autoReconnect: false,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -687,6 +701,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().sendCommandToScope(command, scope, autoEnter);
   },
 
+  clearCommandHistory: () => {
+    saveCommandHistory([]);
+    set({ commandHistory: [] });
+  },
+
   togglePaneLock: (paneId) => {
     const { tabs, activeTabId, lockedPanes } = get();
     const tab = tabs.find((t) => t.id === activeTabId);
@@ -1048,6 +1067,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   reconnectPane: async (tabId, paneId) => {
+    clearAutoReconnect(paneId);
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab) return;
     const target = collectLeafPanes(tab.root).find((l) => l.paneId === paneId);
@@ -1146,11 +1166,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       set((s) => {
         const nextSessions = { ...s.sessions, [res.sessionId]: newSessionMeta };
-        if (!oldStillUsed && oldSessionId !== res.sessionId) {
+        const shouldDropOld = !oldStillUsed && oldSessionId !== res.sessionId;
+        if (shouldDropOld) {
           delete nextSessions[oldSessionId];
         }
         return {
           sessions: nextSessions,
+          tunnels: shouldDropOld
+            ? s.tunnels.filter((t) => t.sessionId !== oldSessionId)
+            : s.tunnels,
           tabs: s.tabs.map((t) =>
             t.id === tabId
               ? {
@@ -1168,6 +1192,24 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       });
       toast.success(`已重新连接 ${oldMeta.label}`, { id: toastId });
+
+      if (oldMeta.protocol !== "telnet" && oldMeta.hostId) {
+        const host = get().hosts.find((h) => h.id === oldMeta.hostId);
+        if (host && Array.isArray(host.autoTunnels) && host.autoTunnels.length > 0) {
+          for (const spec of host.autoTunnels) {
+            if (!spec.enabled) continue;
+            await get().createTunnel({
+              sessionId: res.sessionId,
+              name: spec.name ?? undefined,
+              kind: spec.kind,
+              localHost: spec.localHost,
+              localPort: spec.localPort,
+              remoteHost: spec.remoteHost,
+              remotePort: spec.remotePort,
+            });
+          }
+        }
+      }
     } catch (err) {
       set((s) => ({
         tabs: s.tabs.map((t) =>
@@ -1184,6 +1226,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   closePane: async (tabId, paneId) => {
+    clearAutoReconnect(paneId);
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab) return;
     const leaves = collectLeafPanes(tab.root);
@@ -1230,6 +1273,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const leaves = collectLeafPanes(tab.root);
     const uniqueSessions = new Set(leaves.map((l) => l.sessionId));
     for (const l of leaves) {
+      clearAutoReconnect(l.paneId);
       disposePaneTerminal(l.paneId);
       await bridge.closeShellPane(l.kind, l.paneId).catch(() => {});
     }
@@ -1287,7 +1331,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  markPaneClosed: (paneId) =>
+  markPaneClosed: (paneId) => {
     set((s) => {
       const nextTabs = s.tabs.map((t) => ({
         ...t,
@@ -1301,7 +1345,47 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
       return { tabs: nextTabs, sessions: nextSessions };
-    }),
+    });
+
+    const cur = get();
+    if (!cur.settings.autoReconnect) return;
+    let ownerTabId: string | null = null;
+    let ownerKind: SessionKind | null = null;
+    for (const t of cur.tabs) {
+      const leaf = collectLeafPanes(t.root).find((p) => p.paneId === paneId);
+      if (leaf) {
+        ownerTabId = t.id;
+        ownerKind = leaf.kind;
+        break;
+      }
+    }
+    if (!ownerTabId || ownerKind !== "ssh") return;
+
+    const prev = autoReconnectTimers.get(paneId);
+    const attempts = (prev?.attempts ?? 0) + 1;
+    if (attempts > 3) {
+      autoReconnectTimers.delete(paneId);
+      return;
+    }
+    if (prev) clearTimeout(prev.timer);
+    const delayMs = 2000 * Math.pow(2, attempts - 1);
+    const tabIdCopy = ownerTabId;
+    const timer = setTimeout(() => {
+      const latest = get();
+      const stillExists = latest.tabs.some(
+        (t) =>
+          t.id === tabIdCopy &&
+          collectLeafPanes(t.root).some((p) => p.paneId === paneId && p.status === "disconnected")
+      );
+      if (!stillExists || !latest.settings.autoReconnect) {
+        autoReconnectTimers.delete(paneId);
+        return;
+      }
+      toast.info(`检测到连接断开，正在第 ${attempts}/3 次自动重连...`);
+      void latest.reconnectPane(tabIdCopy, paneId);
+    }, delayMs);
+    autoReconnectTimers.set(paneId, { timer, attempts });
+  },
 
   pushTelemetry: (sessionId, metrics) =>
     set((s) => {
@@ -1366,7 +1450,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setChmodState: (s) => set({ chmodState: s }),
   setHostKeyPrompt: (evt) => set({ hostKeyPrompt: evt }),
   openSnippetModal: (snippet = null) =>
-    set({ snippetModalOpen: true, editingSnippet: snippet, snippetsOpen: true }),
+    set({ snippetModalOpen: true, editingSnippet: snippet }),
   closeSnippetModal: () => set({ snippetModalOpen: false, editingSnippet: null }),
   setSnippetVarPrompt: (v) => set({ snippetVarPrompt: v }),
 }));

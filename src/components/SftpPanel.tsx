@@ -17,6 +17,7 @@ import {
   FolderOpen,
   FolderPlus,
   HardDriveDownload,
+  Link2,
   PackageOpen,
   RefreshCw,
   Search,
@@ -28,7 +29,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge } from "../lib/bridge";
+import { bridge, isTauriRuntime } from "../lib/bridge";
 import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentPosix } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { SessionKind, SftpEntry } from "../types";
@@ -250,13 +251,17 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     setEditorState,
     setChmodState,
     sftpRefreshTick,
+    sftpTargetPathBySession,
   } = useAppStore();
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
   const sessionId = activeSession?.sessionId ?? "";
   const sessionKind: SessionKind = activeSession?.kind ?? "ssh";
-  const canSftp = Boolean(activeSession && (sessionKind === "ssh" || sessionKind === "demo"));
+  const isTelnetSession = activeSession?.protocol === "telnet";
+  const canSftp = Boolean(
+    activeSession && (sessionKind === "ssh" || sessionKind === "demo") && !isTelnetSession
+  );
 
   const [rootPath, setRootPath] = useState("/");
   const [pathInput, setPathInput] = useState("/");
@@ -314,6 +319,27 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
       void fetchDir(rootPath, false);
     }
   }, [sftpRefreshTick, canSftp, rootPath, fetchDir]);
+
+  // Follow terminal CWD -> SFTP tree when autoFollowCwd is enabled
+  const targetCwd = sessionId ? sftpTargetPathBySession[sessionId] : undefined;
+  useEffect(() => {
+    if (!settings.autoFollowCwd || !canSftp || !sessionId || !targetCwd) return;
+    const normalized =
+      targetCwd === "~" ? activeSession?.homeDir || "~" : targetCwd;
+    if (!normalized || normalized === rootPath) return;
+    const timer = setTimeout(() => {
+      void fetchDir(normalized, true);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [
+    settings.autoFollowCwd,
+    canSftp,
+    sessionId,
+    targetCwd,
+    activeSession?.homeDir,
+    rootPath,
+    fetchDir,
+  ]);
 
   // Close context menu on global click
   useEffect(() => {
@@ -400,13 +426,15 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
 
   const handleUploadPicker = async (directory = false) => {
     const targetDir = selectedEntry?.isDir ? selectedEntry.path : rootPath;
-    const picked = await bridge.pickLocalFiles(directory);
-    if (picked && picked.length > 0) {
-      try {
-        await bridge.sftpUpload(sessionKind, sessionId, picked, targetDir);
-        await fetchDir(targetDir, false);
-      } catch (err) {
-        toast.error(`上传失败: ${String(err)}`);
+    if (isTauriRuntime()) {
+      const picked = await bridge.pickLocalFiles(directory);
+      if (picked && picked.length > 0) {
+        try {
+          await bridge.sftpUpload(sessionKind, sessionId, picked, targetDir);
+          await fetchDir(targetDir, false);
+        } catch (err) {
+          toast.error(`上传失败: ${String(err)}`);
+        }
       }
       return;
     }
@@ -523,10 +551,12 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
       <div className="h-full flex flex-col items-center justify-center p-5 text-center bg-[var(--bg-surface)] space-y-2.5">
         <Folder className="w-8 h-8 text-[var(--text-muted)]" />
         <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-          当前标签无远程 SFTP 会话
+          {isTelnetSession ? "Telnet 会话不支持 SFTP 文件传输" : "当前标签无远程 SFTP 会话"}
         </div>
         <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
-          连接任意 SSH 服务器或启动左侧「演示服务器 (Demo)」后，即可在此管理远程目录树并拖拽上传/下载文件。
+          {isTelnetSession
+            ? "当前活动终端使用的是原生 Telnet 协议。请切换到 SSH 主机或演示服务器以管理远程目录树。"
+            : "连接任意 SSH 服务器或启动左侧「演示服务器 (Demo)」后，即可在此管理远程目录树并拖拽上传/下载文件。"}
         </p>
       </div>
     );
@@ -597,6 +627,24 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
               title="上传文件"
             >
               <Upload className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void updateSettings({ autoFollowCwd: !settings.autoFollowCwd })
+              }
+              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              title={
+                settings.autoFollowCwd
+                  ? "终端 cd 自动同步 SFTP 目录 (已开启)"
+                  : "开启终端目录联动 (Follow CWD)"
+              }
+            >
+              <Link2
+                className={`w-3.5 h-3.5 ${
+                  settings.autoFollowCwd ? "text-[var(--sig-emerald)]" : "text-[var(--text-muted)]"
+                }`}
+              />
             </button>
             <button
               type="button"

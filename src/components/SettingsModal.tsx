@@ -296,6 +296,30 @@ export const SettingsModal: React.FC = () => {
               />
               <span>显示快捷命令栏 (Alt+Q)</span>
             </label>
+
+            <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.autoFollowCwd}
+                onChange={(e) =>
+                  void updateSettings({ autoFollowCwd: e.target.checked })
+                }
+                className="accent-[var(--accent)]"
+              />
+              <span>终端 cd 自动同步左侧 SFTP 目录</span>
+            </label>
+
+            <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.autoReconnect}
+                onChange={(e) =>
+                  void updateSettings({ autoReconnect: e.target.checked })
+                }
+                className="accent-[var(--accent)]"
+              />
+              <span>SSH 意外断线自动重连 (最多 3 次退避重试)</span>
+            </label>
           </div>
 
           <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">

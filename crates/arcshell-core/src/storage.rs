@@ -167,11 +167,19 @@ impl StorageManager {
             prev.protocol = input.protocol.clone();
             if let Some(mut proxy) = input.proxy_url.take() {
                 let trimmed = proxy.trim().to_string();
-                prev.proxy_url = if trimmed.is_empty() {
-                    None
+                if trimmed.is_empty() {
+                    prev.proxy_url = None;
                 } else {
-                    Some(self.vault.encrypt(&trimmed)?)
-                };
+                    let keep_existing = prev
+                        .proxy_url
+                        .as_deref()
+                        .and_then(|enc| self.vault.decrypt(enc).ok())
+                        .and_then(|dec| redact_proxy_credentials(&dec))
+                        .is_some_and(|redacted| redacted == trimmed);
+                    if !keep_existing {
+                        prev.proxy_url = Some(self.vault.encrypt(&trimmed)?);
+                    }
+                }
                 proxy.zeroize();
             }
             prev.startup_command = input
@@ -1341,5 +1349,105 @@ Host *
 
         let _ = fs::remove_dir_all(dir);
         let _ = fs::remove_dir_all(dir2);
+    }
+
+    #[tokio::test]
+    async fn edit_host_preserves_proxy_credentials_and_allows_clear() {
+        let dir = std::env::temp_dir().join(format!("arcshell_proxy_edit_{}", Uuid::new_v4()));
+        let mgr = StorageManager::init(dir.clone()).unwrap();
+
+        let created = mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "ProxyHost".into(),
+                group: "Prod".into(),
+                host: "10.0.0.99".into(),
+                port: 22,
+                username: "ops".into(),
+                auth_type: AuthType::Password,
+                password: Some("pw".into()),
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: Some("socks5://alice:secret99@127.0.0.1:1080".into()),
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+
+        // Simulate HostModal submitting back the redacted proxy URL when editing notes
+        let edited_redacted = mgr
+            .upsert_host(HostInput {
+                id: Some(created.id.clone()),
+                name: "ProxyHost-Renamed".into(),
+                group: "Prod".into(),
+                host: "10.0.0.99".into(),
+                port: 22,
+                username: "ops".into(),
+                auth_type: AuthType::Password,
+                password: None,
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: Some("updated".into()),
+                protocol: HostProtocol::Ssh,
+                proxy_url: Some("socks5://127.0.0.1:1080".into()),
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(edited_redacted.name, "ProxyHost-Renamed");
+        let dec = mgr.get_host_decrypted(&created.id).await.unwrap();
+        assert_eq!(
+            dec.proxy_url.as_deref(),
+            Some("socks5://alice:secret99@127.0.0.1:1080")
+        );
+
+        // Explicitly submitting "" clears proxy_url
+        let cleared = mgr
+            .upsert_host(HostInput {
+                id: Some(created.id.clone()),
+                name: "ProxyHost-Renamed".into(),
+                group: "Prod".into(),
+                host: "10.0.0.99".into(),
+                port: 22,
+                username: "ops".into(),
+                auth_type: AuthType::Password,
+                password: None,
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: Some("".into()),
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert!(cleared.proxy_url.is_none());
+        let dec2 = mgr.get_host_decrypted(&created.id).await.unwrap();
+        assert!(dec2.proxy_url.is_none());
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -20,6 +20,7 @@ export const ComposeBar: React.FC = () => {
     tabs,
     activeTabId,
     commandHistory,
+    clearCommandHistory,
     sendCommandToScope,
     openSnippetModal,
   } = useAppStore();
@@ -29,6 +30,7 @@ export const ComposeBar: React.FC = () => {
   const [histIdx, setHistIdx] = useState<number>(-1);
   const [histOpen, setHistOpen] = useState(false);
   const [histQuery, setHistQuery] = useState("");
+  const [confirmDangerous, setConfirmDangerous] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -57,8 +59,19 @@ export const ComposeBar: React.FC = () => {
 
   if (!settings.composeBarOpen) return null;
 
-  const handleSend = async () => {
+  const isDangerousCommand = (cmd: string): boolean =>
+    /\b(rm\s+-[^\n]*r[^\n]*f|mkfs|shutdown|reboot|poweroff|halt|dd\s+if=|wipefs|chmod\s+-R\s+777\s+\/)\b/i.test(
+      cmd
+    ) || /:\(\)\s*\{/.test(cmd);
+
+  const handleSend = async (bypassConfirm = false) => {
     if (!text.trim()) return;
+    if (!bypassConfirm && scope === "all" && totalSessions > 1 && isDangerousCommand(text)) {
+      setConfirmDangerous(true);
+      toast.warning("检测到高危命令将广播到全部会话，请点击确认按钮继续");
+      return;
+    }
+    setConfirmDangerous(false);
     const toSend = text.replace(/\r?\n/g, "\r");
     await sendCommandToScope(toSend, scope, true);
     setText("");
@@ -205,6 +218,19 @@ export const ComposeBar: React.FC = () => {
                     placeholder="搜索历史命令..."
                     className="flex-1 bg-transparent outline-none text-[11.5px] text-[var(--text-primary)]"
                   />
+                  {commandHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearCommandHistory();
+                        setHistQuery("");
+                        toast.info("已清空命令历史");
+                      }}
+                      className="text-[10.5px] text-[var(--sig-crimson)] hover:underline shrink-0 cursor-pointer"
+                    >
+                      清空历史
+                    </button>
+                  )}
                 </div>
                 <div className="max-h-[220px] overflow-y-auto divide-y divide-[var(--border-hairline)]/50">
                   {filteredHistory.length === 0 ? (
@@ -263,6 +289,7 @@ export const ComposeBar: React.FC = () => {
           onChange={(e) => {
             setText(e.target.value);
             setHistIdx(-1);
+            if (confirmDangerous) setConfirmDangerous(false);
           }}
           onKeyDown={handleKeyDown}
           placeholder={
@@ -276,20 +303,40 @@ export const ComposeBar: React.FC = () => {
               : "border-[var(--border-hairline)] focus:border-[var(--accent)]"
           }`}
         />
-        <button
-          type="button"
-          onClick={() => void handleSend()}
-          disabled={!text.trim()}
-          className={`h-[32px] px-3.5 rounded-[6px] text-[12px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 ${
-            scope === "all"
-              ? "bg-[var(--sig-amber)] text-[#06101B] hover:brightness-110"
-              : "bg-[var(--accent)] text-[#06101B] hover:brightness-110"
-          }`}
-          title="发送命令 (Ctrl+Enter)"
-        >
-          <Send className="w-3.5 h-3.5" />
-          <span>发送</span>
-        </button>
+        {confirmDangerous ? (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleSend(true)}
+              className="h-[32px] px-3 rounded-[6px] bg-[var(--sig-crimson)] text-white text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>确认广播高危命令至 {totalSessions} 个会话</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDangerous(false)}
+              className="h-[32px] px-2.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-secondary)] cursor-pointer"
+            >
+              取消
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void handleSend()}
+            disabled={!text.trim()}
+            className={`h-[32px] px-3.5 rounded-[6px] text-[12px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 ${
+              scope === "all"
+                ? "bg-[var(--sig-amber)] text-[#06101B] hover:brightness-110"
+                : "bg-[var(--accent)] text-[#06101B] hover:brightness-110"
+            }`}
+            title="发送命令 (Ctrl+Enter)"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>发送</span>
+          </button>
+        )}
       </div>
     </section>
   );

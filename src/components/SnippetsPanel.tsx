@@ -24,6 +24,7 @@ export const SnippetsPanel: React.FC = () => {
     snippetsOpen,
     toggleSnippets,
     sendCommandToActive,
+    sendCommandToScope,
     saveSnippet,
     removeSnippet,
     exportSnippetsJson,
@@ -97,17 +98,16 @@ export const SnippetsPanel: React.FC = () => {
   const handleTrigger = async (snippet: Snippet, broadcast = false) => {
     const vars = extractTemplateVariables(snippet.command);
     if (vars.length > 0) {
-      setSnippetVarPrompt({ snippet, broadcast });
+      setSnippetVarPrompt({ snippet, scope: broadcast ? "tab" : "pane" });
       return;
     }
     await sendCommandToActive(snippet.command, snippet.autoEnter, broadcast);
     toast.success(`已发送「${snippet.title}」${broadcast ? " (广播)" : ""}`);
   };
 
-  if (!snippetsOpen) return null;
-
   return (
     <>
+      {snippetsOpen && (
       <aside className="w-[272px] shrink-0 bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] flex flex-col select-none">
         {/* Header */}
         <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
@@ -262,6 +262,7 @@ export const SnippetsPanel: React.FC = () => {
           ))}
         </div>
       </aside>
+      )}
 
       {/* Snippet Create/Edit Modal */}
       {snippetModalOpen && (
@@ -276,15 +277,21 @@ export const SnippetsPanel: React.FC = () => {
       {snippetVarPrompt && (
         <SnippetVariableModal
           snippet={snippetVarPrompt.snippet}
-          broadcast={snippetVarPrompt.broadcast}
+          scope={snippetVarPrompt.scope}
           onClose={() => setSnippetVarPrompt(null)}
           onRun={async (resolved) => {
-            await sendCommandToActive(
+            await sendCommandToScope(
               resolved,
-              snippetVarPrompt.snippet.autoEnter,
-              snippetVarPrompt.broadcast
+              snippetVarPrompt.scope,
+              snippetVarPrompt.snippet.autoEnter
             );
-            toast.success(`已执行「${snippetVarPrompt.snippet.title}」`);
+            const scopeLabel =
+              snippetVarPrompt.scope === "all"
+                ? " (全部会话)"
+                : snippetVarPrompt.scope === "tab"
+                ? " (当前标签分屏)"
+                : "";
+            toast.success(`已执行「${snippetVarPrompt.snippet.title}」${scopeLabel}`);
             setSnippetVarPrompt(null);
           }}
         />
@@ -436,10 +443,10 @@ const SnippetEditorModal: React.FC<{
 
 const SnippetVariableModal: React.FC<{
   snippet: Snippet;
-  broadcast: boolean;
+  scope: "pane" | "tab" | "all";
   onClose: () => void;
   onRun: (resolvedCommand: string) => Promise<void>;
-}> = ({ snippet, broadcast, onClose, onRun }) => {
+}> = ({ snippet, scope, onClose, onRun }) => {
   const vars = useMemo(() => extractTemplateVariables(snippet.command), [snippet.command]);
   const [values, setValues] = useState<Record<string, string>>({});
 
@@ -506,7 +513,7 @@ const SnippetVariableModal: React.FC<{
             type="submit"
             className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[12px] font-semibold cursor-pointer"
           >
-            {broadcast ? "广播执行" : "发送执行"}
+            {scope === "all" ? "全部会话执行" : scope === "tab" ? "本页广播执行" : "发送执行"}
           </button>
         </div>
       </form>

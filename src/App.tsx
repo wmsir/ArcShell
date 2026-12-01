@@ -13,7 +13,7 @@ import { TitleBar } from "./components/TitleBar";
 import { TunnelsPanel } from "./components/TunnelsPanel";
 import { bridge } from "./lib/bridge";
 import { writeToPaneTerminal } from "./lib/terminalRegistry";
-import { useAppStore } from "./store/useAppStore";
+import { collectLeafPanes, useAppStore } from "./store/useAppStore";
 
 const HostModal = lazy(() =>
   import("./components/HostModal").then((m) => ({ default: m.HostModal }))
@@ -87,11 +87,36 @@ export const App: React.FC = () => {
 
     register(
       bridge.subscribeTerminalData(({ paneId, data }) => {
-        const cur = useAppStore.getState().settings;
-        writeToPaneTerminal(paneId, data, {
-          enabled: cur.highlightEnabled,
-          rules: cur.highlightRules,
-        });
+        const state = useAppStore.getState();
+        const cur = state.settings;
+        const onCwdDetected = cur.autoFollowCwd
+          ? (cwd: string) => {
+              const latest = useAppStore.getState();
+              for (const tab of latest.tabs) {
+                const leaf = collectLeafPanes(tab.root).find((p) => p.paneId === paneId);
+                if (leaf) {
+                  const sess = latest.sessions[leaf.sessionId];
+                  if (
+                    sess &&
+                    (sess.kind === "ssh" || sess.kind === "demo") &&
+                    sess.protocol !== "telnet"
+                  ) {
+                    latest.setSftpTargetPath(leaf.sessionId, cwd);
+                  }
+                  break;
+                }
+              }
+            }
+          : undefined;
+        writeToPaneTerminal(
+          paneId,
+          data,
+          {
+            enabled: cur.highlightEnabled,
+            rules: cur.highlightRules,
+          },
+          onCwdDetected
+        );
       })
     );
     register(

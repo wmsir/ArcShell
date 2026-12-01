@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -907,6 +908,56 @@ pub(crate) async fn connect_via_proxy(
     Ok(stream)
 }
 
+pub fn expand_tilde_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        return dirs::home_dir().unwrap_or_else(|| PathBuf::from(trimmed));
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        if let Some(home) = dirs::home_dir() {
+            let mut out = home;
+            for part in rest.split(['/', '\\']).filter(|s| !s.is_empty()) {
+                out.push(part);
+            }
+            return out;
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+async fn try_default_ssh_keys(
+    handle: &mut client::Handle<ClientHandler>,
+    username: &str,
+    passphrase: Option<&str>,
+) -> bool {
+    let Some(home) = dirs::home_dir() else {
+        return false;
+    };
+    let ssh_dir = home.join(".ssh");
+    for candidate in ["id_ed25519", "id_rsa", "id_ecdsa"] {
+        let path = ssh_dir.join(candidate);
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(key) = load_secret_key(&path, passphrase) else {
+            continue;
+        };
+        let hash_alg = if key.algorithm().is_rsa() {
+            handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+        } else {
+            None
+        };
+        let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+        if matches!(
+            handle.authenticate_publickey(username, key_with_hash).await,
+            Ok(AuthResult::Success)
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
 async fn authenticate_handle(
     handle: &mut client::Handle<ClientHandler>,
     host: &HostConfig,
@@ -914,6 +965,10 @@ async fn authenticate_handle(
     match host.auth_type {
         AuthType::Password => {
             let mut pw = host.password.clone().unwrap_or_default();
+            if pw.is_empty() && try_default_ssh_keys(handle, &host.username, None).await {
+                pw.zeroize();
+                return Ok(());
+            }
             let res = handle.authenticate_password(&host.username, &pw).await?;
             if res.success() {
                 pw.zeroize();
@@ -953,32 +1008,57 @@ async fn authenticate_handle(
                 .passphrase
                 .as_deref()
                 .filter(|s| !s.is_empty());
-            let key = if let Some(pem) = host.private_key_pem.as_deref().filter(|s| !s.trim().is_empty()) {
-                decode_secret_key(pem, pass).context("failed decoding private key PEM")?
-            } else if let Some(path) = host.private_key_path.as_deref().filter(|s| !s.trim().is_empty()) {
-                load_secret_key(path, pass)
-                    .with_context(|| format!("failed loading private key file {path}"))?
-            } else {
-                return Err(anyhow!("private key path or PEM is required"));
-            };
-
-            let hash_alg = if key.algorithm().is_rsa() {
-                handle.best_supported_rsa_hash().await.ok().flatten().flatten()
-            } else {
-                None
-            };
-            let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-            let res = handle
-                .authenticate_publickey(&host.username, key_with_hash)
-                .await?;
-            match res {
-                AuthResult::Success => Ok(()),
-                AuthResult::Failure { .. } => Err(anyhow!(
-                    "public key authentication rejected for {}@{}",
-                    host.username,
-                    host.host
-                )),
+            if let Some(pem) = host.private_key_pem.as_deref().filter(|s| !s.trim().is_empty()) {
+                let key = decode_secret_key(pem, pass).context("failed decoding private key PEM")?;
+                let hash_alg = if key.algorithm().is_rsa() {
+                    handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+                } else {
+                    None
+                };
+                let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+                let res = handle
+                    .authenticate_publickey(&host.username, key_with_hash)
+                    .await?;
+                return match res {
+                    AuthResult::Success => Ok(()),
+                    AuthResult::Failure { .. } => Err(anyhow!(
+                        "public key authentication rejected for {}@{}",
+                        host.username,
+                        host.host
+                    )),
+                };
             }
+
+            if let Some(path) = host.private_key_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                let resolved = expand_tilde_path(path);
+                let key = load_secret_key(&resolved, pass)
+                    .with_context(|| format!("failed loading private key file {}", resolved.display()))?;
+                let hash_alg = if key.algorithm().is_rsa() {
+                    handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+                } else {
+                    None
+                };
+                let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+                let res = handle
+                    .authenticate_publickey(&host.username, key_with_hash)
+                    .await?;
+                return match res {
+                    AuthResult::Success => Ok(()),
+                    AuthResult::Failure { .. } => Err(anyhow!(
+                        "public key authentication rejected for {}@{}",
+                        host.username,
+                        host.host
+                    )),
+                };
+            }
+
+            if try_default_ssh_keys(handle, &host.username, pass).await {
+                return Ok(());
+            }
+
+            Err(anyhow!(
+                "private key path, PEM, or readable ~/.ssh default key is required"
+            ))
         }
     }
 }
@@ -1057,5 +1137,18 @@ mod tests {
         assert!(parse_proxy_url("ftp://1.2.3.4:21").is_err());
         assert!(parse_proxy_url("http://127.0.0.1").is_err());
         assert!(parse_proxy_url("socks5://127.0.0.1:0").is_err());
+    }
+
+    #[test]
+    fn expands_tilde_paths() {
+        let p = expand_tilde_path("~/.ssh/id_ed25519");
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(p, home.join(".ssh").join("id_ed25519"));
+            assert_eq!(expand_tilde_path("~"), home);
+        }
+        assert_eq!(
+            expand_tilde_path("/etc/ssh/key"),
+            PathBuf::from("/etc/ssh/key")
+        );
     }
 }

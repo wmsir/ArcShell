@@ -93,6 +93,7 @@ const DEFAULT_WEB_SETTINGS: AppSettings = {
   quickCommandBarOpen: true,
   highlightEnabled: true,
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
+  autoReconnect: false,
 };
 
 const ohosEventSubscribers = new Map<string, Set<(payload: unknown) => void>>();

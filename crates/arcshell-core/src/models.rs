@@ -583,6 +583,8 @@ pub struct AppSettings {
     pub highlight_enabled: bool,
     #[serde(default = "default_highlight_rules")]
     pub highlight_rules: Vec<HighlightRule>,
+    #[serde(default)]
+    pub auto_reconnect: bool,
 }
 
 fn default_ui_theme() -> String {
@@ -631,6 +633,7 @@ impl Default for AppSettings {
             quick_command_bar_open: true,
             highlight_enabled: true,
             highlight_rules: default_highlight_rules(),
+            auto_reconnect: false,
         }
     }
 }
@@ -772,6 +775,7 @@ mod tests {
         assert!(def.quick_command_bar_open);
         assert!(def.highlight_enabled);
         assert_eq!(def.highlight_rules.len(), 5);
+        assert!(!def.auto_reconnect);
 
         let parsed: AppSettings = serde_json::from_str("{}").unwrap();
         assert!(!parsed.auto_accept_unknown_host_key);
@@ -782,5 +786,6 @@ mod tests {
         assert!(parsed.quick_command_bar_open);
         assert!(parsed.highlight_enabled);
         assert_eq!(parsed.highlight_rules.len(), 5);
+        assert!(!parsed.auto_reconnect);
     }
 }

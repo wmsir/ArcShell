@@ -134,7 +134,7 @@ export const HostModal: React.FC = () => {
         keepaliveSec: Number(keepaliveSec) || 15,
         notes: notes.trim() || undefined,
         protocol,
-        proxyUrl: proxyUrl.trim() || undefined,
+        proxyUrl: proxyUrl.trim(),
         startupCommand: startupCommand.trim() || undefined,
         termType: termType.trim() || "xterm-256color",
         autoTunnels,
@@ -412,6 +412,11 @@ export const HostModal: React.FC = () => {
                     value={proxyUrl}
                     onChange={(e) => setProxyUrl(e.target.value)}
                     placeholder="socks5://127.0.0.1:1080"
+                    title={
+                      editingHost?.proxyUrl
+                        ? "若代理含账密且未修改，将保留已加密存储的凭证；清空可移除代理"
+                        : "支持 socks5://user:pass@host:port 或 http://host:port"
+                    }
                     className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)]"
                   />
                 </div>

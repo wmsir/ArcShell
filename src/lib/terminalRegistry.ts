@@ -2,7 +2,12 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { SearchAddon } from "@xterm/addon-search";
 import type { Terminal } from "@xterm/xterm";
 import type { HighlightRule } from "../types";
-import { applyAnsiHighlights } from "./highlightEngine";
+import {
+  applyAnsiHighlightsStateful,
+  extractCwdFromOutput,
+  extractTrailingIncompleteAnsi,
+  scanAltScreenState,
+} from "./highlightEngine";
 
 export interface TermRecord {
   term: Terminal;
@@ -17,6 +22,8 @@ export interface TermRecord {
   auditBytes: number;
   decoder: TextDecoder;
   highlightDecoder: TextDecoder;
+  altScreen: boolean;
+  pendingAnsiTail: string;
 }
 
 export const termRegistry = new Map<string, TermRecord>();
@@ -46,17 +53,40 @@ export function decodeBase64ToBytes(b64: string): Uint8Array {
 export function writeToPaneTerminal(
   paneId: string,
   bytes: number[] | Uint8Array,
-  highlight?: { enabled: boolean; rules: HighlightRule[] }
+  highlight?: { enabled: boolean; rules: HighlightRule[] },
+  onCwdDetected?: (cwd: string) => void
 ): void {
   const rec = termRegistry.get(paneId);
   if (!rec) return;
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (u8.length === 0) return;
 
-  if (highlight?.enabled && highlight.rules.length > 0) {
-    const text = rec.highlightDecoder.decode(u8, { stream: true });
-    if (text) {
-      rec.term.write(applyAnsiHighlights(text, highlight.rules));
+  const needText = Boolean(
+    (highlight?.enabled && highlight.rules.length > 0) ||
+      onCwdDetected ||
+      rec.pendingAnsiTail.length > 0
+  );
+
+  if (needText) {
+    const decodedChunk = rec.highlightDecoder.decode(u8, { stream: true });
+    const combined = rec.pendingAnsiTail + decodedChunk;
+    const [completeText, nextTail] = extractTrailingIncompleteAnsi(combined);
+    rec.pendingAnsiTail = nextTail;
+
+    if (completeText) {
+      if (onCwdDetected) {
+        const cwd = extractCwdFromOutput(completeText);
+        if (cwd) onCwdDetected(cwd);
+      }
+
+      if (highlight?.enabled && highlight.rules.length > 0) {
+        const res = applyAnsiHighlightsStateful(completeText, highlight.rules, rec.altScreen);
+        rec.altScreen = res.altScreen;
+        rec.term.write(res.output);
+      } else {
+        rec.altScreen = scanAltScreenState(completeText, rec.altScreen);
+        rec.term.write(completeText);
+      }
     }
   } else {
     rec.term.write(u8);
@@ -73,6 +103,14 @@ export function writeToPaneTerminal(
       }
     }
   }
+}
+
+export function resetPaneParserState(paneId: string): void {
+  const rec = termRegistry.get(paneId);
+  if (!rec) return;
+  rec.altScreen = false;
+  rec.pendingAnsiTail = "";
+  rec.highlightDecoder = new TextDecoder("utf-8", { fatal: false });
 }
 
 export function setPaneRecording(paneId: string, enabled: boolean): void {

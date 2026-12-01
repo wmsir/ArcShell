@@ -547,7 +547,7 @@ scrape_configs:
           return `bash: cd: ${cleanArg}: No such file or directory (ERROR)`;
         }
         this.paneCwds.set(paneId, dest);
-        return "";
+        return `\x1b]7;file://demo-prod-01${dest}\x07`;
       }
       case "ls":
       case "ll": {

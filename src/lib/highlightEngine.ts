@@ -212,15 +212,119 @@ function highlightPlainSpan(span: string, compiled: CompiledRule[]): string {
 const ANSI_ESCAPE_RE =
   /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~]|[PX^_][^\x1b]*\x1b\\|[@-Z\\-_])/g;
 
+const ALT_SCREEN_ENTER_RE = /^\x1b\[\?(?:1049|1047|47)h$/;
+const ALT_SCREEN_EXIT_RE = /^\x1b\[\?(?:1049|1047|47)l$/;
+const MAX_ANSI_TAIL = 256;
+
+/**
+ * Splits off an incomplete trailing ANSI ESC/CSI/OSC/DCS sequence (up to 256 chars)
+ * so chunk boundaries never split escape codes across terminal writes.
+ */
+export function extractTrailingIncompleteAnsi(text: string): [string, string] {
+  if (!text) return ["", ""];
+  const searchFrom = Math.max(0, text.length - MAX_ANSI_TAIL);
+  const lastEsc = text.lastIndexOf("\x1b");
+  if (lastEsc < 0 || lastEsc < searchFrom) {
+    return [text, ""];
+  }
+  const tail = text.slice(lastEsc);
+  if (tail.length === 1) {
+    return [text.slice(0, lastEsc), tail];
+  }
+  const next = tail[1];
+  if (next === "[") {
+    // Incomplete CSI if it doesn't end with CSI final byte [@-~]
+    if (!/^\x1b\[[0-9;?]*[ -/]*[@-~]/.test(tail)) {
+      return [text.slice(0, lastEsc), tail];
+    }
+  } else if (next === "]") {
+    // Incomplete OSC until \x07 or \x1b\\
+    if (!/^\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/.test(tail)) {
+      return [text.slice(0, lastEsc), tail];
+    }
+  } else if (next === "P" || next === "X" || next === "^" || next === "_") {
+    if (!/^\x1b[PX^_][^\x1b]*\x1b\\/.test(tail)) {
+      return [text.slice(0, lastEsc), tail];
+    }
+  }
+  return [text, ""];
+}
+
+/**
+ * Scans complete ANSI output for alternate screen enter/exit transitions without
+ * mutating text, used when highlighting is toggled off.
+ */
+export function scanAltScreenState(text: string, initialAltScreen: boolean): boolean {
+  if (!text || !text.includes("\x1b[?")) return initialAltScreen;
+  let altScreen = initialAltScreen;
+  ANSI_ESCAPE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ANSI_ESCAPE_RE.exec(text)) !== null) {
+    if (ALT_SCREEN_ENTER_RE.test(m[0])) altScreen = true;
+    else if (ALT_SCREEN_EXIT_RE.test(m[0])) altScreen = false;
+  }
+  return altScreen;
+}
+
+/**
+ * Extracts remote current working directory from OSC-7 escapes or standard POSIX prompts.
+ */
+export function extractCwdFromOutput(text: string): string | null {
+  if (!text) return null;
+
+  // 1. Prefer authoritative OSC 7: ESC ] 7 ; file://host/path (BEL or ST)
+  const osc7Re = /\x1b\]7;file:\/\/[^/\x07\x1b]*(\/[^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+  let lastOscPath: string | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = osc7Re.exec(text)) !== null) {
+    try {
+      lastOscPath = decodeURIComponent(m[1]);
+    } catch {
+      lastOscPath = m[1];
+    }
+  }
+  if (lastOscPath) {
+    return lastOscPath;
+  }
+
+  // 2. Fallback: parse trailing prompt line like user@host:/var/log$ or user@host:~/app#
+  if (!text.includes("$") && !text.includes("#")) return null;
+  const plain = text.replace(ANSI_ESCAPE_RE, "");
+  const tailLines = plain.slice(-512).split(/\r?\n/);
+  for (let i = tailLines.length - 1; i >= 0; i--) {
+    const line = tailLines[i];
+    if (!line.trim()) continue;
+    const promptMatch = line.match(
+      /[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:(\/[^\s$#:`"'<>|;]+|~(?:\/[^\s$#:`"'<>|;]+)?)[$#]\s*$/
+    );
+    if (promptMatch?.[1]) {
+      return promptMatch[1];
+    }
+    break;
+  }
+  return null;
+}
+
 /**
  * Highlights plain text spans inside ANSI-encoded terminal output while preserving
- * all CSI/OSC/ESC sequences verbatim.
+ * all CSI/OSC/ESC sequences verbatim and automatically pausing in TUI alt-screen mode.
  */
-export function applyAnsiHighlights(text: string, rules: HighlightRule[]): string {
-  if (!text || text.length > MAX_CHUNK_HIGHLIGHT_LEN) return text;
+export function applyAnsiHighlightsStateful(
+  text: string,
+  rules: HighlightRule[],
+  initialAltScreen: boolean
+): { output: string; altScreen: boolean } {
+  if (!text) return { output: text, altScreen: initialAltScreen };
+  const updatedAltScreen = scanAltScreenState(text, initialAltScreen);
+  if (text.length > MAX_CHUNK_HIGHLIGHT_LEN) {
+    return { output: text, altScreen: updatedAltScreen };
+  }
   const compiled = compileRules(rules);
-  if (compiled.length === 0) return text;
+  if (compiled.length === 0) {
+    return { output: text, altScreen: updatedAltScreen };
+  }
 
+  let altScreen = initialAltScreen;
   ANSI_ESCAPE_RE.lastIndex = 0;
   let out = "";
   let lastIdx = 0;
@@ -228,15 +332,23 @@ export function applyAnsiHighlights(text: string, rules: HighlightRule[]): strin
 
   while ((m = ANSI_ESCAPE_RE.exec(text)) !== null) {
     if (m.index > lastIdx) {
-      out += highlightPlainSpan(text.slice(lastIdx, m.index), compiled);
+      const span = text.slice(lastIdx, m.index);
+      out += altScreen ? span : highlightPlainSpan(span, compiled);
     }
+    if (ALT_SCREEN_ENTER_RE.test(m[0])) altScreen = true;
+    else if (ALT_SCREEN_EXIT_RE.test(m[0])) altScreen = false;
     out += m[0];
     lastIdx = m.index + m[0].length;
   }
 
   if (lastIdx < text.length) {
-    out += highlightPlainSpan(text.slice(lastIdx), compiled);
+    const tailSpan = text.slice(lastIdx);
+    out += altScreen ? tailSpan : highlightPlainSpan(tailSpan, compiled);
   }
 
-  return out;
+  return { output: out, altScreen };
+}
+
+export function applyAnsiHighlights(text: string, rules: HighlightRule[]): string {
+  return applyAnsiHighlightsStateful(text, rules, false).output;
 }

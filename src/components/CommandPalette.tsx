@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Cable, Code2, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
@@ -23,9 +23,14 @@ export const CommandPalette: React.FC = () => {
   } = useAppStore();
 
   const [query, setQuery] = useState("");
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
-    if (commandPaletteOpen) setQuery("");
+    if (commandPaletteOpen) {
+      setQuery("");
+      setSelectedIdx(0);
+    }
   }, [commandPaletteOpen]);
 
   const items = useMemo(() => {
@@ -138,7 +143,7 @@ export const CommandPalette: React.FC = () => {
         icon: <Code2 className="w-4 h-4 text-[var(--sig-amber)]" />,
         run: () => {
           const vars = extractTemplateVariables(s.command);
-          if (vars.length > 0) setSnippetVarPrompt({ snippet: s, broadcast: false });
+          if (vars.length > 0) setSnippetVarPrompt({ snippet: s, scope: "pane" });
           else void sendCommandToActive(s.command, s.autoEnter);
         },
       });
@@ -170,6 +175,20 @@ export const CommandPalette: React.FC = () => {
     updateSettings,
   ]);
 
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [query]);
+
+  useEffect(() => {
+    if (selectedIdx >= items.length && items.length > 0) {
+      setSelectedIdx(items.length - 1);
+    }
+  }, [items.length, selectedIdx]);
+
+  useEffect(() => {
+    itemRefs.current[selectedIdx]?.scrollIntoView({ block: "nearest" });
+  }, [selectedIdx]);
+
   if (!commandPaletteOpen) return null;
 
   return (
@@ -189,10 +208,25 @@ export const CommandPalette: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setCommandPaletteOpen(false);
-              if (e.key === "Enter" && items[0]) {
-                items[0].run();
+              if (e.key === "Escape") {
                 setCommandPaletteOpen(false);
+              } else if (e.key === "ArrowDown") {
+                if (items.length > 0) {
+                  e.preventDefault();
+                  setSelectedIdx((prev) => (prev + 1) % items.length);
+                }
+              } else if (e.key === "ArrowUp") {
+                if (items.length > 0) {
+                  e.preventDefault();
+                  setSelectedIdx((prev) => (prev - 1 + items.length) % items.length);
+                }
+              } else if (e.key === "Enter") {
+                const chosen = items[selectedIdx] ?? items[0];
+                if (chosen) {
+                  e.preventDefault();
+                  chosen.run();
+                  setCommandPaletteOpen(false);
+                }
               }
             }}
             placeholder="搜索 SSH 主机、命令片段或快捷操作..."
@@ -208,30 +242,41 @@ export const CommandPalette: React.FC = () => {
         </div>
 
         <div className="max-h-[360px] overflow-y-auto divide-y divide-[var(--border-hairline)]/60">
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                item.run();
-                setCommandPaletteOpen(false);
-              }}
-              className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-[var(--bg-hover)] text-left cursor-pointer transition-colors"
-            >
-              <span className="shrink-0">{item.icon}</span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">
-                  {item.title}
+          {items.map((item, idx) => {
+            const active = idx === selectedIdx;
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  itemRefs.current[idx] = el;
+                }}
+                type="button"
+                onMouseEnter={() => setSelectedIdx(idx)}
+                onClick={() => {
+                  item.run();
+                  setCommandPaletteOpen(false);
+                }}
+                className={`w-full px-3.5 py-2.5 flex items-center gap-3 text-left cursor-pointer transition-colors ${
+                  active
+                    ? "bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]/40"
+                    : "hover:bg-[var(--bg-hover)]"
+                }`}
+              >
+                <span className="shrink-0">{item.icon}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">
+                    {item.title}
+                  </div>
+                  <div className="text-[11px] font-mono-code text-[var(--text-muted)] truncate">
+                    {item.subtitle}
+                  </div>
                 </div>
-                <div className="text-[11px] font-mono-code text-[var(--text-muted)] truncate">
-                  {item.subtitle}
-                </div>
-              </div>
-              <span className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[var(--text-secondary)] shrink-0">
-                {item.kind}
-              </span>
-            </button>
-          ))}
+                <span className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[var(--text-secondary)] shrink-0">
+                  {item.kind}
+                </span>
+              </button>
+            );
+          })}
           {items.length === 0 && (
             <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
               无匹配项

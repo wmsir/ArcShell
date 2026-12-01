@@ -106,7 +106,9 @@ export const TelemetryPanel: React.FC = () => {
   const sessionId = activeSession?.sessionId ?? "";
   const kind = activeSession?.kind ?? "ssh";
   const isConnected = activeSession?.status !== "disconnected";
-  const isRemote = Boolean(activeSession && (kind === "ssh" || kind === "demo"));
+  const isRemote = Boolean(
+    activeSession && (kind === "ssh" || kind === "demo") && activeSession.protocol !== "telnet"
+  );
 
   const [procFilter, setProcFilter] = useState("");
   const [rightTab, setRightTab] = useState<"processes" | "ports">("processes");

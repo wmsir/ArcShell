@@ -225,6 +225,7 @@ export interface AppSettings {
   quickCommandBarOpen: boolean;
   highlightEnabled: boolean;
   highlightRules: HighlightRule[];
+  autoReconnect: boolean;
 }
 
 export interface KnownHostRecord {

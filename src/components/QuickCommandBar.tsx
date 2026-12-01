@@ -40,7 +40,7 @@ export const QuickCommandBar: React.FC = () => {
   const handleRun = async (s: Snippet) => {
     const vars = extractTemplateVariables(s.command);
     if (vars.length > 0) {
-      setSnippetVarPrompt({ snippet: s, broadcast: scope === "all" });
+      setSnippetVarPrompt({ snippet: s, scope });
       return;
     }
     await sendCommandToScope(s.command, scope, s.autoEnter);

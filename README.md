@@ -5,24 +5,25 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 
 ---
 
-## 核心特性 / Key Features (v0.3.0)
+## 核心特性 / Key Features (v0.3.1)
 
 - **Xshell 级多会话效率工具栏 (Compose Bar & Quick Command Bar)**
-  - **撰写栏 (`ComposeBar`, `Alt+C`)**：支持多行命令草稿、目标作用域一键切换（`当前窗格` / `当前标签分屏` / `全部会话` 含安全警告徽标）、可检索命令历史弹层（最多 200 条去重持久化）及一键「存为片段」。
-  - **快捷命令栏 (`QuickCommandBar`, `Alt+Q`)**：单行横向滚动运维胶囊，支持分类筛选（默认 `★ 收藏`）、当前/全部会话作用域切换与一键新增片段。
-- **实时关键字高亮引擎 (ANSI-Safe Keyword Highlighting)**
-  - 完整保留终端 CSI/OSC/ESC 控制序列，仅对纯文本段落执行 ReDoS 防护正则匹配；内置 5 条 DevOps 默认规则（`ERROR/FATAL`、`WARN`、`SUCCESS/OK/READY`、`IPv4`、`HTTP 4xx/5xx`），支持设置弹窗内自由增删改与一键恢复默认。
+  - **撰写栏 (`ComposeBar`, `Alt+C`)**：支持多行命令草稿、目标作用域一键切换（`当前窗格` / `当前标签分屏` / `全部会话` 含高危指令二次确认防误操作）、可检索并可清空的命令历史弹层（最多 200 条去重持久化）及一键「存为片段」。
+  - **快捷命令栏 (`QuickCommandBar`, `Alt+Q`)**：单行横向滚动运维胶囊，支持分类筛选（默认 `★ 收藏`）、当前/全部会话作用域切换与一键新增片段（收纳抽屉状态下亦可独立弹出变量与编辑弹窗）。
+- **实时关键字高亮引擎与目录联动 (TUI-Safe Highlighting & Follow CWD)**
+  - 完整保留与跨分片拼接终端 CSI/OSC/ESC 控制序列，进入 `vim`/`htop`/`top` 等备用屏幕 (`\x1b[?1049h`) 时自动暂停着色以避免 TUI 错位；内置 5 条 DevOps 默认规则，支持设置弹窗内自由增删改与一键恢复默认。
+  - **终端 -> SFTP 自动目录联动 (`Follow CWD`)**：终端执行 `cd`（支持 OSC-7 与标准 POSIX 提示符）自动同步左侧 SFTP 目录树定位（可在 SFTP 顶栏开关）。
 - **全套 SSH 端口转发隧道 (`-L` / `-R` / `-D` SOCKS5)**
-  - 支持 **本地转发 (`-L`)**、**远程转发 (`-R` / `tcpip_forward`)** 与 **动态 SOCKS5 代理 (`-D`, RFC 1928)**，支持主机级 `autoTunnels` 自动随连接拉起，实时展示活跃连接数与 RX/TX 流量统计。
+  - 支持 **本地转发 (`-L`)**、**远程转发 (`-R` / `tcpip_forward`，支持服务端自动分配临时端口 `0`)** 与 **动态 SOCKS5 代理 (`-D`, RFC 1928)**，支持主机级 `autoTunnels` 连接/重连后自动拉起，实时展示活跃连接数与 RX/TX 流量统计。
 - **用户密钥管理器与一键部署 (`Key Manager` & `ssh-copy-id`)**
-  - 内置密钥生成与管理弹窗：支持生成 **Ed25519 / RSA-2048 / RSA-4096** OpenSSH 密钥对（可选口令加密与注释）、扫描 `~/.ssh` 与应用托管目录、复制公钥、安全边界校验删除，以及 **一键部署公钥到当前会话 (`ssh-copy-id`)**。
+  - 内置密钥生成与管理弹窗：支持生成 **Ed25519 / RSA-2048 / RSA-4096** OpenSSH 密钥对（可选口令加密与注释）、扫描 `~/.ssh` 与应用托管目录、自动展开 `~/.ssh/...` 路径并探测默认公钥、安全边界校验删除，以及 **一键部署公钥到当前会话 (`ssh-copy-id`)**。
 - **多协议、代理、Xshell 会话迁移与分组管理**
-  - 原生支持 **SSH + Telnet (RFC 854/855/1073 NAWS)** 协议、**HTTP CONNECT / SOCKS5 代理**（支持认证且凭证内存清零）、自定义 `TERM` 类型与连接后自动执行 **启动命令 (`startupCommand`)**。
-  - 支持 **`.xsh` (Xshell UTF-16LE / UTF-8 INI) 多文件导入**、`~/.ssh/config` 导入、主机 JSON 备份导入/导出（默认脱敏）、主机克隆与 **一键连接整组**。
+  - 原生支持 **SSH + Telnet (RFC 854/855/1073 NAWS)** 协议、**HTTP CONNECT / SOCKS5 代理**（编辑主机未改代理时保留已加密账密并支持清空）、自定义 `TERM` 类型与连接后自动执行 **启动命令 (`startupCommand`)**，并可选开启 **SSH 意外断线自动退避重连**（最多 3 次）。
+  - 支持 **`.xsh` (Xshell UTF-16LE / UTF-8 INI) 多文件导入**、`~/.ssh/config` 导入、主机 JSON 导入/导出（默认脱敏）、主机克隆与 **一键连接整组**。
 - **多标签树状分屏、终端防护与快捷键体系**
   - 支持左右/上下任意嵌套递归分屏、拖拽调节比例、单窗格全屏最大化、输出搜索 (`Ctrl+F`)、选中自动复制 (`Copy on Select`)、**多行粘贴安全确认弹窗**、**锁定终端输入 (`Alt+L`)**、清屏清空缓冲 (`term.clear()`) 与终端重置 (`term.reset()`)。
   - 标签右键菜单：`复制会话`、`重新连接`、`重命名标签`、`切换全标签广播`、`关闭其他/右侧/全部标签`。
-  - 全局快捷键：`Alt+1..9` 切换标签、`Alt+N` / `Ctrl+Shift+T` 新建主机、`Ctrl+Tab` / `Ctrl+Shift+Tab` 轮切标签、`Alt+C` 撰写栏、`Alt+Q` 快捷命令栏、`Alt+L` 锁定输入。
+  - 全局快捷键：`Ctrl+K` 命令面板（支持上下键选择与回车执行）、`Alt+1..9` 切换标签、`Alt+N` / `Ctrl+Shift+T` 新建主机、`Ctrl+Tab` / `Ctrl+Shift+Tab` 轮切标签、`Alt+C` 撰写栏、`Alt+Q` 快捷命令栏、`Alt+L` 锁定输入。
 - **左侧 SFTP 目录树与高性能并发传输**
   - 懒加载目录树、OS 原生拖拽上传、256KB 流式 3 路并发队列、在线编辑 (`Ctrl+S`)、`chmod`、`复制远端路径` 与 **`打包 .tar.gz` / `解压归档`**（严格 POSIX 单引号转义）。
 - **服务器负载仪表盘 & 监听端口排查 (Live Telemetry & Ports)**
@@ -61,11 +62,11 @@ npm run tauri dev
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-local.ps1
 ```
-编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe` 与 NSIS 安装包 `ArcShell_0.3.0_x64-setup.exe`）。
+编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe` 与 NSIS 安装包 `ArcShell_0.3.1_x64-setup.exe`）。
 
 ### 4. GitHub Actions 自动多平台编译发布
 推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 与鸿蒙 PC (`.hap`) 全平台编译并发布到 GitHub Releases：
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.3.1
+git push origin v0.3.1
 ```

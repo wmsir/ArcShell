@@ -4,7 +4,7 @@ use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -22,7 +22,7 @@ struct TunnelEntry {
     local_host: String,
     local_port: u16,
     remote_host: String,
-    remote_port: u16,
+    remote_port: AtomicU16,
     created_at: i64,
     active_connections: AtomicU32,
     bytes_tx: AtomicU64,
@@ -43,7 +43,7 @@ impl TunnelEntry {
             local_host: self.local_host.clone(),
             local_port: self.local_port,
             remote_host: self.remote_host.clone(),
-            remote_port: self.remote_port,
+            remote_port: self.remote_port.load(Ordering::Relaxed),
             active_connections: self.active_connections.load(Ordering::Relaxed),
             bytes_tx: self.bytes_tx.load(Ordering::Relaxed),
             bytes_rx: self.bytes_rx.load(Ordering::Relaxed),
@@ -136,7 +136,7 @@ impl TunnelManager {
             local_host: validated.local_host.clone(),
             local_port: validated.local_port,
             remote_host: validated.remote_host.clone(),
-            remote_port: validated.remote_port,
+            remote_port: AtomicU16::new(validated.remote_port),
             created_at: Utc::now().timestamp(),
             active_connections: AtomicU32::new(0),
             bytes_tx: AtomicU64::new(0),
@@ -258,7 +258,7 @@ impl TunnelManager {
                                                     guard
                                                         .channel_open_direct_tcpip(
                                                             &conn_entry.remote_host,
-                                                            conn_entry.remote_port as u32,
+                                                            conn_entry.remote_port.load(Ordering::Relaxed) as u32,
                                                             &peer_addr.ip().to_string(),
                                                             peer_addr.port() as u32,
                                                         )
@@ -277,7 +277,8 @@ impl TunnelManager {
                                                     Err(e) => {
                                                         *conn_entry.error.write().await = Some(format!(
                                                             "direct-tcpip failed to {}:{}: {e}",
-                                                            conn_entry.remote_host, conn_entry.remote_port
+                                                            conn_entry.remote_host,
+                                                            conn_entry.remote_port.load(Ordering::Relaxed)
                                                         ));
                                                     }
                                                 }
@@ -302,10 +303,9 @@ impl TunnelManager {
                 Ok(info)
             }
             TunnelKind::Remote => {
-                let bind_key = (validated.remote_host.clone(), validated.remote_port);
-                {
+                if validated.remote_port != 0 {
                     let rf = session.remote_forwards.read().await;
-                    if rf.contains_key(&bind_key) {
+                    if rf.contains_key(&(validated.remote_host.clone(), validated.remote_port)) {
                         return Err(anyhow!(
                             "remote endpoint {}:{} is already forwarded on this session",
                             validated.remote_host,
@@ -351,15 +351,16 @@ impl TunnelManager {
                     });
                 });
 
-                {
+                let initial_key = (validated.remote_host.clone(), validated.remote_port);
+                if validated.remote_port != 0 {
                     let mut rf = session.remote_forwards.write().await;
                     rf.insert(
-                        bind_key.clone(),
+                        initial_key.clone(),
                         RemoteForwardTarget {
                             tunnel_id: id.clone(),
                             bind_addr: validated.remote_host.clone(),
                             remote_port: validated.remote_port,
-                            on_channel,
+                            on_channel: on_channel.clone(),
                         },
                     );
                 }
@@ -371,13 +372,48 @@ impl TunnelManager {
                         .await
                 };
 
-                if let Err(e) = fwd_res {
-                    session.remote_forwards.write().await.remove(&bind_key);
-                    return Err(anyhow!(
-                        "remote tcpip-forward failed on {}:{}: {e}",
-                        validated.remote_host,
-                        validated.remote_port
-                    ));
+                match fwd_res {
+                    Ok(assigned_port) => {
+                        let actual_remote_port = if assigned_port > 0 && assigned_port <= 65535 {
+                            assigned_port as u16
+                        } else {
+                            validated.remote_port
+                        };
+                        if actual_remote_port == 0 {
+                            if validated.remote_port != 0 {
+                                session.remote_forwards.write().await.remove(&initial_key);
+                            }
+                            return Err(anyhow!(
+                                "remote server did not return an assigned forwarding port"
+                            ));
+                        }
+                        entry.remote_port.store(actual_remote_port, Ordering::Relaxed);
+                        if actual_remote_port != validated.remote_port || validated.remote_port == 0 {
+                            let mut rf = session.remote_forwards.write().await;
+                            if validated.remote_port != 0 {
+                                rf.remove(&initial_key);
+                            }
+                            rf.insert(
+                                (validated.remote_host.clone(), actual_remote_port),
+                                RemoteForwardTarget {
+                                    tunnel_id: id.clone(),
+                                    bind_addr: validated.remote_host.clone(),
+                                    remote_port: actual_remote_port,
+                                    on_channel,
+                                },
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        if validated.remote_port != 0 {
+                            session.remote_forwards.write().await.remove(&initial_key);
+                        }
+                        return Err(anyhow!(
+                            "remote tcpip-forward failed on {}:{}: {e}",
+                            validated.remote_host,
+                            validated.remote_port
+                        ));
+                    }
                 }
 
                 self.tunnels.write().await.insert(id, entry.clone());
@@ -396,15 +432,16 @@ impl TunnelManager {
             .remove(tunnel_id)
             .ok_or_else(|| anyhow!("tunnel not found: {tunnel_id}"))?;
         if entry.kind == TunnelKind::Remote {
+            let actual_port = entry.remote_port.load(Ordering::Relaxed);
             if let Ok(session) = self.ssh.get_session(&entry.session_id).await {
                 session
                     .remote_forwards
                     .write()
                     .await
-                    .remove(&(entry.remote_host.clone(), entry.remote_port));
+                    .remove(&(entry.remote_host.clone(), actual_port));
                 let handle = session.handle.lock().await;
                 let _ = handle
-                    .cancel_tcpip_forward(&entry.remote_host, entry.remote_port as u32)
+                    .cancel_tcpip_forward(&entry.remote_host, actual_port as u32)
                     .await;
             }
         }
@@ -427,15 +464,16 @@ impl TunnelManager {
         let session_opt = self.ssh.get_session(session_id).await.ok();
         for entry in removed {
             if entry.kind == TunnelKind::Remote {
+                let actual_port = entry.remote_port.load(Ordering::Relaxed);
                 if let Some(session) = &session_opt {
                     session
                         .remote_forwards
                         .write()
                         .await
-                        .remove(&(entry.remote_host.clone(), entry.remote_port));
+                        .remove(&(entry.remote_host.clone(), actual_port));
                     let handle = session.handle.lock().await;
                     let _ = handle
-                        .cancel_tcpip_forward(&entry.remote_host, entry.remote_port as u32)
+                        .cancel_tcpip_forward(&entry.remote_host, actual_port as u32)
                         .await;
                 }
             }
@@ -664,9 +702,7 @@ pub fn validate_tunnel_request(req: &CreateTunnelRequest) -> Result<ValidatedTun
             if !is_valid_host_token(&remote_host) {
                 return Err(anyhow!("invalid remoteHost: '{remote_host}'"));
             }
-            if req.remote_port == 0 {
-                return Err(anyhow!("remotePort must be between 1 and 65535"));
-            }
+            // remote_port == 0 is valid for -R (requests server-assigned ephemeral port)
             Ok(ValidatedTunnel {
                 kind: TunnelKind::Remote,
                 local_host,
@@ -739,6 +775,16 @@ mod tests {
             ..valid_local.clone()
         };
         assert!(validate_tunnel_request(&zero_local_port).is_err());
+
+        let valid_remote_ephemeral = CreateTunnelRequest {
+            kind: TunnelKind::Remote,
+            remote_host: "".into(),
+            remote_port: 0,
+            ..valid_local.clone()
+        };
+        let vr0 = validate_tunnel_request(&valid_remote_ephemeral).unwrap();
+        assert_eq!(vr0.kind, TunnelKind::Remote);
+        assert_eq!(vr0.remote_port, 0);
 
         let zero_remote_port = CreateTunnelRequest {
             remote_port: 0,
