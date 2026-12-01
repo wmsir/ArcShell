@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
   ArrowDownToLine,
   ArrowUp,
   ChevronDown,
@@ -16,6 +17,7 @@ import {
   FolderOpen,
   FolderPlus,
   HardDriveDownload,
+  PackageOpen,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -30,6 +32,14 @@ import { bridge } from "../lib/bridge";
 import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentPosix } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { SessionKind, SftpEntry } from "../types";
+
+function quotePosix(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function isArchiveName(name: string): boolean {
+  return /\.(tar\.gz|tgz|tar|zip)$/i.test(name);
+}
 
 interface TreeNodeProps {
   entry: SftpEntry;
@@ -465,9 +475,36 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
   };
 
   const handleCdInTerminal = async (dirPath: string) => {
-    const escaped = dirPath.replace(/'/g, "'\\''");
-    await sendCommandToActive(`cd '${escaped}'`, true, false);
+    await sendCommandToActive(`cd ${quotePosix(dirPath)}`, true, false);
     toast.success(`已在终端执行 cd ${dirPath}`);
+  };
+
+  const handleCompressTarGz = async (entry: SftpEntry) => {
+    const parent = parentPosix(entry.path);
+    const outArchive = joinPosix(parent, `${entry.name}.tar.gz`);
+    const cmd = `tar -czf ${quotePosix(outArchive)} -C ${quotePosix(parent)} ${quotePosix(entry.name)}`;
+    await sendCommandToActive(cmd, true, false);
+    toast.success(`已下发打包指令 → ${entry.name}.tar.gz`);
+    setTimeout(() => void fetchDir(parent, false), 350);
+  };
+
+  const handleExtractArchive = async (entry: SftpEntry) => {
+    const parent = parentPosix(entry.path);
+    const lower = entry.name.toLowerCase();
+    let cmd: string;
+    if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
+      cmd = `tar -xzf ${quotePosix(entry.path)} -C ${quotePosix(parent)}`;
+    } else if (lower.endsWith(".tar")) {
+      cmd = `tar -xf ${quotePosix(entry.path)} -C ${quotePosix(parent)}`;
+    } else if (lower.endsWith(".zip")) {
+      cmd = `unzip -o ${quotePosix(entry.path)} -d ${quotePosix(parent)}`;
+    } else {
+      toast.error("仅支持解压 .tar.gz / .tgz / .tar / .zip 归档");
+      return;
+    }
+    await sendCommandToActive(cmd, true, false);
+    toast.success(`已下发解压指令: ${entry.name}`);
+    setTimeout(() => void fetchDir(parent, false), 350);
   };
 
   const normalizedFilter = nameFilter.trim().toLowerCase();
@@ -605,6 +642,26 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
             title="在终端中 cd 到当前目录"
           >
             <Terminal className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void bridge.copyText(rootPath);
+              toast.success(`已复制远端路径: ${rootPath}`);
+            }}
+            className="h-[24px] px-1.5 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer flex items-center"
+            title="复制当前远端路径"
+          >
+            <Copy className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleUploadPicker(false)}
+            className="h-[24px] px-2 rounded-[4px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] hover:brightness-110 text-[10.5px] font-medium cursor-pointer flex items-center gap-1 shrink-0"
+            title="快速上传本地文件到当前目录"
+          >
+            <Upload className="w-3 h-3" />
+            <span>上传</span>
           </button>
         </form>
 
@@ -1010,13 +1067,34 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
             type="button"
             onClick={() => {
               void bridge.copyText(ctxMenu.entry.path);
-              toast.success("已复制远程路径");
+              toast.success(`已复制远端路径: ${ctxMenu.entry.path}`);
             }}
             className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
           >
             <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>复制路径 ({formatDateShort(ctxMenu.entry.modifiedTs)})</span>
+            <span>复制远端路径</span>
           </button>
+          <button
+            type="button"
+            onClick={() => void handleCompressTarGz(ctxMenu.entry)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Archive className="w-3.5 h-3.5 text-[var(--sig-violet)]" />
+            <span>打包 .tar.gz</span>
+          </button>
+          {!ctxMenu.entry.isDir && isArchiveName(ctxMenu.entry.name) && (
+            <button
+              type="button"
+              onClick={() => void handleExtractArchive(ctxMenu.entry)}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+            >
+              <PackageOpen className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+              <span>解压归档</span>
+            </button>
+          )}
+          <div className="px-3 py-0.5 text-[10px] text-[var(--text-muted)] font-mono-code">
+            修改于 {formatDateShort(ctxMenu.entry.modifiedTs)}
+          </div>
           <div className="my-1 h-px bg-[var(--border-hairline)]" />
           <button
             type="button"

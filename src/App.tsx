@@ -1,7 +1,9 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { ActivityRail } from "./components/ActivityRail";
+import { ComposeBar } from "./components/ComposeBar";
 import { HostSidebar } from "./components/HostSidebar";
+import { QuickCommandBar } from "./components/QuickCommandBar";
 import { SftpPanel } from "./components/SftpPanel";
 import { SnippetsPanel } from "./components/SnippetsPanel";
 import { StatusBar } from "./components/StatusBar";
@@ -31,6 +33,12 @@ const ChmodModal = lazy(() =>
 const HostKeyModal = lazy(() =>
   import("./components/HostKeyModal").then((m) => ({ default: m.HostKeyModal }))
 );
+const KeyManagerModal = lazy(() =>
+  import("./components/KeyManagerModal").then((m) => ({ default: m.KeyManagerModal }))
+);
+const PasteConfirmModal = lazy(() =>
+  import("./components/PasteConfirmModal").then((m) => ({ default: m.PasteConfirmModal }))
+);
 
 export const App: React.FC = () => {
   const {
@@ -44,10 +52,15 @@ export const App: React.FC = () => {
     setHostKeyPrompt,
     upsertTunnelUpdate,
     updateSettings,
+    openHostModal,
+    setActiveTab,
+    togglePaneLock,
     settings,
     hostModalOpen,
     commandPaletteOpen,
     settingsOpen,
+    keyManagerOpen,
+    pendingMultilinePaste,
     editorState,
     chmodState,
     hostKeyPrompt,
@@ -74,7 +87,11 @@ export const App: React.FC = () => {
 
     register(
       bridge.subscribeTerminalData(({ paneId, data }) => {
-        writeToPaneTerminal(paneId, data);
+        const cur = useAppStore.getState().settings;
+        writeToPaneTerminal(paneId, data, {
+          enabled: cur.highlightEnabled,
+          rules: cur.highlightRules,
+        });
       })
     );
     register(
@@ -104,14 +121,74 @@ export const App: React.FC = () => {
     };
   }, [markPaneClosed, pushTransferEvent, setHostKeyPrompt, upsertTunnelUpdate]);
 
-  // Global shortcuts: Ctrl+K / Cmd+K & Font Zoom (Ctrl+=/Ctrl+-/Ctrl+0)
+  // Global Xshell & App shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+K / Cmd+K -> Command Palette
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen(true);
         return;
       }
+
+      // Ctrl+Shift+T or Alt+N -> New Host Modal
+      if (
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "t") ||
+        (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "n")
+      ) {
+        e.preventDefault();
+        openHostModal(null);
+        return;
+      }
+
+      // Ctrl+Tab / Ctrl+Shift+Tab -> cycle tabs
+      if (e.ctrlKey && e.key === "Tab") {
+        const { tabs, activeTabId } = useAppStore.getState();
+        if (tabs.length > 1) {
+          e.preventDefault();
+          const idx = tabs.findIndex((t) => t.id === activeTabId);
+          const delta = e.shiftKey ? -1 : 1;
+          const nextIdx = (idx + delta + tabs.length) % tabs.length;
+          setActiveTab(tabs[nextIdx].id);
+        }
+        return;
+      }
+
+      // Alt+1..9 -> switch tabs
+      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key)) {
+        const { tabs } = useAppStore.getState();
+        const target = tabs[Number(e.key) - 1];
+        if (target) {
+          e.preventDefault();
+          setActiveTab(target.id);
+        }
+        return;
+      }
+
+      // Alt+C -> Compose Bar toggle
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        const cur = useAppStore.getState().settings.composeBarOpen;
+        void updateSettings({ composeBarOpen: !cur });
+        return;
+      }
+
+      // Alt+Q -> Quick Command Bar toggle
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "q") {
+        e.preventDefault();
+        const cur = useAppStore.getState().settings.quickCommandBarOpen;
+        void updateSettings({ quickCommandBarOpen: !cur });
+        return;
+      }
+
+      // Alt+L -> Lock Input toggle on active pane
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        togglePaneLock();
+        return;
+      }
+
+      // Font Zoom (Ctrl+=/Ctrl+-/Ctrl+0)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const target = e.target as HTMLElement | null;
         const isEditable =
@@ -136,7 +213,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, updateSettings]);
+  }, [openHostModal, setActiveTab, setCommandPaletteOpen, togglePaneLock, updateSettings]);
 
   const handleSidebarResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -185,9 +262,11 @@ export const App: React.FC = () => {
           className="split-gutter-h shrink-0"
         />
 
-        {/* Center Stage: Split Terminal + Bottom Server Load Telemetry */}
+        {/* Center Stage: Split Terminal + Quick Command Bar + Compose Bar + Server Load Telemetry */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           <TerminalStage />
+          <QuickCommandBar />
+          <ComposeBar />
           <TelemetryPanel />
         </main>
 
@@ -202,6 +281,8 @@ export const App: React.FC = () => {
         {hostModalOpen && <HostModal />}
         {commandPaletteOpen && <CommandPalette />}
         {settingsOpen && <SettingsModal />}
+        {keyManagerOpen && <KeyManagerModal />}
+        {pendingMultilinePaste && <PasteConfirmModal />}
         {editorState && <FileEditorModal />}
         {chmodState && <ChmodModal />}
         {hostKeyPrompt && <HostKeyModal />}

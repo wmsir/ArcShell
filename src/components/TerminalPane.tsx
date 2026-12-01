@@ -10,13 +10,18 @@ import {
   ClipboardPaste,
   Columns2,
   Copy,
+  Eraser,
   FileDown,
+  Highlighter,
+  Lock,
   Maximize2,
   Minimize2,
+  RotateCcw,
   RotateCw,
   Rows2,
   Search,
   Trash2,
+  Unlock,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -61,6 +66,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const {
     settings,
+    updateSettings,
+    lockedPanes,
+    togglePaneLock,
+    setPendingMultilinePaste,
     setActivePane,
     splitActivePane,
     toggleMaximizePane,
@@ -68,10 +77,34 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     reconnectPane,
   } = useAppStore();
 
+  const isLocked = Boolean(lockedPanes[paneId]);
+
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [recording, setRecording] = useState(() => isPaneRecording(paneId));
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+
+  const attemptPasteText = useCallback(
+    (text: string) => {
+      if (!text) return;
+      const state = useAppStore.getState();
+      if (state.lockedPanes[paneId]) {
+        toast.warning("当前窗格已锁定输入，请先解锁 (Alt+L)");
+        return;
+      }
+      if (state.settings.pasteConfirmMultiline && /\r?\n/.test(text)) {
+        const lineCount = text.split(/\r?\n/).length;
+        setPendingMultilinePaste({ paneId, text, lineCount });
+        return;
+      }
+      const rec = termRegistry.get(paneId);
+      if (rec) {
+        rec.term.paste(text);
+        rec.term.focus();
+      }
+    },
+    [paneId, setPendingMultilinePaste]
+  );
 
   const handleExportLog = useCallback(async () => {
     const content = getPaneAuditLog(paneId);
@@ -108,17 +141,27 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   }, [paneId]);
 
   const handlePasteToPane = useCallback(async () => {
-    const rec = termRegistry.get(paneId);
-    if (!rec) return;
     try {
       const text = await bridge.readText();
       if (text) {
-        rec.term.paste(text);
-        rec.term.focus();
+        attemptPasteText(text);
       }
     } catch {
       toast.error("读取剪贴板失败，请检查权限或使用 Ctrl+Shift+V");
     }
+  }, [attemptPasteText]);
+
+  const handleClearBuffer = useCallback(() => {
+    const rec = termRegistry.get(paneId);
+    if (!rec) return;
+    rec.term.clear();
+  }, [paneId]);
+
+  const handleResetTerminal = useCallback(() => {
+    const rec = termRegistry.get(paneId);
+    if (!rec) return;
+    rec.term.reset();
+    toast.info("已重置终端状态");
   }, [paneId]);
 
   // Create or re-attach persistent xterm instance
@@ -155,12 +198,23 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
       term.attachCustomKeyEventHandler((e) => {
         if (e.type !== "keydown") return true;
+        // Let Alt+C / Alt+Q / Alt+L / Alt+N / Alt+1..9 bubble to App global shortcuts
+        if (e.altKey && !e.ctrlKey && !e.metaKey) {
+          const k = e.key.toLowerCase();
+          if (k === "c" || k === "q" || k === "l" || k === "n" || /^[1-9]$/.test(k)) {
+            return false;
+          }
+        }
         const mod = e.ctrlKey || e.metaKey;
         if (!mod) return true;
 
         const key = e.key.toLowerCase();
-        // Let global shortcuts (Ctrl+K, font zoom Ctrl+=/+/ -/0) bubble to window
-        if (!e.altKey && (key === "k" || key === "=" || key === "+" || key === "-" || key === "0")) {
+        // Let global shortcuts (Ctrl+K, Ctrl+Tab, Ctrl+Shift+T, font zoom Ctrl+=/+/ -/0) bubble to window
+        if (
+          e.key === "Tab" ||
+          (key === "t" && e.shiftKey) ||
+          (!e.altKey && (key === "k" || key === "=" || key === "+" || key === "-" || key === "0"))
+        ) {
           return false;
         }
         // Ctrl+F -> open inline terminal find bar
@@ -178,12 +232,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           }
           return false;
         }
-        // Ctrl+Shift+V -> paste clipboard
+        // Ctrl+Shift+V -> paste clipboard with multiline safety check
         if (key === "v" && e.shiftKey) {
           void bridge
             .readText()
             .then((text) => {
-              if (text) term.paste(text);
+              if (text) attemptPasteText(text);
             })
             .catch(() => {});
           return false;
@@ -203,6 +257,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         auditChunks: [],
         auditBytes: 0,
         decoder: new TextDecoder("utf-8", { fatal: false }),
+        highlightDecoder: new TextDecoder("utf-8", { fatal: false }),
       };
       termRegistry.set(paneId, rec);
     }
@@ -210,6 +265,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     mount.innerHTML = "";
     mount.appendChild(rec.hostEl);
 
+    const sessMeta = useAppStore.getState().sessions[sessionId];
     if (!rec.opened) {
       rec.term.open(rec.hostEl);
       rec.opened = true;
@@ -220,7 +276,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       } catch {
         // ignore initial zero-size frame
       }
-      void bridge.openShellPane(kind, sessionId, paneId, rec.term.cols || 96, rec.term.rows || 28);
+      void bridge.openShellPane(
+        kind,
+        sessionId,
+        paneId,
+        rec.term.cols || 96,
+        rec.term.rows || 28,
+        sessMeta?.protocol ?? "ssh",
+        sessMeta?.hostLabel
+      );
     } else if (rec.openedSessionId !== sessionId || rec.reconnectNonce !== reconnectNonce) {
       rec.openedSessionId = sessionId;
       rec.reconnectNonce = reconnectNonce;
@@ -230,7 +294,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       } catch {
         // ignore
       }
-      void bridge.openShellPane(kind, sessionId, paneId, rec.term.cols || 96, rec.term.rows || 28);
+      void bridge.openShellPane(
+        kind,
+        sessionId,
+        paneId,
+        rec.term.cols || 96,
+        rec.term.rows || 28,
+        sessMeta?.protocol ?? "ssh",
+        sessMeta?.hostLabel
+      );
     } else {
       try {
         rec.fit.fit();
@@ -241,15 +313,58 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
     const onDataDisposable = rec.term.onData((data) => {
       const state = useAppStore.getState();
+      if (state.lockedPanes[paneId]) {
+        return;
+      }
       const tab = state.tabs.find((t) => t.id === tabId);
       if (tab?.broadcastMode) {
         for (const leaf of collectLeafPanes(tab.root)) {
-          void bridge.writeShellPane(leaf.kind, leaf.paneId, data);
+          if (!state.lockedPanes[leaf.paneId]) {
+            void bridge.writeShellPane(leaf.kind, leaf.paneId, data);
+          }
         }
       } else {
         void bridge.writeShellPane(kind, paneId, data);
       }
     });
+
+    // Copy on Select (debounced)
+    let copyTimer: ReturnType<typeof setTimeout> | null = null;
+    const onSelDisposable = rec.term.onSelectionChange(() => {
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        const curState = useAppStore.getState();
+        if (!curState.settings.copyOnSelect) return;
+        const curRec = termRegistry.get(paneId);
+        if (!curRec || !curRec.term.hasSelection()) return;
+        const sel = curRec.term.getSelection();
+        if (sel) {
+          void bridge.copyText(sel).catch(() => {});
+        }
+      }, 150);
+    });
+
+    // Intercept native browser / Ctrl+V paste events for Lock & Multiline safety
+    const onPasteCapture = (e: ClipboardEvent) => {
+      const state = useAppStore.getState();
+      if (state.lockedPanes[paneId]) {
+        e.preventDefault();
+        e.stopPropagation();
+        toast.warning("当前窗格已锁定输入，请先解锁 (Alt+L)");
+        return;
+      }
+      const pasted = e.clipboardData?.getData("text/plain") ?? "";
+      if (state.settings.pasteConfirmMultiline && /\r?\n/.test(pasted)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPendingMultilinePaste({
+          paneId,
+          text: pasted,
+          lineCount: pasted.split(/\r?\n/).length,
+        });
+      }
+    };
+    rec.hostEl.addEventListener("paste", onPasteCapture, true);
 
     const observer = new ResizeObserver(() => {
       const current = termRegistry.get(paneId);
@@ -264,7 +379,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     observer.observe(mount);
 
     return () => {
+      if (copyTimer) clearTimeout(copyTimer);
       onDataDisposable.dispose();
+      onSelDisposable.dispose();
+      rec?.hostEl.removeEventListener("paste", onPasteCapture, true);
       observer.disconnect();
       // Dispose only if this pane was actually removed from all tabs (avoid disposing on maximize/StrictMode)
       const stillPresent = useAppStore
@@ -274,7 +392,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         disposePaneTerminal(paneId);
       }
     };
-  }, [paneId, sessionId, kind, tabId, reconnectNonce]);
+  }, [paneId, sessionId, kind, tabId, reconnectNonce, attemptPasteText, setPendingMultilinePaste]);
 
   // Live-update xterm theme / font settings
   useEffect(() => {
@@ -345,7 +463,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     <div
       onMouseDown={() => setActivePane(tabId, paneId)}
       className={`flex flex-col h-full w-full min-w-0 min-h-0 overflow-hidden transition-shadow relative ${
-        broadcastMode
+        isLocked
+          ? "ring-1 ring-inset ring-[var(--sig-crimson)]/65"
+          : broadcastMode
           ? "ring-1 ring-inset ring-[var(--sig-amber)]/70"
           : isActive
           ? "ring-1 ring-inset ring-[var(--accent)]/45"
@@ -368,6 +488,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           <span className="text-[11px] font-medium text-[var(--text-primary)] truncate">
             {title}
           </span>
+          {isLocked && (
+            <span className="text-[9.5px] px-1 rounded bg-[var(--sig-crimson)]/20 text-[var(--sig-crimson)] font-mono-code">
+              LOCKED
+            </span>
+          )}
           {broadcastMode && (
             <span className="text-[9.5px] px-1 rounded bg-[var(--sig-amber)]/20 text-[var(--sig-amber)] font-mono-code">
               BROADCAST
@@ -390,6 +515,40 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {/* Lock Input Toggle */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePaneLock(paneId);
+            }}
+            className={`p-1 rounded cursor-pointer transition-colors ${
+              isLocked
+                ? "bg-[var(--sig-crimson)]/20 text-[var(--sig-crimson)]"
+                : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+            title={isLocked ? "解除输入锁定 (Alt+L)" : "锁定终端输入，防止误操作 (Alt+L)"}
+          >
+            {isLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+          </button>
+
+          {/* Keyword Highlight Live Toggle */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void updateSettings({ highlightEnabled: !settings.highlightEnabled });
+            }}
+            className={`p-1 rounded cursor-pointer transition-colors ${
+              settings.highlightEnabled
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "hover:bg-[var(--bg-hover)] text-[var(--text-muted)]"
+            }`}
+            title={settings.highlightEnabled ? "关闭关键字高亮" : "开启关键字高亮"}
+          >
+            <Highlighter className="w-3 h-3" />
+          </button>
+
           {/* Session Audit Log Rec Toggle + .log Export */}
           <button
             type="button"
@@ -420,6 +579,18 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
               <FileDown className="w-3 h-3" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleClearBuffer();
+            }}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            title="清屏并清空缓冲"
+          >
+            <Eraser className="w-3 h-3" />
+          </button>
 
           <button
             type="button"
@@ -554,10 +725,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       {ctxMenu && (
         <div
           style={{
-            left: Math.min(ctxMenu.x, window.innerWidth - 180),
-            top: Math.min(ctxMenu.y, window.innerHeight - 200),
+            left: Math.min(ctxMenu.x, window.innerWidth - 195),
+            top: Math.min(ctxMenu.y, window.innerHeight - 270),
           }}
-          className="fixed z-50 w-[170px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl text-[12px]"
+          className="fixed z-50 w-[186px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl text-[12px]"
         >
           <button
             type="button"
@@ -592,6 +763,18 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => togglePaneLock(paneId)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            {isLocked ? (
+              <Unlock className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+            ) : (
+              <Lock className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
+            )}
+            <span>{isLocked ? "解除锁定 (Alt+L)" : "锁定输入 (Alt+L)"}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleExportLog()}
             className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
           >
@@ -601,11 +784,19 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           <div className="my-1 h-px bg-[var(--border-hairline)]" />
           <button
             type="button"
-            onClick={() => termRegistry.get(paneId)?.term.clear()}
+            onClick={handleClearBuffer}
             className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer text-left"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>清空缓冲区</span>
+            <span>清屏并清空缓冲</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleResetTerminal}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer text-left"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>重置终端</span>
           </button>
         </div>
       )}

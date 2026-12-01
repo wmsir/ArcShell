@@ -1,16 +1,21 @@
 pub mod crypto;
+pub mod keygen;
 pub mod models;
 pub mod sftp;
 pub mod ssh;
 pub mod storage;
 pub mod telemetry;
+pub mod telnet;
 pub mod tunnel;
 
-use crate::models::ServerMetrics;
+use crate::models::{
+    ConnectResult, GenerateKeyRequest, HostConfig, HostProtocol, ServerMetrics, SshKeyInfo,
+};
 use crate::sftp::SftpManager;
-use crate::ssh::SshManager;
+use crate::ssh::{HostKeyPromptCallback, SshManager, TerminalCloseCallback, TerminalDataCallback};
 use crate::storage::StorageManager;
 use crate::telemetry::{parse_telemetry_output, telemetry_probe_command, NetSnapshot};
+use crate::telnet::TelnetManager;
 use crate::tunnel::TunnelManager;
 use anyhow::Result;
 use chrono::Utc;
@@ -22,6 +27,7 @@ use tokio::sync::Mutex;
 pub struct ArcShellCore {
     pub storage: Arc<StorageManager>,
     pub ssh: Arc<SshManager>,
+    pub telnet: Arc<TelnetManager>,
     pub sftp: Arc<SftpManager>,
     pub tunnels: Arc<TunnelManager>,
     net_snapshots: Arc<Mutex<HashMap<String, NetSnapshot>>>,
@@ -31,15 +37,99 @@ impl ArcShellCore {
     pub fn new(data_dir: PathBuf) -> Result<Self> {
         let storage = Arc::new(StorageManager::init(data_dir)?);
         let ssh = Arc::new(SshManager::new(storage.clone()));
+        let telnet = Arc::new(TelnetManager::new());
         let sftp = Arc::new(SftpManager::new(ssh.clone()));
         let tunnels = Arc::new(TunnelManager::new(ssh.clone()));
         Ok(Self {
             storage,
             ssh,
+            telnet,
             sftp,
             tunnels,
             net_snapshots: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub async fn connect_saved_host(
+        &self,
+        host_id: &str,
+        on_host_key_prompt: Option<HostKeyPromptCallback>,
+    ) -> Result<ConnectResult> {
+        let host = self.storage.get_host_decrypted(host_id).await?;
+        let res = self.connect_config(&host, on_host_key_prompt).await?;
+        let _ = self.storage.mark_host_connected(host_id).await;
+        Ok(res)
+    }
+
+    pub async fn connect_config(
+        &self,
+        host: &HostConfig,
+        on_host_key_prompt: Option<HostKeyPromptCallback>,
+    ) -> Result<ConnectResult> {
+        match host.protocol {
+            HostProtocol::Telnet => self.telnet.connect_config(host).await,
+            HostProtocol::Ssh => self.ssh.connect_config(host, on_host_key_prompt).await,
+        }
+    }
+
+    pub async fn open_shell(
+        &self,
+        session_id: &str,
+        pane_id: &str,
+        cols: u32,
+        rows: u32,
+        on_data: TerminalDataCallback,
+        on_close: TerminalCloseCallback,
+    ) -> Result<()> {
+        if self.telnet.has_session(session_id).await {
+            self.telnet
+                .open_shell(session_id, pane_id, cols, rows, on_data, on_close)
+                .await
+        } else {
+            self.ssh
+                .open_shell(session_id, pane_id, cols, rows, on_data, on_close)
+                .await
+        }
+    }
+
+    pub async fn write_shell(&self, pane_id: &str, data: &[u8]) -> Result<()> {
+        if self.telnet.has_pane(pane_id).await {
+            self.telnet.write_shell(pane_id, data).await
+        } else {
+            self.ssh.write_shell(pane_id, data).await
+        }
+    }
+
+    pub async fn resize_shell(&self, pane_id: &str, cols: u32, rows: u32) -> Result<()> {
+        if self.telnet.has_pane(pane_id).await {
+            self.telnet.resize_shell(pane_id, cols, rows).await
+        } else {
+            self.ssh.resize_shell(pane_id, cols, rows).await
+        }
+    }
+
+    pub async fn close_shell(&self, pane_id: &str) -> Result<()> {
+        if self.telnet.has_pane(pane_id).await {
+            self.telnet.close_shell(pane_id).await
+        } else {
+            self.ssh.close_shell(pane_id).await
+        }
+    }
+
+    pub fn list_ssh_keys(&self) -> Result<Vec<SshKeyInfo>> {
+        keygen::list_ssh_keys(self.storage.data_dir())
+    }
+
+    pub fn generate_ssh_key(&self, req: GenerateKeyRequest) -> Result<SshKeyInfo> {
+        keygen::generate_ssh_key(self.storage.data_dir(), req)
+    }
+
+    pub fn delete_ssh_key(&self, path: &str) -> Result<()> {
+        keygen::delete_ssh_key(self.storage.data_dir(), path)
+    }
+
+    pub async fn deploy_ssh_key(&self, session_id: &str, public_key: &str) -> Result<()> {
+        keygen::deploy_ssh_key(&self.ssh, session_id, public_key).await
     }
 
     pub async fn poll_telemetry(&self, session_id: &str) -> Result<ServerMetrics> {
@@ -71,6 +161,9 @@ impl ArcShellCore {
     }
 
     pub async fn disconnect_session(&self, session_id: &str) -> Result<()> {
+        if self.telnet.has_session(session_id).await {
+            return self.telnet.disconnect_session(session_id).await;
+        }
         self.clear_telemetry_state(session_id).await;
         self.tunnels.stop_session_tunnels(session_id).await;
         self.ssh.disconnect_session(session_id).await

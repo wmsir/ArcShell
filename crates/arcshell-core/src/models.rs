@@ -14,15 +14,58 @@ impl Default for AuthType {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HostProtocol {
+    #[default]
+    Ssh,
+    Telnet,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelKind {
+    #[default]
+    Local,
+    Remote,
+    Dynamic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTunnelSpec {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub kind: TunnelKind,
+    #[serde(default = "default_tunnel_local_host")]
+    pub local_host: String,
+    pub local_port: u16,
+    #[serde(default)]
+    pub remote_host: String,
+    #[serde(default)]
+    pub remote_port: u16,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostConfig {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub name: String,
+    #[serde(default = "default_host_group")]
     pub group: String,
     pub host: String,
+    #[serde(default = "default_ssh_port")]
     pub port: u16,
+    #[serde(default)]
     pub username: String,
+    #[serde(default)]
     pub auth_type: AuthType,
     /// Encrypted in storage; plaintext only across active IPC create/update requests.
     #[serde(default)]
@@ -44,9 +87,27 @@ pub struct HostConfig {
     #[serde(default)]
     pub notes: Option<String>,
     #[serde(default)]
+    pub protocol: HostProtocol,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    #[serde(default)]
+    pub term_type: Option<String>,
+    #[serde(default)]
+    pub auto_tunnels: Vec<SavedTunnelSpec>,
+    #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
     pub last_connected_at: Option<i64>,
+}
+
+fn default_host_group() -> String {
+    "Default".to_string()
+}
+
+fn default_ssh_port() -> u16 {
+    22
 }
 
 fn default_color_tag() -> String {
@@ -68,6 +129,7 @@ impl Drop for HostConfig {
         zeroize_opt_string(&mut self.password);
         zeroize_opt_string(&mut self.private_key_pem);
         zeroize_opt_string(&mut self.passphrase);
+        zeroize_opt_string(&mut self.proxy_url);
     }
 }
 
@@ -90,6 +152,11 @@ pub struct HostPublicView {
     pub tags: Vec<String>,
     pub keepalive_sec: u64,
     pub notes: Option<String>,
+    pub protocol: HostProtocol,
+    pub proxy_url: Option<String>,
+    pub startup_command: Option<String>,
+    pub term_type: Option<String>,
+    pub auto_tunnels: Vec<SavedTunnelSpec>,
     pub created_at: i64,
     pub last_connected_at: Option<i64>,
 }
@@ -113,6 +180,11 @@ impl From<&HostConfig> for HostPublicView {
             tags: h.tags.clone(),
             keepalive_sec: h.keepalive_sec,
             notes: h.notes.clone(),
+            protocol: h.protocol.clone(),
+            proxy_url: h.proxy_url.clone(),
+            startup_command: h.startup_command.clone(),
+            term_type: h.term_type.clone(),
+            auto_tunnels: h.auto_tunnels.clone(),
             created_at: h.created_at,
             last_connected_at: h.last_connected_at,
         }
@@ -138,6 +210,16 @@ pub struct HostInput {
     pub tags: Option<Vec<String>>,
     pub keepalive_sec: Option<u64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub protocol: HostProtocol,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    #[serde(default)]
+    pub term_type: Option<String>,
+    #[serde(default)]
+    pub auto_tunnels: Vec<SavedTunnelSpec>,
 }
 
 impl Drop for HostInput {
@@ -145,6 +227,7 @@ impl Drop for HostInput {
         zeroize_opt_string(&mut self.password);
         zeroize_opt_string(&mut self.private_key_pem);
         zeroize_opt_string(&mut self.passphrase);
+        zeroize_opt_string(&mut self.proxy_url);
     }
 }
 
@@ -161,6 +244,16 @@ pub struct QuickConnectRequest {
     pub passphrase: Option<String>,
     pub jump_host_id: Option<String>,
     pub keepalive_sec: Option<u64>,
+    #[serde(default)]
+    pub protocol: HostProtocol,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    #[serde(default)]
+    pub term_type: Option<String>,
+    #[serde(default)]
+    pub auto_tunnels: Vec<SavedTunnelSpec>,
 }
 
 impl Drop for QuickConnectRequest {
@@ -168,6 +261,7 @@ impl Drop for QuickConnectRequest {
         zeroize_opt_string(&mut self.password);
         zeroize_opt_string(&mut self.private_key_pem);
         zeroize_opt_string(&mut self.passphrase);
+        zeroize_opt_string(&mut self.proxy_url);
     }
 }
 
@@ -181,12 +275,26 @@ impl QuickConnectRequest {
         let private_key_pem = self.private_key_pem.take();
         let passphrase = self.passphrase.take();
         let jump_host_id = self.jump_host_id.take();
+        let protocol = self.protocol.clone();
+        let proxy_url = self.proxy_url.take();
+        let startup_command = self.startup_command.take();
+        let term_type = self.term_type.take();
+        let auto_tunnels = std::mem::take(&mut self.auto_tunnels);
+        let default_port = match protocol {
+            HostProtocol::Telnet => 23,
+            HostProtocol::Ssh => 22,
+        };
+        let label = if username.is_empty() {
+            host.clone()
+        } else {
+            format!("{username}@{host}")
+        };
         HostConfig {
             id: format!("quick-{}", uuid::Uuid::new_v4()),
-            name: format!("{username}@{host}"),
+            name: label,
             group: "Quick".into(),
             host,
-            port: if self.port == 0 { 22 } else { self.port },
+            port: if self.port == 0 { default_port } else { self.port },
             username,
             auth_type,
             password,
@@ -198,6 +306,11 @@ impl QuickConnectRequest {
             tags: vec![],
             keepalive_sec: self.keepalive_sec.unwrap_or(15),
             notes: None,
+            protocol,
+            proxy_url,
+            startup_command,
+            term_type,
+            auto_tunnels,
             created_at: 0,
             last_connected_at: None,
         }
@@ -316,6 +429,17 @@ pub struct ProcessMetric {
     pub command: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningPortMetric {
+    pub protocol: String,
+    pub local_addr: String,
+    pub port: u16,
+    pub process: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerMetrics {
@@ -344,6 +468,80 @@ pub struct ServerMetrics {
     pub disks: Vec<DiskMetric>,
     pub processes: Vec<ProcessMetric>,
     pub tcp_established: u32,
+    #[serde(default)]
+    pub listening_ports: Vec<ListeningPortMetric>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HighlightRule {
+    pub id: String,
+    pub name: String,
+    pub pattern: String,
+    pub color: String,
+    #[serde(default)]
+    pub background: Option<String>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub is_regex: bool,
+}
+
+pub fn default_highlight_rules() -> Vec<HighlightRule> {
+    vec![
+        HighlightRule {
+            id: "hl-error".to_string(),
+            name: "Errors & Fatal".to_string(),
+            pattern: r"\b(?:ERROR|FATAL|PANIC|CRITICAL|Exception|Traceback)\b".to_string(),
+            color: "#F43F5E".to_string(),
+            background: None,
+            bold: true,
+            enabled: true,
+            is_regex: true,
+        },
+        HighlightRule {
+            id: "hl-warn".to_string(),
+            name: "Warnings".to_string(),
+            pattern: r"\b(?:WARN|WARNING|DEPRECATED)\b".to_string(),
+            color: "#F59E0B".to_string(),
+            background: None,
+            bold: true,
+            enabled: true,
+            is_regex: true,
+        },
+        HighlightRule {
+            id: "hl-success".to_string(),
+            name: "Success & Ready".to_string(),
+            pattern: r"\b(?:SUCCESS|OK|READY|PASSED|CONNECTED|ACTIVE)\b".to_string(),
+            color: "#10B981".to_string(),
+            background: None,
+            bold: false,
+            enabled: true,
+            is_regex: true,
+        },
+        HighlightRule {
+            id: "hl-ipv4".to_string(),
+            name: "IPv4 Addresses".to_string(),
+            pattern: r"\b(?:\d{1,3}\.){3}\d{1,3}\b".to_string(),
+            color: "#38BDF8".to_string(),
+            background: None,
+            bold: false,
+            enabled: true,
+            is_regex: true,
+        },
+        HighlightRule {
+            id: "hl-http-err".to_string(),
+            name: "HTTP 4xx/5xx".to_string(),
+            pattern: r"\b[45]\d{2}\b".to_string(),
+            color: "#FB7185".to_string(),
+            background: None,
+            bold: true,
+            enabled: true,
+            is_regex: true,
+        },
+    ]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -373,6 +571,18 @@ pub struct AppSettings {
     pub auto_accept_unknown_host_key: bool,
     #[serde(default)]
     pub right_click_paste: bool,
+    #[serde(default = "default_true")]
+    pub copy_on_select: bool,
+    #[serde(default = "default_true")]
+    pub paste_confirm_multiline: bool,
+    #[serde(default = "default_true")]
+    pub compose_bar_open: bool,
+    #[serde(default = "default_true")]
+    pub quick_command_bar_open: bool,
+    #[serde(default = "default_true")]
+    pub highlight_enabled: bool,
+    #[serde(default = "default_highlight_rules")]
+    pub highlight_rules: Vec<HighlightRule>,
 }
 
 fn default_ui_theme() -> String {
@@ -415,6 +625,12 @@ impl Default for AppSettings {
             auto_follow_cwd: true,
             auto_accept_unknown_host_key: false,
             right_click_paste: false,
+            copy_on_select: true,
+            paste_confirm_multiline: true,
+            compose_bar_open: true,
+            quick_command_bar_open: true,
+            highlight_enabled: true,
+            highlight_rules: default_highlight_rules(),
         }
     }
 }
@@ -472,6 +688,8 @@ pub struct TunnelInfo {
     pub id: String,
     pub session_id: String,
     pub name: String,
+    #[serde(default)]
+    pub kind: TunnelKind,
     pub local_host: String,
     pub local_port: u16,
     pub remote_host: String,
@@ -494,11 +712,49 @@ pub struct CreateTunnelRequest {
     pub session_id: String,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub kind: TunnelKind,
     #[serde(default = "default_tunnel_local_host")]
     pub local_host: String,
     pub local_port: u16,
+    #[serde(default)]
     pub remote_host: String,
+    #[serde(default)]
     pub remote_port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshKeyInfo {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub public_key_path: String,
+    pub algorithm: String,
+    pub fingerprint: String,
+    pub public_key: String,
+    pub encrypted: bool,
+    pub managed: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateKeyRequest {
+    pub name: String,
+    pub algorithm: String,
+    #[serde(default)]
+    pub passphrase: Option<String>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub save_to_ssh_dir: Option<bool>,
+}
+
+impl Drop for GenerateKeyRequest {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.passphrase);
+    }
 }
 
 #[cfg(test)]
@@ -506,13 +762,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tofu_strict_default_and_right_click_paste_default() {
+    fn tofu_strict_default_and_xshell_settings_defaults() {
         let def = AppSettings::default();
         assert!(!def.auto_accept_unknown_host_key);
         assert!(!def.right_click_paste);
+        assert!(def.copy_on_select);
+        assert!(def.paste_confirm_multiline);
+        assert!(def.compose_bar_open);
+        assert!(def.quick_command_bar_open);
+        assert!(def.highlight_enabled);
+        assert_eq!(def.highlight_rules.len(), 5);
 
         let parsed: AppSettings = serde_json::from_str("{}").unwrap();
         assert!(!parsed.auto_accept_unknown_host_key);
         assert!(!parsed.right_click_paste);
+        assert!(parsed.copy_on_select);
+        assert!(parsed.paste_confirm_multiline);
+        assert!(parsed.compose_bar_open);
+        assert!(parsed.quick_command_bar_open);
+        assert!(parsed.highlight_enabled);
+        assert_eq!(parsed.highlight_rules.len(), 5);
     }
 }

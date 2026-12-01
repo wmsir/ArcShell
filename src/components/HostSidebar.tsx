@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
+  Download,
   Edit3,
   FileDown,
+  FileInput,
   KeyRound,
   Lock,
   Play,
@@ -13,8 +16,11 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Upload,
   Zap,
 } from "lucide-react";
+import { toast } from "sonner";
+import { bridge, isTauriRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 import type { HostPublicView } from "../types";
 
@@ -23,10 +29,16 @@ export const HostSidebar: React.FC = () => {
     hosts,
     sessions,
     connectSavedHost,
+    connectHostGroup,
+    cloneHost,
     quickConnect,
     openHostModal,
     removeHost,
     importSshConfig,
+    importXshellSessions,
+    importXshellFilesBrowser,
+    exportHostsJson,
+    importHostsJson,
     openDemoSession,
     openLocalSession,
   } = useAppStore();
@@ -36,6 +48,8 @@ export const HostSidebar: React.FC = () => {
   const [quickPass, setQuickPass] = useState("");
   const [showQuickPass, setShowQuickPass] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const xshInputRef = useRef<HTMLInputElement>(null);
+  const jsonImportRef = useRef<HTMLInputElement>(null);
 
   const connectedHostIds = useMemo(() => {
     const set = new Set<string>();
@@ -69,7 +83,6 @@ export const HostSidebar: React.FC = () => {
     e.preventDefault();
     const raw = quickInput.trim();
     if (!raw) return;
-    // Parse [user@]host[:port]
     let user = "root";
     let rest = raw;
     if (raw.includes("@")) {
@@ -96,14 +109,86 @@ export const HostSidebar: React.FC = () => {
     setShowQuickPass(false);
   };
 
+  const handleImportXshClick = async () => {
+    if (isTauriRuntime()) {
+      const paths = await bridge.pickXshFiles();
+      if (paths && paths.length > 0) {
+        await importXshellSessions(paths);
+      }
+      return;
+    }
+    xshInputRef.current?.click();
+  };
+
+  const handleExportHosts = async () => {
+    try {
+      const jsonStr = await exportHostsJson(false);
+      const defaultName = `arcshell-hosts-${new Date().toISOString().slice(0, 10)}.json`;
+      if (isTauriRuntime()) {
+        const picked = await bridge.pickSaveFile(defaultName, [
+          { name: "JSON", extensions: ["json"] },
+        ]);
+        if (!picked) return;
+        await bridge.saveTextToPath(picked, jsonStr);
+        toast.success(`已导出主机配置 → ${picked}`);
+      } else {
+        await bridge.saveTextToPath(defaultName, jsonStr);
+        toast.success(`已导出主机配置 ${defaultName}`);
+      }
+    } catch (err) {
+      toast.error(`导出主机失败: ${String(err)}`);
+    }
+  };
+
+  const handleImportHostsJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await importHostsJson(text, true);
+    } catch (err) {
+      toast.error(`导入主机 JSON 失败: ${String(err)}`);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-[var(--bg-surface)] select-none">
+      {/* Hidden file inputs for browser mode */}
+      <input
+        ref={xshInputRef}
+        type="file"
+        multiple
+        accept=".xsh"
+        onChange={(e) => {
+          const files = Array.from(e.target.files || []);
+          e.target.value = "";
+          if (files.length > 0) void importXshellFilesBrowser(files);
+        }}
+        className="hidden"
+      />
+      <input
+        ref={jsonImportRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={(e) => void handleImportHostsJson(e)}
+        className="hidden"
+      />
+
       {/* Header */}
-      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
-        <span className="text-[12px] font-semibold text-[var(--text-primary)] tracking-wide">
+      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-1">
+        <span className="text-[12px] font-semibold text-[var(--text-primary)] tracking-wide truncate">
           服务器资产
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleImportXshClick()}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            title="导入 Xshell (.xsh) 会话文件 (支持多选)"
+          >
+            <FileInput className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => void importSshConfig()}
@@ -114,9 +199,25 @@ export const HostSidebar: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => jsonImportRef.current?.click()}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            title="导入主机 JSON 备份"
+          >
+            <Upload className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportHosts()}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            title="导出主机 JSON 备份 (脱敏)"
+          >
+            <Download className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => openHostModal(null)}
             className="p-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 cursor-pointer"
-            title="新增服务器连接"
+            title="新增服务器连接 (Alt+N)"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -178,30 +279,40 @@ export const HostSidebar: React.FC = () => {
           const collapsed = Boolean(collapsedGroups[groupName]);
           return (
             <div key={groupName}>
-              <button
-                type="button"
-                onClick={() =>
-                  setCollapsedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }))
-                }
-                className="w-full flex items-center justify-between px-1.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <span className="flex items-center gap-1">
+              <div className="group/grp flex items-center justify-between px-1.5 py-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }))
+                  }
+                  className="flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer min-w-0"
+                >
                   {collapsed ? (
-                    <ChevronRight className="w-3 h-3" />
+                    <ChevronRight className="w-3 h-3 shrink-0" />
                   ) : (
-                    <ChevronDown className="w-3 h-3" />
+                    <ChevronDown className="w-3 h-3 shrink-0" />
                   )}
-                  {groupName}
-                </span>
-                <span className="tabular-nums text-[10px] text-[var(--text-muted)]">
-                  {items.length}
-                </span>
-              </button>
+                  <span className="truncate">{groupName}</span>
+                  <span className="tabular-nums text-[10px] text-[var(--text-muted)] ml-0.5">
+                    ({items.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void connectHostGroup(groupName)}
+                  className="opacity-0 group-hover/grp:opacity-100 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 text-[10px] font-medium flex items-center gap-1 cursor-pointer transition-opacity shrink-0"
+                  title={`一键连接「${groupName}」全部 ${items.length} 台主机`}
+                >
+                  <Play className="w-2.5 h-2.5 fill-current" />
+                  <span>连接整组</span>
+                </button>
+              </div>
 
               {!collapsed && (
                 <div className="space-y-0.5 mt-0.5">
                   {items.map((h) => {
                     const isOnline = connectedHostIds.has(h.id);
+                    const isTelnet = h.protocol === "telnet";
                     return (
                       <div
                         key={h.id}
@@ -217,14 +328,18 @@ export const HostSidebar: React.FC = () => {
                             <span className="text-[12px] font-medium text-[var(--text-primary)] truncate">
                               {h.name}
                             </span>
-                            {h.authType === "private_key" ? (
+                            {isTelnet ? (
+                              <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/15 text-[var(--sig-amber)] shrink-0">
+                                TELNET
+                              </span>
+                            ) : h.authType === "private_key" ? (
                               <KeyRound className="w-2.5 h-2.5 text-[var(--sig-amber)] shrink-0" />
                             ) : (
                               <Lock className="w-2.5 h-2.5 text-[var(--text-muted)] shrink-0" />
                             )}
                           </div>
                           <div className="text-[10.5px] font-mono-code text-[var(--text-muted)] truncate tabular-nums">
-                            {h.username}@{h.host}:{h.port}
+                            {isTelnet ? `telnet://${h.host}:${h.port}` : `${h.username}@${h.host}:${h.port}`}
                           </div>
                         </div>
 
@@ -239,6 +354,17 @@ export const HostSidebar: React.FC = () => {
                             title="连接"
                           >
                             <Play className="w-3 h-3 fill-current" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void cloneHost(h);
+                            }}
+                            className="p-1 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] cursor-pointer"
+                            title="克隆主机"
+                          >
+                            <Copy className="w-3 h-3" />
                           </button>
                           <button
                             type="button"
@@ -291,7 +417,7 @@ export const HostSidebar: React.FC = () => {
       <div className="p-2 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-1.5">
         <button
           type="button"
-          onClick={openDemoSession}
+          onClick={() => openDemoSession()}
           className="h-7 px-2 rounded-[5px] bg-[var(--sig-emerald)]/12 border border-[var(--sig-emerald)]/30 text-[var(--sig-emerald)] hover:bg-[var(--sig-emerald)]/20 text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
         >
           <Sparkles className="w-3 h-3" />

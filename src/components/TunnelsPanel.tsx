@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  ArrowLeft,
   ArrowRight,
   Cable,
   Copy,
+  Globe,
   Plus,
   RefreshCw,
   Square,
@@ -11,6 +13,7 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { formatBytes } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import type { TunnelKind } from "../types";
 
 export const TunnelsPanel: React.FC = () => {
   const {
@@ -26,18 +29,24 @@ export const TunnelsPanel: React.FC = () => {
   const remoteSessions = useMemo(
     () =>
       Object.values(sessions).filter(
-        (s) => (s.kind === "ssh" || s.kind === "demo") && s.status === "connected"
+        (s) =>
+          (s.kind === "ssh" || s.kind === "demo") &&
+          s.status === "connected" &&
+          s.protocol !== "telnet"
       ),
     [sessions]
   );
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeRemoteSession =
-    activeTab && (activeTab.kind === "ssh" || activeTab.kind === "demo")
+    activeTab &&
+    (activeTab.kind === "ssh" || activeTab.kind === "demo") &&
+    activeTab.protocol !== "telnet"
       ? sessions[activeTab.primarySessionId]
       : undefined;
 
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
+  const [kind, setKind] = useState<TunnelKind>("local");
   const [name, setName] = useState("");
   const [localHost, setLocalHost] = useState("127.0.0.1");
   const [localPort, setLocalPort] = useState("13306");
@@ -48,7 +57,10 @@ export const TunnelsPanel: React.FC = () => {
   useEffect(() => {
     if (activeRemoteSession?.sessionId) {
       setSelectedSessionId(activeRemoteSession.sessionId);
-    } else if (remoteSessions.length > 0 && !remoteSessions.some((s) => s.sessionId === selectedSessionId)) {
+    } else if (
+      remoteSessions.length > 0 &&
+      !remoteSessions.some((s) => s.sessionId === selectedSessionId)
+    ) {
       setSelectedSessionId(remoteSessions[0].sessionId);
     }
   }, [activeRemoteSession?.sessionId, remoteSessions, selectedSessionId]);
@@ -56,6 +68,15 @@ export const TunnelsPanel: React.FC = () => {
   useEffect(() => {
     void refreshTunnels(null);
   }, [refreshTunnels]);
+
+  const handleKindChange = (nextKind: TunnelKind) => {
+    setKind(nextKind);
+    if (nextKind === "dynamic" && localPort === "13306") {
+      setLocalPort("1080");
+    } else if (nextKind !== "dynamic" && localPort === "1080") {
+      setLocalPort("13306");
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,9 +86,13 @@ export const TunnelsPanel: React.FC = () => {
       return;
     }
     const lp = Number(localPort);
-    const rp = Number(remotePort);
-    if (!Number.isInteger(lp) || lp < 1 || lp > 65535 || !Number.isInteger(rp) || rp < 1 || rp > 65535) {
-      toast.error("本地和远程端口必须在 1-65535 之间");
+    const rp = kind === "dynamic" ? 0 : Number(remotePort);
+    if (!Number.isInteger(lp) || lp < 1 || lp > 65535) {
+      toast.error("本地端口必须在 1-65535 之间");
+      return;
+    }
+    if (kind !== "dynamic" && (!Number.isInteger(rp) || rp < 1 || rp > 65535)) {
+      toast.error("远程端口必须在 1-65535 之间");
       return;
     }
 
@@ -76,9 +101,10 @@ export const TunnelsPanel: React.FC = () => {
       const created = await createTunnel({
         sessionId: targetSessionId,
         name: name.trim() || undefined,
+        kind,
         localHost: localHost.trim() || "127.0.0.1",
         localPort: lp,
-        remoteHost: remoteHost.trim() || "127.0.0.1",
+        remoteHost: kind === "dynamic" ? "" : remoteHost.trim() || "127.0.0.1",
         remotePort: rp,
       });
       if (created) {
@@ -96,7 +122,7 @@ export const TunnelsPanel: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <Cable className="w-4 h-4 text-[var(--accent)]" />
           <span className="text-[12px] font-semibold text-[var(--text-primary)] tracking-wide">
-            端口转发 (-L)
+            SSH 隧道转发 (-L / -R / -D)
           </span>
         </div>
         <button
@@ -109,11 +135,48 @@ export const TunnelsPanel: React.FC = () => {
         </button>
       </div>
 
-      {/* Create Local Forward Form */}
+      {/* Create Tunnel Form */}
       <form
         onSubmit={handleCreate}
         className="p-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)]/40 space-y-2"
       >
+        {/* 3-mode selector */}
+        <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px]">
+          <button
+            type="button"
+            onClick={() => handleKindChange("local")}
+            className={`h-6 rounded-[4px] font-medium cursor-pointer transition-colors ${
+              kind === "local"
+                ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            本地 -L
+          </button>
+          <button
+            type="button"
+            onClick={() => handleKindChange("remote")}
+            className={`h-6 rounded-[4px] font-medium cursor-pointer transition-colors ${
+              kind === "remote"
+                ? "bg-[var(--sig-amber)] text-[#06101B] font-semibold"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            远程 -R
+          </button>
+          <button
+            type="button"
+            onClick={() => handleKindChange("dynamic")}
+            className={`h-6 rounded-[4px] font-medium cursor-pointer transition-colors ${
+              kind === "dynamic"
+                ? "bg-[var(--sig-emerald)] text-[#06101B] font-semibold"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            SOCKS5 -D
+          </button>
+        </div>
+
         <div>
           <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
             目标 SSH 会话
@@ -125,7 +188,7 @@ export const TunnelsPanel: React.FC = () => {
             className="w-full h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] text-[var(--text-primary)]"
           >
             {remoteSessions.length === 0 ? (
-              <option value="">暂无已连接的远程会话</option>
+              <option value="">暂无已连接的 SSH 会话</option>
             ) : (
               remoteSessions.map((s) => (
                 <option key={s.sessionId} value={s.sessionId}>
@@ -140,56 +203,124 @@ export const TunnelsPanel: React.FC = () => {
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="隧道别名 (可选，如: Prod MySQL)"
+          placeholder={
+            kind === "dynamic"
+              ? "隧道别名 (如: Dev SOCKS5 Proxy)"
+              : kind === "remote"
+              ? "隧道别名 (如: Local Webhook Preview)"
+              : "隧道别名 (如: Prod MySQL)"
+          }
           className="w-full h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
         />
 
-        <div className="grid grid-cols-12 gap-1 items-center">
-          <input
-            type="text"
-            value={localHost}
-            onChange={(e) => setLocalHost(e.target.value)}
-            placeholder="127.0.0.1"
-            title="本地监听地址"
-            className="col-span-7 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none"
-          />
-          <input
-            type="number"
-            min={1}
-            max={65535}
-            value={localPort}
-            onChange={(e) => setLocalPort(e.target.value)}
-            placeholder="本地端口"
-            title="本地端口"
-            className="col-span-5 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] tabular-nums text-[var(--text-primary)] outline-none"
-          />
-        </div>
+        {/* Adaptive Fields */}
+        {kind === "remote" ? (
+          <>
+            <div className="text-[10px] text-[var(--text-muted)] px-0.5">
+              远端监听地址 &amp; 端口 (Remote Bind)
+            </div>
+            <div className="grid grid-cols-12 gap-1 items-center">
+              <input
+                type="text"
+                value={remoteHost}
+                onChange={(e) => setRemoteHost(e.target.value)}
+                placeholder="127.0.0.1"
+                className="col-span-7 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none"
+              />
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={remotePort}
+                onChange={(e) => setRemotePort(e.target.value)}
+                placeholder="8080"
+                className="col-span-5 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] tabular-nums text-[var(--text-primary)] outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] px-0.5">
+              <ArrowRight className="w-3 h-3 text-[var(--sig-amber)]" />
+              <span>映射回本地服务目标 (Local Target)</span>
+            </div>
+            <div className="grid grid-cols-12 gap-1 items-center">
+              <input
+                type="text"
+                value={localHost}
+                onChange={(e) => setLocalHost(e.target.value)}
+                placeholder="127.0.0.1"
+                className="col-span-7 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none"
+              />
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={localPort}
+                onChange={(e) => setLocalPort(e.target.value)}
+                placeholder="3000"
+                className="col-span-5 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] tabular-nums text-[var(--text-primary)] outline-none"
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="text-[10px] text-[var(--text-muted)] px-0.5">
+              {kind === "dynamic" ? "本地 SOCKS5 监听端口" : "本地监听地址 & 端口"}
+            </div>
+            <div className="grid grid-cols-12 gap-1 items-center">
+              <input
+                type="text"
+                value={localHost}
+                onChange={(e) => setLocalHost(e.target.value)}
+                placeholder="127.0.0.1"
+                title="本地监听地址"
+                className="col-span-7 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none"
+              />
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={localPort}
+                onChange={(e) => setLocalPort(e.target.value)}
+                placeholder={kind === "dynamic" ? "1080" : "13306"}
+                title="本地端口"
+                className="col-span-5 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] tabular-nums text-[var(--text-primary)] outline-none"
+              />
+            </div>
 
-        <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] px-0.5">
-          <ArrowRight className="w-3 h-3 text-[var(--accent)]" />
-          <span>转发至远端内网目标</span>
-        </div>
-
-        <div className="grid grid-cols-12 gap-1 items-center">
-          <input
-            type="text"
-            value={remoteHost}
-            onChange={(e) => setRemoteHost(e.target.value)}
-            placeholder="127.0.0.1"
-            title="远端目标主机"
-            className="col-span-7 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none"
-          />
-          <input
-            type="number"
-            min={1}
-            max={65535}
-            value={remotePort}
-            onChange={(e) => setRemotePort(e.target.value)}
-            placeholder="远端端口"
-            title="远端端口"
-            className="col-span-5 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] tabular-nums text-[var(--text-primary)] outline-none"
-          />
-        </div>
+            {kind === "local" ? (
+              <>
+                <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] px-0.5">
+                  <ArrowRight className="w-3 h-3 text-[var(--accent)]" />
+                  <span>转发至远端内网目标</span>
+                </div>
+                <div className="grid grid-cols-12 gap-1 items-center">
+                  <input
+                    type="text"
+                    value={remoteHost}
+                    onChange={(e) => setRemoteHost(e.target.value)}
+                    placeholder="127.0.0.1"
+                    title="远端目标主机"
+                    className="col-span-7 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={remotePort}
+                    onChange={(e) => setRemotePort(e.target.value)}
+                    placeholder="3306"
+                    title="远端端口"
+                    className="col-span-5 h-7 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] tabular-nums text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="px-2 py-1.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px] text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5 text-[var(--sig-emerald)] shrink-0" />
+                <span>浏览器/CLI 配置 socks5h://{localHost || "127.0.0.1"}:{localPort || "1080"}</span>
+              </div>
+            )}
+          </>
+        )}
 
         <button
           type="submit"
@@ -197,7 +328,15 @@ export const TunnelsPanel: React.FC = () => {
           className="w-full h-7 rounded-[5px] bg-[var(--accent)] text-[#06101B] text-[11.5px] font-semibold flex items-center justify-center gap-1 hover:brightness-110 disabled:opacity-50 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>{submitting ? "启动中..." : "创建本地转发 (-L)"}</span>
+          <span>
+            {submitting
+              ? "启动中..."
+              : kind === "dynamic"
+              ? "启动 SOCKS5 代理 (-D)"
+              : kind === "remote"
+              ? "创建远程转发 (-R)"
+              : "创建本地转发 (-L)"}
+          </span>
         </button>
       </form>
 
@@ -206,6 +345,19 @@ export const TunnelsPanel: React.FC = () => {
         {tunnels.map((tun) => {
           const sess = sessions[tun.sessionId];
           const isActive = tun.status === "active";
+          const tKind = tun.kind || "local";
+          const badgeStyle =
+            tKind === "dynamic"
+              ? "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+              : tKind === "remote"
+              ? "bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]"
+              : "bg-[var(--accent-soft)] text-[var(--accent)]";
+          const badgeLabel = tKind === "dynamic" ? "-D" : tKind === "remote" ? "-R" : "-L";
+          const copyText =
+            tKind === "dynamic"
+              ? `socks5h://${tun.localHost}:${tun.localPort}`
+              : `${tun.localHost}:${tun.localPort}`;
+
           return (
             <div
               key={tun.id}
@@ -223,6 +375,9 @@ export const TunnelsPanel: React.FC = () => {
                           : "bg-[var(--text-muted)]"
                       }`}
                     />
+                    <span className={`px-1 rounded text-[9.5px] font-mono-code font-semibold shrink-0 ${badgeStyle}`}>
+                      {badgeLabel}
+                    </span>
                     <span className="text-[12px] font-medium text-[var(--text-primary)] truncate">
                       {tun.name}
                     </span>
@@ -236,11 +391,11 @@ export const TunnelsPanel: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      void bridge.copyText(`${tun.localHost}:${tun.localPort}`);
-                      toast.success(`已复制 ${tun.localHost}:${tun.localPort}`);
+                      void bridge.copyText(copyText);
+                      toast.success(`已复制 ${copyText}`);
                     }}
                     className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                    title="复制本地转发地址"
+                    title="复制转发地址"
                   >
                     <Copy className="w-3 h-3" />
                   </button>
@@ -258,13 +413,31 @@ export const TunnelsPanel: React.FC = () => {
               </div>
 
               <div className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[10.5px] font-mono-code text-[var(--text-secondary)] flex items-center justify-between gap-1">
-                <span className="truncate text-[var(--accent)]">
-                  {tun.localHost}:{tun.localPort}
-                </span>
-                <ArrowRight className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
-                <span className="truncate text-[var(--text-primary)]">
-                  {tun.remoteHost}:{tun.remotePort}
-                </span>
+                {tKind === "dynamic" ? (
+                  <span className="truncate text-[var(--sig-emerald)]">
+                    socks5h://{tun.localHost}:{tun.localPort} (动态代理)
+                  </span>
+                ) : tKind === "remote" ? (
+                  <>
+                    <span className="truncate text-[var(--sig-amber)]">
+                      {tun.remoteHost}:{tun.remotePort}
+                    </span>
+                    <ArrowLeft className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+                    <span className="truncate text-[var(--text-primary)]">
+                      {tun.localHost}:{tun.localPort}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="truncate text-[var(--accent)]">
+                      {tun.localHost}:{tun.localPort}
+                    </span>
+                    <ArrowRight className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+                    <span className="truncate text-[var(--text-primary)]">
+                      {tun.remoteHost}:{tun.remotePort}
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center justify-between text-[10.5px] font-mono-code text-[var(--text-muted)]">
@@ -294,7 +467,7 @@ export const TunnelsPanel: React.FC = () => {
             <Cable className="w-7 h-7 mx-auto text-[var(--text-muted)]" />
             <div className="text-[11.5px] text-[var(--text-secondary)]">暂无 SSH 端口转发隧道</div>
             <p className="text-[10.5px] text-[var(--text-muted)] leading-relaxed">
-              连接服务器后，可将远端内网数据库、Redis 或 Web 管理端口安全映射至本机。
+              支持本地端口转发 (-L)、远程反向转发 (-R) 与动态 SOCKS5 代理 (-D)。
             </p>
           </div>
         )}

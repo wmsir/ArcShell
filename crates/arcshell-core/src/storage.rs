@@ -1,7 +1,7 @@
 use crate::crypto::VaultCrypto;
 use crate::models::{
-    AppSettings, AuthType, HostConfig, HostInput, HostPublicView, KnownHostRecord, LocalFsEntry,
-    Snippet,
+    AppSettings, AuthType, HostConfig, HostInput, HostProtocol, HostPublicView, KnownHostRecord,
+    LocalFsEntry, Snippet,
 };
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
@@ -58,9 +58,23 @@ impl StorageManager {
         &self.data_dir
     }
 
+    fn to_public_view(&self, h: &HostConfig) -> HostPublicView {
+        let mut view = HostPublicView::from(h);
+        if let Some(p) = &view.proxy_url {
+            if let Ok(dec) = self.vault.decrypt(p) {
+                view.proxy_url = if dec.trim().is_empty() {
+                    None
+                } else {
+                    Some(dec)
+                };
+            }
+        }
+        view
+    }
+
     pub async fn list_hosts(&self) -> Vec<HostPublicView> {
         let guard = self.hosts.read().await;
-        guard.iter().map(HostPublicView::from).collect()
+        guard.iter().map(|h| self.to_public_view(h)).collect()
     }
 
     pub async fn get_host_decrypted(&self, id: &str) -> Result<HostConfig> {
@@ -83,6 +97,9 @@ impl StorageManager {
         if let Some(pp) = &host.passphrase {
             host.passphrase = Some(self.vault.decrypt(pp)?);
         }
+        if let Some(proxy) = &host.proxy_url {
+            host.proxy_url = Some(self.vault.decrypt(proxy)?);
+        }
         Ok(host)
     }
 
@@ -94,6 +111,11 @@ impl StorageManager {
             .as_deref()
             .and_then(|id| guard.iter().position(|h| h.id == id));
 
+        let default_port = match input.protocol {
+            HostProtocol::Telnet => 23,
+            HostProtocol::Ssh => 22,
+        };
+
         let record = if let Some(idx) = existing_idx {
             let mut prev = guard[idx].clone();
             prev.name = input.name.trim().to_string();
@@ -103,7 +125,11 @@ impl StorageManager {
                 input.group.trim().to_string()
             };
             prev.host = input.host.trim().to_string();
-            prev.port = if input.port == 0 { 22 } else { input.port };
+            prev.port = if input.port == 0 {
+                default_port
+            } else {
+                input.port
+            };
             prev.username = input.username.trim().to_string();
             prev.auth_type = input.auth_type.clone();
             if let Some(mut pw) = input.password.take() {
@@ -138,6 +164,27 @@ impl StorageManager {
                 prev.keepalive_sec = ka;
             }
             prev.notes = input.notes.take();
+            prev.protocol = input.protocol.clone();
+            if let Some(mut proxy) = input.proxy_url.take() {
+                let trimmed = proxy.trim().to_string();
+                prev.proxy_url = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(self.vault.encrypt(&trimmed)?)
+                };
+                proxy.zeroize();
+            }
+            prev.startup_command = input
+                .startup_command
+                .take()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            prev.term_type = input
+                .term_type
+                .take()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            prev.auto_tunnels = std::mem::take(&mut input.auto_tunnels);
             guard[idx] = prev.clone();
             prev
         } else {
@@ -165,6 +212,14 @@ impl StorageManager {
                 }
                 _ => None,
             };
+            let enc_proxy = match input.proxy_url.take() {
+                Some(mut proxy) if !proxy.trim().is_empty() => {
+                    let res = self.vault.encrypt(proxy.trim())?;
+                    proxy.zeroize();
+                    Some(res)
+                }
+                _ => None,
+            };
             let new_host = HostConfig {
                 id: input
                     .id
@@ -178,7 +233,11 @@ impl StorageManager {
                     input.group.trim().to_string()
                 },
                 host: input.host.trim().to_string(),
-                port: if input.port == 0 { 22 } else { input.port },
+                port: if input.port == 0 {
+                    default_port
+                } else {
+                    input.port
+                },
                 username: input.username.trim().to_string(),
                 auth_type: input.auth_type.clone(),
                 password: enc_pw,
@@ -193,6 +252,19 @@ impl StorageManager {
                 tags: input.tags.take().unwrap_or_default(),
                 keepalive_sec: input.keepalive_sec.unwrap_or(15),
                 notes: input.notes.take(),
+                protocol: input.protocol.clone(),
+                proxy_url: enc_proxy,
+                startup_command: input
+                    .startup_command
+                    .take()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                term_type: input
+                    .term_type
+                    .take()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                auto_tunnels: std::mem::take(&mut input.auto_tunnels),
                 created_at: now,
                 last_connected_at: None,
             };
@@ -201,7 +273,7 @@ impl StorageManager {
         };
 
         save_json(&self.data_dir.join("hosts.json"), &*guard)?;
-        Ok(HostPublicView::from(&record))
+        Ok(self.to_public_view(&record))
     }
 
     pub async fn mark_host_connected(&self, id: &str) -> Result<()> {
@@ -366,6 +438,325 @@ impl StorageManager {
         }
         Ok(added)
     }
+
+    pub async fn import_xshell_sessions(&self, paths: Vec<String>) -> Result<Vec<HostPublicView>> {
+        if paths.is_empty() {
+            return Err(anyhow!("no .xsh file paths provided"));
+        }
+        let mut added = Vec::new();
+        for raw_path in paths {
+            let trimmed = raw_path.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let pb = PathBuf::from(trimmed);
+            let stem = pb
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("xshell-session")
+                .to_string();
+            let bytes = fs::read(&pb)
+                .with_context(|| format!("failed reading Xshell session file {}", pb.display()))?;
+            let input = parse_xshell_xsh(&bytes, &stem)
+                .with_context(|| format!("failed parsing Xshell session file {}", pb.display()))?;
+            let view = self.upsert_host(input).await?;
+            added.push(view);
+        }
+        Ok(added)
+    }
+
+    pub async fn export_hosts_json(&self, include_secrets: bool) -> Result<String> {
+        let guard = self.hosts.read().await;
+        let mut out = Vec::with_capacity(guard.len());
+        for h in guard.iter() {
+            if include_secrets {
+                out.push(self.decrypt_host(h.clone())?);
+            } else {
+                let mut sanitized = h.clone();
+                sanitized.password = None;
+                sanitized.private_key_pem = None;
+                sanitized.passphrase = None;
+                if let Some(proxy) = &sanitized.proxy_url {
+                    if let Ok(dec) = self.vault.decrypt(proxy) {
+                        sanitized.proxy_url = redact_proxy_credentials(&dec);
+                    } else {
+                        sanitized.proxy_url = redact_proxy_credentials(proxy);
+                    }
+                }
+                out.push(sanitized);
+            }
+        }
+        let json = serde_json::to_string_pretty(&out)?;
+        Ok(json)
+    }
+
+    pub async fn import_hosts_json(&self, json_str: &str, merge: bool) -> Result<Vec<HostPublicView>> {
+        let raw_items: Vec<HostConfig> = serde_json::from_str(json_str)
+            .context("invalid hosts JSON: expected an array of Host objects")?;
+        let now = Utc::now().timestamp();
+        let mut normalized = Vec::with_capacity(raw_items.len());
+
+        for mut item in raw_items {
+            item.host = item.host.trim().to_string();
+            if item.host.is_empty() {
+                return Err(anyhow!("each imported host must have a non-empty host address"));
+            }
+            item.name = item.name.trim().to_string();
+            if item.name.is_empty() {
+                item.name = item.host.clone();
+            }
+            if item.id.trim().is_empty() {
+                item.id = Uuid::new_v4().to_string();
+            }
+            if item.group.trim().is_empty() {
+                item.group = "Default".to_string();
+            }
+            if item.port == 0 {
+                item.port = match item.protocol {
+                    HostProtocol::Telnet => 23,
+                    HostProtocol::Ssh => 22,
+                };
+            }
+            if item.created_at == 0 {
+                item.created_at = now;
+            }
+            if let Some(mut pw) = item.password.take() {
+                if !pw.is_empty() {
+                    item.password = Some(self.vault.encrypt(&pw)?);
+                }
+                pw.zeroize();
+            }
+            if let Some(mut pem) = item.private_key_pem.take() {
+                if !pem.is_empty() {
+                    item.private_key_pem = Some(self.vault.encrypt(&pem)?);
+                }
+                pem.zeroize();
+            }
+            if let Some(mut pp) = item.passphrase.take() {
+                if !pp.is_empty() {
+                    item.passphrase = Some(self.vault.encrypt(&pp)?);
+                }
+                pp.zeroize();
+            }
+            if let Some(mut proxy) = item.proxy_url.take() {
+                let trimmed = proxy.trim().to_string();
+                if !trimmed.is_empty() {
+                    item.proxy_url = Some(self.vault.encrypt(&trimmed)?);
+                }
+                proxy.zeroize();
+            }
+            normalized.push(item);
+        }
+
+        let mut guard = self.hosts.write().await;
+        if merge {
+            for item in normalized {
+                if let Some(pos) = guard.iter().position(|h| h.id == item.id) {
+                    guard[pos] = item;
+                } else {
+                    guard.push(item);
+                }
+            }
+        } else {
+            *guard = normalized;
+        }
+        save_json(&self.data_dir.join("hosts.json"), &*guard)?;
+        Ok(guard.iter().map(|h| self.to_public_view(h)).collect())
+    }
+}
+
+fn redact_proxy_credentials(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if let Some((_, host_part)) = rest.rsplit_once('@') {
+            return Some(format!("{scheme}://{host_part}"));
+        }
+    }
+    Some(trimmed.to_string())
+}
+
+pub fn decode_xsh_bytes(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let words: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&words);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let words: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&words);
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(&bytes[3..]).to_string();
+    }
+    // Heuristic for BOM-less UTF-16LE ASCII INI files
+    if bytes.len() >= 4 && bytes.len() % 2 == 0 && bytes[1] == 0 && bytes[3] == 0 {
+        let words: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&words);
+    }
+    String::from_utf8_lossy(bytes).to_string()
+}
+
+pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
+    let text = decode_xsh_bytes(bytes);
+    let mut section = String::new();
+    let mut host = String::new();
+    let mut port: Option<u16> = None;
+    let mut protocol = HostProtocol::Ssh;
+    let mut username = String::new();
+    let mut auth_type = AuthType::Password;
+    let mut private_key_path: Option<String> = None;
+    let mut keepalive_sec: Option<u64> = None;
+    let mut notes: Option<String> = None;
+    let mut term_type: Option<String> = None;
+    let mut startup_command: Option<String> = None;
+    let mut proxy_type = String::new();
+    let mut proxy_host = String::new();
+    let mut proxy_port = String::new();
+    let mut proxy_user = String::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_ascii_uppercase();
+            continue;
+        }
+        let Some((k_raw, v_raw)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k_raw.trim().to_ascii_lowercase();
+        let val = v_raw.trim().to_string();
+        if val.is_empty() {
+            continue;
+        }
+
+        match section.as_str() {
+            "CONNECTION" => match key.as_str() {
+                "host" => host = val,
+                "port" => port = val.parse::<u16>().ok(),
+                "protocol" => {
+                    if val.eq_ignore_ascii_case("TELNET") {
+                        protocol = HostProtocol::Telnet;
+                    } else {
+                        protocol = HostProtocol::Ssh;
+                    }
+                }
+                "description" => notes = Some(val),
+                _ => {}
+            },
+            "CONNECTION:AUTHENTICATION" => match key.as_str() {
+                "username" => username = val,
+                "method" => {
+                    if val.to_ascii_lowercase().contains("public") {
+                        auth_type = AuthType::PrivateKey;
+                    }
+                }
+                "userkey" => {
+                    auth_type = AuthType::PrivateKey;
+                    if val.contains('/') || val.contains('\\') {
+                        private_key_path = Some(val);
+                    }
+                }
+                _ => {}
+            },
+            "CONNECTION:SSH" | "CONNECTION:TELNET" => match key.as_str() {
+                "keepalive" | "keepaliveinterval" => {
+                    keepalive_sec = val.parse::<u64>().ok();
+                }
+                _ => {}
+            },
+            "CONNECTION:PROXY" => match key.as_str() {
+                "type" | "proxytype" => proxy_type = val,
+                "hostname" | "host" => proxy_host = val,
+                "port" => proxy_port = val,
+                "username" => proxy_user = val,
+                _ => {}
+            },
+            "TERMINAL" => match key.as_str() {
+                "type" => term_type = Some(val),
+                _ => {}
+            },
+            "CONNECTION:LOGIN_SCRIPTS" => {
+                if key.starts_with("send") && startup_command.is_none() {
+                    startup_command = Some(val);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if host.is_empty() {
+        return Err(anyhow!("Xshell .xsh file is missing [CONNECTION] Host"));
+    }
+    let resolved_port = port.unwrap_or(match protocol {
+        HostProtocol::Telnet => 23,
+        HostProtocol::Ssh => 22,
+    });
+    let name = if file_stem.trim().is_empty() {
+        host.clone()
+    } else {
+        file_stem.trim().to_string()
+    };
+    let resolved_user = if username.is_empty() {
+        match protocol {
+            HostProtocol::Telnet => String::new(),
+            HostProtocol::Ssh => "root".to_string(),
+        }
+    } else {
+        username
+    };
+
+    let proxy_url = if !proxy_host.is_empty() && !proxy_port.is_empty() {
+        let scheme = if proxy_type.to_ascii_lowercase().contains("socks") {
+            "socks5"
+        } else {
+            "http"
+        };
+        if proxy_user.is_empty() {
+            Some(format!("{scheme}://{proxy_host}:{proxy_port}"))
+        } else {
+            Some(format!("{scheme}://{proxy_user}@{proxy_host}:{proxy_port}"))
+        }
+    } else {
+        None
+    };
+
+    Ok(HostInput {
+        id: None,
+        name,
+        group: "Xshell Import".to_string(),
+        host,
+        port: resolved_port,
+        username: resolved_user,
+        auth_type,
+        password: None,
+        private_key_path,
+        private_key_pem: None,
+        passphrase: None,
+        jump_host_id: None,
+        color_tag: Some("#38BDF8".to_string()),
+        tags: Some(vec!["xshell".to_string(), "imported".to_string()]),
+        keepalive_sec: Some(keepalive_sec.unwrap_or(15)),
+        notes,
+        protocol,
+        proxy_url,
+        startup_command,
+        term_type,
+        auto_tunnels: Vec::new(),
+    })
 }
 
 pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
@@ -456,6 +847,11 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 tags: Some(vec!["imported".to_string()]),
                 keepalive_sec: Some(15),
                 notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
             }
         })
         .collect()
@@ -753,17 +1149,31 @@ Host *
                 tags: None,
                 keepalive_sec: None,
                 notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: Some("socks5://user:pass@127.0.0.1:1080".into()),
+                startup_command: None,
+                term_type: Some("xterm-256color".into()),
+                auto_tunnels: Vec::new(),
             })
             .await
             .unwrap();
 
         assert!(view.has_password);
+        assert_eq!(
+            view.proxy_url.as_deref(),
+            Some("socks5://user:pass@127.0.0.1:1080")
+        );
         let raw_disk = fs::read_to_string(dir.join("hosts.json")).unwrap();
         assert!(!raw_disk.contains("my_secret_pw"));
+        assert!(!raw_disk.contains("socks5://user:pass@127.0.0.1:1080"));
         assert!(raw_disk.contains("enc:v1:"));
 
         let dec = mgr.get_host_decrypted(&view.id).await.unwrap();
         assert_eq!(dec.password.as_deref(), Some("my_secret_pw"));
+        assert_eq!(
+            dec.proxy_url.as_deref(),
+            Some("socks5://user:pass@127.0.0.1:1080")
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -845,5 +1255,91 @@ Host *
         let replaced = mgr.import_snippets_json(&exported, false).await.unwrap();
         assert_eq!(replaced.len(), initial_count);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn parses_xshell_xsh_utf8_and_utf16le_bom() {
+        let utf8_ini = "[CONNECTION]\nProtocol=SSH\nHost=10.20.30.40\nPort=2222\nDescription=Core API\n[CONNECTION:AUTHENTICATION]\nUserName=deploy\nMethod=Public Key\nUserKey=/home/ops/.ssh/id_ed25519\n[TERMINAL]\nType=xterm-256color\n";
+        let parsed_utf8 = parse_xshell_xsh(utf8_ini.as_bytes(), "prod-api").unwrap();
+        assert_eq!(parsed_utf8.name, "prod-api");
+        assert_eq!(parsed_utf8.group, "Xshell Import");
+        assert_eq!(parsed_utf8.host, "10.20.30.40");
+        assert_eq!(parsed_utf8.port, 2222);
+        assert_eq!(parsed_utf8.username, "deploy");
+        assert_eq!(parsed_utf8.protocol, HostProtocol::Ssh);
+        assert_eq!(parsed_utf8.auth_type, AuthType::PrivateKey);
+        assert_eq!(
+            parsed_utf8.private_key_path.as_deref(),
+            Some("/home/ops/.ssh/id_ed25519")
+        );
+        assert_eq!(parsed_utf8.term_type.as_deref(), Some("xterm-256color"));
+        assert_eq!(parsed_utf8.notes.as_deref(), Some("Core API"));
+
+        let utf16_ini = "[CONNECTION]\r\nProtocol=TELNET\r\nHost=192.168.1.1\r\nPort=2323\r\n[CONNECTION:AUTHENTICATION]\r\nUserName=admin\r\n";
+        let mut utf16le_bytes = vec![0xFFu8, 0xFEu8];
+        for unit in utf16_ini.encode_utf16() {
+            utf16le_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let parsed_utf16 = parse_xshell_xsh(&utf16le_bytes, "switch-core").unwrap();
+        assert_eq!(parsed_utf16.name, "switch-core");
+        assert_eq!(parsed_utf16.protocol, HostProtocol::Telnet);
+        assert_eq!(parsed_utf16.host, "192.168.1.1");
+        assert_eq!(parsed_utf16.port, 2323);
+        assert_eq!(parsed_utf16.username, "admin");
+    }
+
+    #[tokio::test]
+    async fn hosts_json_export_and_import_respects_include_secrets() {
+        let dir = std::env::temp_dir().join(format!("arcshell_hosts_io_{}", Uuid::new_v4()));
+        let mgr = StorageManager::init(dir.clone()).unwrap();
+        mgr.upsert_host(HostInput {
+            id: Some("h1".into()),
+            name: "Web01".into(),
+            group: "Prod".into(),
+            host: "10.0.0.10".into(),
+            port: 22,
+            username: "ops".into(),
+            auth_type: AuthType::Password,
+            password: Some("super-secret-pw".into()),
+            private_key_path: None,
+            private_key_pem: None,
+            passphrase: None,
+            jump_host_id: None,
+            color_tag: None,
+            tags: None,
+            keepalive_sec: None,
+            notes: None,
+            protocol: HostProtocol::Ssh,
+            proxy_url: Some("socks5://alice:bobpass@127.0.0.1:1080".into()),
+            startup_command: Some("cd /srv".into()),
+            term_type: Some("xterm-256color".into()),
+            auto_tunnels: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+        let safe_export = mgr.export_hosts_json(false).await.unwrap();
+        assert!(!safe_export.contains("super-secret-pw"));
+        assert!(!safe_export.contains("bobpass"));
+        assert!(safe_export.contains("socks5://127.0.0.1:1080"));
+
+        let secret_export = mgr.export_hosts_json(true).await.unwrap();
+        assert!(secret_export.contains("super-secret-pw"));
+        assert!(secret_export.contains("alice:bobpass"));
+
+        let dir2 = std::env::temp_dir().join(format!("arcshell_hosts_io2_{}", Uuid::new_v4()));
+        let mgr2 = StorageManager::init(dir2.clone()).unwrap();
+        let imported = mgr2.import_hosts_json(&secret_export, false).await.unwrap();
+        assert_eq!(imported.len(), 1);
+        assert!(imported[0].has_password);
+        let dec = mgr2.get_host_decrypted("h1").await.unwrap();
+        assert_eq!(dec.password.as_deref(), Some("super-secret-pw"));
+        assert_eq!(
+            dec.proxy_url.as_deref(),
+            Some("socks5://alice:bobpass@127.0.0.1:1080")
+        );
+
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(dir2);
     }
 }

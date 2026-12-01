@@ -1,16 +1,24 @@
 import React, { useEffect, useState } from "react";
-import { FolderOpen, KeyRound, Lock, Shield, X } from "lucide-react";
+import { Cable, FolderOpen, KeyRound, Lock, Plus, Shield, Trash2, X } from "lucide-react";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
-import type { AuthType } from "../types";
+import type { AuthType, HostProtocol, SavedTunnelSpec, TunnelKind } from "../types";
 
 const COLOR_SWATCHES = ["#38BDF8", "#10B981", "#F59E0B", "#A78BFA", "#F43F5E", "#94A3B8"];
 
 export const HostModal: React.FC = () => {
-  const { hostModalOpen, editingHost, closeHostModal, saveHost, hosts } = useAppStore();
+  const {
+    hostModalOpen,
+    editingHost,
+    closeHostModal,
+    saveHost,
+    hosts,
+    setKeyManagerOpen,
+  } = useAppStore();
 
   const [name, setName] = useState("");
   const [group, setGroup] = useState("Production");
+  const [protocol, setProtocol] = useState<HostProtocol>("ssh");
   const [host, setHost] = useState("");
   const [port, setPort] = useState(22);
   const [username, setUsername] = useState("root");
@@ -20,6 +28,10 @@ export const HostModal: React.FC = () => {
   const [privateKeyPem, setPrivateKeyPem] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [jumpHostId, setJumpHostId] = useState("");
+  const [proxyUrl, setProxyUrl] = useState("");
+  const [startupCommand, setStartupCommand] = useState("");
+  const [termType, setTermType] = useState("xterm-256color");
+  const [autoTunnels, setAutoTunnels] = useState<SavedTunnelSpec[]>([]);
   const [colorTag, setColorTag] = useState("#38BDF8");
   const [keepaliveSec, setKeepaliveSec] = useState(15);
   const [notes, setNotes] = useState("");
@@ -30,6 +42,7 @@ export const HostModal: React.FC = () => {
     if (editingHost) {
       setName(editingHost.name);
       setGroup(editingHost.group);
+      setProtocol(editingHost.protocol ?? "ssh");
       setHost(editingHost.host);
       setPort(editingHost.port);
       setUsername(editingHost.username);
@@ -39,12 +52,17 @@ export const HostModal: React.FC = () => {
       setPrivateKeyPem("");
       setPassphrase("");
       setJumpHostId(editingHost.jumpHostId ?? "");
+      setProxyUrl(editingHost.proxyUrl ?? "");
+      setStartupCommand(editingHost.startupCommand ?? "");
+      setTermType(editingHost.termType || "xterm-256color");
+      setAutoTunnels(editingHost.autoTunnels ?? []);
       setColorTag(editingHost.colorTag || "#38BDF8");
       setKeepaliveSec(editingHost.keepaliveSec || 15);
       setNotes(editingHost.notes ?? "");
     } else {
       setName("");
       setGroup("Production");
+      setProtocol("ssh");
       setHost("");
       setPort(22);
       setUsername("root");
@@ -54,6 +72,10 @@ export const HostModal: React.FC = () => {
       setPrivateKeyPem("");
       setPassphrase("");
       setJumpHostId("");
+      setProxyUrl("");
+      setStartupCommand("");
+      setTermType("xterm-256color");
+      setAutoTunnels([]);
       setColorTag("#38BDF8");
       setKeepaliveSec(15);
       setNotes("");
@@ -62,23 +84,46 @@ export const HostModal: React.FC = () => {
 
   if (!hostModalOpen) return null;
 
+  const handleProtocolSwitch = (next: HostProtocol) => {
+    setProtocol(next);
+    if (next === "telnet" && port === 22) setPort(23);
+    if (next === "ssh" && port === 23) setPort(22);
+  };
+
   const handleBrowseKey = async () => {
     const picked = await bridge.pickPrivateKeyFile();
     if (picked) setPrivateKeyPath(picked);
   };
 
+  const handleAddAutoTunnel = () => {
+    setAutoTunnels((prev) => [
+      ...prev,
+      {
+        id: `atun-${Date.now().toString(36)}-${prev.length}`,
+        name: "",
+        kind: "local",
+        localHost: "127.0.0.1",
+        localPort: 13306,
+        remoteHost: "127.0.0.1",
+        remotePort: 3306,
+        enabled: true,
+      },
+    ]);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!host.trim() || !username.trim()) return;
+    if (!host.trim()) return;
+    const effectiveUser = username.trim() || "root";
     setSaving(true);
     try {
       await saveHost({
         id: editingHost?.id,
-        name: name.trim() || `${username.trim()}@${host.trim()}`,
+        name: name.trim() || `${effectiveUser}@${host.trim()}`,
         group: group.trim() || "Default",
         host: host.trim(),
-        port: Number(port) || 22,
-        username: username.trim(),
+        port: Number(port) || (protocol === "telnet" ? 23 : 22),
+        username: effectiveUser,
         authType,
         password: password || undefined,
         privateKeyPath: privateKeyPath.trim() || undefined,
@@ -88,6 +133,11 @@ export const HostModal: React.FC = () => {
         colorTag,
         keepaliveSec: Number(keepaliveSec) || 15,
         notes: notes.trim() || undefined,
+        protocol,
+        proxyUrl: proxyUrl.trim() || undefined,
+        startupCommand: startupCommand.trim() || undefined,
+        termType: termType.trim() || "xterm-256color",
+        autoTunnels,
       });
     } finally {
       setSaving(false);
@@ -96,12 +146,12 @@ export const HostModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
-      <div className="w-full max-w-[540px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[10px] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-[600px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[10px] shadow-2xl overflow-hidden">
         <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between bg-[var(--bg-elevated)]">
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-[var(--accent)]" />
             <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-              {editingHost ? "编辑 SSH 服务器" : "新建 SSH 服务器"}
+              {editingHost ? "编辑服务器连接" : "新建服务器连接"}
             </h2>
           </div>
           <button
@@ -113,9 +163,39 @@ export const HostModal: React.FC = () => {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-3.5 max-h-[78vh] overflow-y-auto">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
+        <form onSubmit={handleSubmit} className="p-4 space-y-3.5 max-h-[80vh] overflow-y-auto">
+          {/* Protocol & Name & Group */}
+          <div className="grid grid-cols-12 gap-2.5">
+            <div className="col-span-3">
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                连接协议
+              </label>
+              <div className="grid grid-cols-2 gap-1 p-0.5 h-8 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => handleProtocolSwitch("ssh")}
+                  className={`rounded-[4px] cursor-pointer ${
+                    protocol === "ssh"
+                      ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  SSH
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleProtocolSwitch("telnet")}
+                  className={`rounded-[4px] cursor-pointer ${
+                    protocol === "telnet"
+                      ? "bg-[var(--sig-amber)] text-[#06101B] font-semibold"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Telnet
+                </button>
+              </div>
+            </div>
+            <div className="col-span-5">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
                 显示名称
               </label>
@@ -127,7 +207,7 @@ export const HostModal: React.FC = () => {
                 className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] text-[var(--text-primary)]"
               />
             </div>
-            <div>
+            <div className="col-span-4">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
                 所属分组
               </label>
@@ -170,11 +250,11 @@ export const HostModal: React.FC = () => {
             </div>
             <div className="col-span-4">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                用户名 *
+                用户名 {protocol === "ssh" ? "*" : "(可选)"}
               </label>
               <input
                 type="text"
-                required
+                required={protocol === "ssh"}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="root"
@@ -183,127 +263,191 @@ export const HostModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Auth type switcher */}
-          <div>
-            <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-              认证方式 (本地 AES-256-GCM 加密存储)
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setAuthType("password")}
-                className={`h-8 rounded-[6px] border text-[12px] flex items-center justify-center gap-1.5 cursor-pointer ${
-                  authType === "password"
-                    ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
-                    : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
-                }`}
-              >
-                <Lock className="w-3.5 h-3.5" />
-                密码认证
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthType("private_key")}
-                className={`h-8 rounded-[6px] border text-[12px] flex items-center justify-center gap-1.5 cursor-pointer ${
-                  authType === "private_key"
-                    ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
-                    : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
-                }`}
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                SSH 私钥认证
-              </button>
-            </div>
-          </div>
-
-          {authType === "password" ? (
-            <div>
-              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                登录密码 {editingHost?.hasPassword ? "(已保存加密密码，留空保持不变)" : ""}
-              </label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={editingHost?.hasPassword ? "••••••••" : "输入 SSH 密码"}
-                className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] text-[var(--text-primary)]"
-              />
-            </div>
-          ) : (
-            <div className="space-y-2.5">
+          {/* Auth type switcher (SSH only) */}
+          {protocol === "ssh" && (
+            <>
               <div>
-                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                  私钥文件路径
-                </label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={privateKeyPath}
-                    onChange={(e) => setPrivateKeyPath(e.target.value)}
-                    placeholder="~/.ssh/id_ed25519"
-                    className="flex-1 h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12px] font-mono-code text-[var(--text-primary)]"
-                  />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] text-[var(--text-secondary)]">
+                    认证方式 (本地 AES-256-GCM 加密存储)
+                  </label>
                   <button
                     type="button"
-                    onClick={() => void handleBrowseKey()}
-                    className="h-8 px-2.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                    onClick={() => setKeyManagerOpen(true)}
+                    className="text-[11px] text-[var(--sig-amber)] hover:underline flex items-center gap-1 cursor-pointer"
                   >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    选择
+                    <KeyRound className="w-3 h-3" />
+                    <span>打开用户密钥管理器</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAuthType("password")}
+                    className={`h-8 rounded-[6px] border text-[12px] flex items-center justify-center gap-1.5 cursor-pointer ${
+                      authType === "password"
+                        ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
+                        : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    密码认证
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthType("private_key")}
+                    className={`h-8 rounded-[6px] border text-[12px] flex items-center justify-center gap-1.5 cursor-pointer ${
+                      authType === "private_key"
+                        ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
+                        : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    SSH 私钥认证
                   </button>
                 </div>
               </div>
-              <div>
-                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                  或直接粘贴私钥内容 (OpenSSH / PEM)
-                </label>
-                <textarea
-                  rows={3}
-                  value={privateKeyPem}
-                  onChange={(e) => setPrivateKeyPem(e.target.value)}
-                  placeholder={
-                    editingHost?.hasPrivateKeyPem
-                      ? "已加密保存私钥 PEM (留空保持不变)"
-                      : "-----BEGIN OPENSSH PRIVATE KEY-----"
-                  }
-                  className="w-full p-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)] resize-none"
-                />
+
+              {authType === "password" ? (
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    登录密码 {editingHost?.hasPassword ? "(已保存加密密码，留空保持不变)" : ""}
+                  </label>
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={editingHost?.hasPassword ? "••••••••" : "输入 SSH 密码"}
+                    className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] text-[var(--text-primary)]"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      私钥文件路径
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={privateKeyPath}
+                        onChange={(e) => setPrivateKeyPath(e.target.value)}
+                        placeholder="~/.ssh/id_ed25519"
+                        className="flex-1 h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12px] font-mono-code text-[var(--text-primary)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleBrowseKey()}
+                        className="h-8 px-2.5 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        选择
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      或直接粘贴私钥内容 (OpenSSH / PEM)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={privateKeyPem}
+                      onChange={(e) => setPrivateKeyPem(e.target.value)}
+                      placeholder={
+                        editingHost?.hasPrivateKeyPem
+                          ? "已加密保存私钥 PEM (留空保持不变)"
+                          : "-----BEGIN OPENSSH PRIVATE KEY-----"
+                      }
+                      className="w-full p-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)] resize-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      私钥口令 (Passphrase，可选)
+                    </label>
+                    <input
+                      type="password"
+                      value={passphrase}
+                      onChange={(e) => setPassphrase(e.target.value)}
+                      placeholder="无口令请留空"
+                      className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12px] text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Bastion + Proxy + TermType */}
+              <div className="grid grid-cols-12 gap-2.5">
+                <div className="col-span-5">
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    跳板机 (Bastion / ProxyJump)
+                  </label>
+                  <select
+                    value={jumpHostId}
+                    onChange={(e) => setJumpHostId(e.target.value)}
+                    className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12px] text-[var(--text-primary)]"
+                  >
+                    <option value="">直连 (不使用跳板机)</option>
+                    {hosts
+                      .filter(
+                        (h) =>
+                          h.id !== editingHost?.id &&
+                          !h.id.startsWith("demo-") &&
+                          h.protocol !== "telnet"
+                      )
+                      .map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.name} ({h.host})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="col-span-4">
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    代理服务器 (HTTP / SOCKS5)
+                  </label>
+                  <input
+                    type="text"
+                    value={proxyUrl}
+                    onChange={(e) => setProxyUrl(e.target.value)}
+                    placeholder="socks5://127.0.0.1:1080"
+                    className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="col-span-3">
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    终端类型 (TERM)
+                  </label>
+                  <select
+                    value={termType}
+                    onChange={(e) => setTermType(e.target.value)}
+                    className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11.5px] font-mono-code text-[var(--text-primary)] outline-none"
+                  >
+                    <option value="xterm-256color">xterm-256color</option>
+                    <option value="xterm">xterm</option>
+                    <option value="vt100">vt100</option>
+                    <option value="linux">linux</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                  私钥口令 (Passphrase，可选)
-                </label>
-                <input
-                  type="password"
-                  value={passphrase}
-                  onChange={(e) => setPassphrase(e.target.value)}
-                  placeholder="无口令请留空"
-                  className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12px] text-[var(--text-primary)]"
-                />
-              </div>
-            </div>
+            </>
           )}
 
-          {/* Jump Host + Keepalive + Color */}
+          {/* Startup Command + Keepalive + Color */}
           <div className="grid grid-cols-12 gap-2.5 pt-1">
             <div className="col-span-6">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                跳板机 (Bastion / ProxyJump)
+                登录后自动执行命令 (Startup Command)
               </label>
-              <select
-                value={jumpHostId}
-                onChange={(e) => setJumpHostId(e.target.value)}
-                className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12px] text-[var(--text-primary)]"
-              >
-                <option value="">直连 (不使用跳板机)</option>
-                {hosts
-                  .filter((h) => h.id !== editingHost?.id && h.id !== "demo-host-template")
-                  .map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name} ({h.host})
-                    </option>
-                  ))}
-              </select>
+              <input
+                type="text"
+                value={startupCommand}
+                onChange={(e) => setStartupCommand(e.target.value)}
+                placeholder="例如: cd /var/www && ls -la"
+                className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)]"
+              />
             </div>
             <div className="col-span-2">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
@@ -337,6 +481,133 @@ export const HostModal: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Auto Tunnels Editor (SSH only) */}
+          {protocol === "ssh" && (
+            <div className="p-2.5 rounded-[7px] bg-[var(--bg-void)]/70 border border-[var(--border-hairline)] space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                  <Cable className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>连接后自动开启隧道 ({autoTunnels.length})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddAutoTunnel}
+                  className="h-6 px-2 rounded-[4px] bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-medium flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>添加隧道规则</span>
+                </button>
+              </div>
+
+              {autoTunnels.map((spec, idx) => (
+                <div key={spec.id || idx} className="grid grid-cols-12 gap-1 items-center text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={spec.enabled}
+                    onChange={(e) =>
+                      setAutoTunnels((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, enabled: e.target.checked } : item
+                        )
+                      )
+                    }
+                    className="col-span-1 accent-[var(--accent)]"
+                    title="启用此自动隧道"
+                  />
+                  <select
+                    value={spec.kind}
+                    onChange={(e) =>
+                      setAutoTunnels((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, kind: e.target.value as TunnelKind } : item
+                        )
+                      )
+                    }
+                    className="col-span-2 h-7 px-1 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[var(--text-primary)]"
+                  >
+                    <option value="local">-L</option>
+                    <option value="remote">-R</option>
+                    <option value="dynamic">-D</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={spec.localHost}
+                    onChange={(e) =>
+                      setAutoTunnels((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, localHost: e.target.value } : item
+                        )
+                      )
+                    }
+                    placeholder="127.0.0.1"
+                    className="col-span-2 h-7 px-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[var(--text-primary)]"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={spec.localPort}
+                    onChange={(e) =>
+                      setAutoTunnels((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, localPort: Number(e.target.value) || 0 } : item
+                        )
+                      )
+                    }
+                    placeholder="LPort"
+                    className="col-span-2 h-7 px-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[var(--text-primary)]"
+                  />
+                  {spec.kind !== "dynamic" ? (
+                    <>
+                      <input
+                        type="text"
+                        value={spec.remoteHost}
+                        onChange={(e) =>
+                          setAutoTunnels((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, remoteHost: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder="127.0.0.1"
+                        className="col-span-2 h-7 px-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[var(--text-primary)]"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={spec.remotePort}
+                        onChange={(e) =>
+                          setAutoTunnels((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, remotePort: Number(e.target.value) || 0 } : item
+                            )
+                          )
+                        }
+                        placeholder="RPort"
+                        className="col-span-2 h-7 px-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[var(--text-primary)]"
+                      />
+                    </>
+                  ) : (
+                    <span className="col-span-4 px-2 text-[10.5px] font-mono-code text-[var(--sig-emerald)]">
+                      SOCKS5 动态代理
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAutoTunnels((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="col-span-1 p-1 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer flex justify-center"
+                    title="移除"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-end gap-2">
             <button

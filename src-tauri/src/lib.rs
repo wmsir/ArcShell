@@ -1,9 +1,9 @@
 mod local_shell;
 
 use arcshell_core::models::{
-    AppSettings, ConnectResult, CreateTunnelRequest, ExecResult, HostInput,
+    AppSettings, ConnectResult, CreateTunnelRequest, ExecResult, GenerateKeyRequest, HostInput,
     HostPublicView, KnownHostRecord, LocalFsEntry, QuickConnectRequest, ServerMetrics, SftpEntry,
-    Snippet, TunnelInfo,
+    Snippet, SshKeyInfo, TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
@@ -81,6 +81,89 @@ async fn import_ssh_config(
         .core
         .storage
         .import_ssh_config_file(custom_path.map(Into::into))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn import_xshell_sessions(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<Vec<HostPublicView>, String> {
+    state
+        .core
+        .storage
+        .import_xshell_sessions(paths)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn export_hosts_json(
+    state: State<'_, AppState>,
+    include_secrets: Option<bool>,
+) -> Result<String, String> {
+    state
+        .core
+        .storage
+        .export_hosts_json(include_secrets.unwrap_or(false))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn import_hosts_json(
+    state: State<'_, AppState>,
+    json_str: String,
+    merge: Option<bool>,
+) -> Result<Vec<HostPublicView>, String> {
+    state
+        .core
+        .storage
+        .import_hosts_json(&json_str, merge.unwrap_or(true))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn list_ssh_keys(state: State<'_, AppState>) -> Result<Vec<SshKeyInfo>, String> {
+    let core = state.core.clone();
+    tokio::task::spawn_blocking(move || core.list_ssh_keys())
+        .await
+        .map_err(|e| format!("list_ssh_keys task failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn generate_ssh_key(
+    state: State<'_, AppState>,
+    req: GenerateKeyRequest,
+) -> Result<SshKeyInfo, String> {
+    let core = state.core.clone();
+    tokio::task::spawn_blocking(move || core.generate_ssh_key(req))
+        .await
+        .map_err(|e| format!("generate_ssh_key task failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn delete_ssh_key(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let core = state.core.clone();
+    tokio::task::spawn_blocking(move || core.delete_ssh_key(&path))
+        .await
+        .map_err(|e| format!("delete_ssh_key task failed: {e}"))?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn deploy_ssh_key(
+    state: State<'_, AppState>,
+    session_id: String,
+    public_key: String,
+) -> Result<(), String> {
+    state
+        .core
+        .deploy_ssh_key(&session_id, &public_key)
         .await
         .map_err(map_err)
 }
@@ -212,7 +295,6 @@ async fn connect_host(
 ) -> Result<ConnectResult, String> {
     state
         .core
-        .ssh
         .connect_saved_host(&host_id, Some(make_host_key_cb(app)))
         .await
         .map_err(map_err)
@@ -227,7 +309,6 @@ async fn quick_connect(
     let cfg = req.into_host_config();
     state
         .core
-        .ssh
         .connect_config(&cfg, Some(make_host_key_cb(app)))
         .await
         .map_err(map_err)
@@ -312,7 +393,6 @@ async fn open_shell_pane(
     });
     state
         .core
-        .ssh
         .open_shell(&session_id, &pane_id, cols, rows, on_data, on_close)
         .await
         .map_err(map_err)
@@ -326,7 +406,6 @@ async fn write_shell_pane(
 ) -> Result<(), String> {
     state
         .core
-        .ssh
         .write_shell(&pane_id, data.as_bytes())
         .await
         .map_err(map_err)
@@ -341,7 +420,6 @@ async fn resize_shell_pane(
 ) -> Result<(), String> {
     state
         .core
-        .ssh
         .resize_shell(&pane_id, cols, rows)
         .await
         .map_err(map_err)
@@ -351,7 +429,6 @@ async fn resize_shell_pane(
 async fn close_shell_pane(state: State<'_, AppState>, pane_id: String) -> Result<(), String> {
     state
         .core
-        .ssh
         .close_shell(&pane_id)
         .await
         .map_err(map_err)
@@ -671,6 +748,13 @@ pub fn run() {
             upsert_host,
             delete_host,
             import_ssh_config,
+            import_xshell_sessions,
+            export_hosts_json,
+            import_hosts_json,
+            list_ssh_keys,
+            generate_ssh_key,
+            delete_ssh_key,
+            deploy_ssh_key,
             list_snippets,
             upsert_snippet,
             delete_snippet,

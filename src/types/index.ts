@@ -1,4 +1,17 @@
 export type AuthType = "password" | "private_key";
+export type HostProtocol = "ssh" | "telnet";
+export type TunnelKind = "local" | "remote" | "dynamic";
+
+export interface SavedTunnelSpec {
+  id: string;
+  name?: string | null;
+  kind: TunnelKind;
+  localHost: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  enabled: boolean;
+}
 
 export interface HostPublicView {
   id: string;
@@ -19,6 +32,11 @@ export interface HostPublicView {
   notes: string | null;
   createdAt: number;
   lastConnectedAt: number | null;
+  protocol?: HostProtocol;
+  proxyUrl?: string | null;
+  startupCommand?: string | null;
+  termType?: string | null;
+  autoTunnels?: SavedTunnelSpec[];
 }
 
 export interface HostInput {
@@ -38,6 +56,11 @@ export interface HostInput {
   tags?: string[];
   keepaliveSec?: number;
   notes?: string;
+  protocol?: HostProtocol;
+  proxyUrl?: string;
+  startupCommand?: string;
+  termType?: string;
+  autoTunnels?: SavedTunnelSpec[];
 }
 
 export interface QuickConnectRequest {
@@ -51,6 +74,10 @@ export interface QuickConnectRequest {
   passphrase?: string;
   jumpHostId?: string;
   keepaliveSec?: number;
+  protocol?: HostProtocol;
+  proxyUrl?: string;
+  startupCommand?: string;
+  termType?: string;
 }
 
 export interface Snippet {
@@ -128,6 +155,14 @@ export interface ProcessMetric {
   command: string;
 }
 
+export interface ListeningPortMetric {
+  protocol: string;
+  localAddr: string;
+  port: number;
+  process: string;
+  pid: number | null;
+}
+
 export interface ServerMetrics {
   sessionId: string;
   timestampMs: number;
@@ -154,6 +189,18 @@ export interface ServerMetrics {
   disks: DiskMetric[];
   processes: ProcessMetric[];
   tcpEstablished: number;
+  listeningPorts?: ListeningPortMetric[];
+}
+
+export interface HighlightRule {
+  id: string;
+  name: string;
+  pattern: string;
+  color: string;
+  background?: string | null;
+  bold: boolean;
+  enabled: boolean;
+  isRegex: boolean;
 }
 
 export type UiThemeId = "obsidian" | "light" | "amber";
@@ -172,6 +219,12 @@ export interface AppSettings {
   autoFollowCwd: boolean;
   autoAcceptUnknownHostKey: boolean;
   rightClickPaste: boolean;
+  copyOnSelect: boolean;
+  pasteConfirmMultiline: boolean;
+  composeBarOpen: boolean;
+  quickCommandBarOpen: boolean;
+  highlightEnabled: boolean;
+  highlightRules: HighlightRule[];
 }
 
 export interface KnownHostRecord {
@@ -188,6 +241,7 @@ export interface TunnelInfo {
   id: string;
   sessionId: string;
   name: string;
+  kind: TunnelKind;
   localHost: string;
   localPort: number;
   remoteHost: string;
@@ -202,11 +256,33 @@ export interface TunnelInfo {
 
 export interface CreateTunnelRequest {
   sessionId: string;
-  name?: string;
+  name?: string | null;
+  kind?: TunnelKind;
   localHost?: string;
   localPort: number;
-  remoteHost: string;
-  remotePort: number;
+  remoteHost?: string;
+  remotePort?: number;
+}
+
+export interface SshKeyInfo {
+  id: string;
+  name: string;
+  path: string;
+  publicKeyPath: string;
+  algorithm: string;
+  fingerprint: string;
+  publicKey: string;
+  encrypted: boolean;
+  managed: boolean;
+  createdAt: number;
+}
+
+export interface GenerateKeyRequest {
+  name: string;
+  algorithm: "ed25519" | "rsa2048" | "rsa4096";
+  passphrase?: string;
+  comment?: string;
+  saveToSshDir?: boolean;
 }
 
 export interface HostKeyPromptEvent {
@@ -230,6 +306,7 @@ export type SessionKind = "ssh" | "local" | "demo";
 export interface SessionMeta {
   sessionId: string;
   kind: SessionKind;
+  protocol?: HostProtocol;
   label: string;
   hostLabel: string;
   hostId?: string;
@@ -265,9 +342,16 @@ export interface TabItem {
   title: string;
   colorTag: string;
   kind: SessionKind;
+  protocol?: HostProtocol;
   primarySessionId: string;
   root: PaneNode;
   activePaneId: string;
   maximizedPaneId: string | null;
   broadcastMode: boolean;
+}
+
+export interface PendingMultilinePaste {
+  paneId: string;
+  text: string;
+  lineCount: number;
 }

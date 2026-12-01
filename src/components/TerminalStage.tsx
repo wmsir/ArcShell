@@ -130,7 +130,7 @@ export const TerminalStage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               type="button"
-              onClick={openDemoSession}
+              onClick={() => openDemoSession()}
               className="p-3.5 rounded-[8px] bg-[var(--sig-emerald)]/10 border border-[var(--sig-emerald)]/35 hover:border-[var(--sig-emerald)] text-left space-y-1.5 transition-colors cursor-pointer"
             >
               <div className="flex items-center justify-between">

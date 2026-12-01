@@ -1,11 +1,15 @@
 import { joinPosix, parentPosix } from "./format";
 import type {
   CreateTunnelRequest,
+  GenerateKeyRequest,
+  HostInput,
+  HostProtocol,
   HostPublicView,
   KnownHostRecord,
   ServerMetrics,
   SftpEntry,
   Snippet,
+  SshKeyInfo,
   TransferProgressEvent,
   TunnelInfo,
 } from "../types";
@@ -33,12 +37,96 @@ function encodeBytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const LS_DEMO_KEYS = "arcshell_web_ssh_keys_v1";
+
+function randomBase64Token(len: number): string {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < len; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export function decodeXshBytes(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder("utf-8").decode(bytes.subarray(3));
+  }
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+export function parseXshText(text: string, fileName: string): HostInput | null {
+  const lines = text.split(/\r?\n/);
+  let section = "";
+  const values: Record<string, Record<string, string>> = {};
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(";") || line.startsWith("#")) continue;
+    if (line.startsWith("[") && line.endsWith("]")) {
+      section = line.slice(1, -1).trim().toUpperCase();
+      if (!values[section]) values[section] = {};
+      continue;
+    }
+    const eq = line.indexOf("=");
+    if (eq > 0) {
+      const k = line.slice(0, eq).trim();
+      const v = line.slice(eq + 1).trim();
+      if (!values[section]) values[section] = {};
+      values[section][k] = v;
+    }
+  }
+
+  const conn = values["CONNECTION"] || {};
+  const auth = values["CONNECTION:AUTHENTICATION"] || {};
+  const term = values["TERMINAL"] || {};
+  const sessionInfo = values["SESSIONINFO"] || {};
+  const host = (conn["Host"] || "").trim();
+  if (!host) return null;
+
+  const rawProto = (conn["Protocol"] || "SSH").trim().toUpperCase();
+  const protocol: HostProtocol = rawProto === "TELNET" ? "telnet" : "ssh";
+  const parsedPort = Number(conn["Port"]);
+  const port =
+    Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+      ? parsedPort
+      : protocol === "telnet"
+      ? 23
+      : 22;
+  const username = (auth["UserName"] || conn["UserName"] || "root").trim() || "root";
+  const method = (auth["Method"] || "").trim().toUpperCase();
+  const authType =
+    method.includes("PUBLIC") || Boolean(auth["UserKey"]) ? "private_key" : "password";
+  const baseName = fileName.replace(/\.xsh$/i, "").split(/[/\\]/).pop() || host;
+
+  return {
+    name: baseName,
+    group: "Xshell Import",
+    host,
+    port,
+    username,
+    authType,
+    protocol,
+    termType: term["Type"] || "xterm-256color",
+    notes: sessionInfo["Description"] || undefined,
+    tags: ["xshell"],
+  };
+}
+
 class DemoEngine {
   private fsNodes = new Map<string, VirtualFile>();
   private paneCwds = new Map<string, string>();
   private paneBuffers = new Map<string, string>();
   private paneHistories = new Map<string, string[]>();
   private paneHistoryIdx = new Map<string, number>();
+  private paneProtocols = new Map<string, HostProtocol>();
   private tick = 0;
   private killedPids = new Set<number>();
 
@@ -253,14 +341,19 @@ scrape_configs:
     this.paneBuffers.delete(paneId);
     this.paneHistories.delete(paneId);
     this.paneHistoryIdx.delete(paneId);
+    this.paneProtocols.delete(paneId);
   }
 
   private prompt(paneId: string): string {
+    if (this.paneProtocols.get(paneId) === "telnet") {
+      return `\r\n\x1b[1;33mcore-switch-01#\x1b[0m `;
+    }
     const cwd = this.paneCwds.get(paneId) ?? "/var/www/arcshell";
     return `\r\n\x1b[1;32mops@demo-prod-01\x1b[0m:\x1b[1;34m${cwd}\x1b[0m$ `;
   }
 
-  openPane(paneId: string) {
+  openPane(paneId: string, protocol: HostProtocol = "ssh", hostLabel?: string) {
+    this.paneProtocols.set(paneId, protocol);
     if (!this.paneCwds.has(paneId)) {
       this.paneCwds.set(paneId, "/var/www/arcshell");
     }
@@ -269,12 +362,24 @@ scrape_configs:
     this.paneHistoryIdx.set(paneId, 0);
 
     setTimeout(() => {
+      if (protocol === "telnet") {
+        const banner = [
+          `\x1b[33mTrying ${hostLabel || "10.0.4.25:23"}...\x1b[0m`,
+          `\x1b[32mConnected to ${hostLabel || "core-switch-01"}.\x1b[0m`,
+          `Escape character is '^]'.`,
+          `\x1b[36mArcShell Native Telnet Engine · RFC 854/1073 NAWS Negotiated\x1b[0m`,
+          `Status: READY · Link 10.0.4.25:23 OK`,
+        ].join("\r\n");
+        this.emitText(paneId, banner + this.prompt(paneId));
+        return;
+      }
+
       const banner = [
         `\x1b[36m╭────────────────────────────────────────────────────╮\x1b[0m`,
-        `\x1b[36m│\x1b[0m \x1b[1;37mArcShell Sandbox\x1b[0m · \x1b[32mdemo-prod-01.arcshell.io\x1b[0m        \x1b[36m│\x1b[0m`,
+        `\x1b[36m│\x1b[0m \x1b[1;37mArcShell Sandbox v0.3\x1b[0m · \x1b[32mdemo-prod-01.arcshell.io\x1b[0m   \x1b[36m│\x1b[0m`,
         `\x1b[36m│\x1b[0m Ubuntu 24.04.1 LTS · 8 vCPU · 16 GiB RAM          \x1b[36m│\x1b[0m`,
         `\x1b[36m╰────────────────────────────────────────────────────╯\x1b[0m`,
-        `\x1b[90m提示: 输入 help 查看命令，或拖放文件到左侧 SFTP 目录树。\x1b[0m`,
+        `\x1b[90m提示: 输入 help 查看命令，或试试 ERROR / WARN / SUCCESS / 10.0.4.12 高亮演示。\x1b[0m`,
       ].join("\r\n");
       this.emitText(paneId, banner + this.prompt(paneId));
     }, 40);
@@ -286,7 +391,6 @@ scrape_configs:
     }
 
     for (let i = 0; i < input.length; i++) {
-      // Handle ANSI escape sequences (arrow keys)
       if (input.slice(i, i + 3) === "\x1b[A") {
         this.navigateHistory(paneId, -1);
         i += 2;
@@ -377,6 +481,30 @@ scrape_configs:
 
   private executeSingleCommand(paneId: string, rawCmd: string): string {
     if (!rawCmd) return "";
+    if (this.paneProtocols.get(paneId) === "telnet") {
+      if (rawCmd === "clear") return "__CLEAR__";
+      if (rawCmd === "help" || rawCmd === "?") {
+        return [
+          "Telnet Switch CLI Commands:",
+          "  show version     Display firmware and hardware status",
+          "  show interfaces  Display GigabitEthernet link table",
+          "  ping <ip>        Probe target reachability",
+          "  clear            Clear terminal screen",
+        ].join("\r\n");
+      }
+      if (rawCmd.startsWith("show version")) {
+        return "ArcOS Switch 12.4(2) · Uptime 42d 11h · Status: OK (healthy)";
+      }
+      if (rawCmd.startsWith("show interfaces")) {
+        return [
+          "Gi0/1  up   10Gbps  10.0.4.1/24   OK",
+          "Gi0/2  up   10Gbps  10.0.4.25/24  OK",
+          "Gi0/3  down 0Gbps   unassigned    WARN link down",
+        ].join("\r\n");
+      }
+      return `[telnet] executed: ${rawCmd} -> OK`;
+    }
+
     const parts = rawCmd.split(/\s+/);
     const cmd = parts[0];
     const arg = parts[1] ?? "";
@@ -389,14 +517,14 @@ scrape_configs:
           "\x1b[1;36m可用模拟命令:\x1b[0m",
           "  ls / ll [dir]      查看目录内容 (与左侧 SFTP 树实时同步)",
           "  cd <dir>           切换工作目录",
-          "  pwd                显示当前目录",
-          "  cat <file>         读取虚拟文件内容",
-          "  mkdir <dir>        创建目录",
-          "  touch <file>       创建空文件",
+          "  pwd / cat <file>   查看目录或文件内容",
+          "  mkdir / touch      创建目录或文件",
           "  docker ps          查看运行中的容器",
           "  kubectl get pods   查看 K8s 集群 Pod",
           "  free -h / df -h    查看内存与磁盘",
           "  ss -tulnp          查看监听端口",
+          "  du -sh /*          排查大文件与目录占用",
+          "  systemctl          查看系统服务状态",
           "  uptime / uname -a  系统运行状态与内核",
         ].join("\r\n");
       case "pwd":
@@ -412,10 +540,11 @@ scrape_configs:
       case "uptime":
         return " 00:05:18 up 19 days,  7:42,  2 users,  load average: 1.18, 0.96, 0.84";
       case "cd": {
-        const dest = this.resolvePath(paneId, arg || "/home/ops");
+        const cleanArg = arg.replace(/^'(.*)'$/, "$1");
+        const dest = this.resolvePath(paneId, cleanArg || "/home/ops");
         const node = this.fsNodes.get(dest);
         if (!node || !node.isDir) {
-          return `\x1b[31mbash: cd: ${arg}: No such file or directory\x1b[0m`;
+          return `bash: cd: ${cleanArg}: No such file or directory (ERROR)`;
         }
         this.paneCwds.set(paneId, dest);
         return "";
@@ -426,7 +555,7 @@ scrape_configs:
         const target = this.resolvePath(paneId, pathArg);
         const items = this.listChildren(target);
         if (!this.fsNodes.get(target)?.isDir) {
-          return `\x1b[31mls: cannot access '${pathArg}': No such directory\x1b[0m`;
+          return `ls: cannot access '${pathArg}': No such directory (ERROR)`;
         }
         if (cmd === "ll" || rawCmd.includes("-l")) {
           return items
@@ -442,10 +571,10 @@ scrape_configs:
       }
       case "cat": {
         if (!arg) return "cat: missing file operand";
-        const target = this.resolvePath(paneId, arg);
+        const target = this.resolvePath(paneId, arg.replace(/^'(.*)'$/, "$1"));
         const node = this.fsNodes.get(target);
-        if (!node) return `\x1b[31mcat: ${arg}: No such file or directory\x1b[0m`;
-        if (node.isDir) return `\x1b[31mcat: ${arg}: Is a directory\x1b[0m`;
+        if (!node) return `cat: ${arg}: No such file or directory (ERROR)`;
+        if (node.isDir) return `cat: ${arg}: Is a directory`;
         return (node.content ?? "").replace(/\n/g, "\r\n");
       }
       case "mkdir": {
@@ -460,6 +589,45 @@ scrape_configs:
         this.sftpCreateFile(target);
         return "";
       }
+      case "tar": {
+        // Simulate tar -czf 'out.tar.gz' 'src' or tar -xzf 'archive.tar.gz' -C 'dir'
+        if (rawCmd.includes("-czf")) {
+          const match = rawCmd.match(/-czf\s+'([^']+)'/);
+          if (match?.[1]) {
+            const archivePath = this.resolvePath(paneId, match[1]);
+            this.sftpWriteText(archivePath, "<simulated tar.gz archive>");
+            return `tar: created archive ${archivePath} -> SUCCESS`;
+          }
+        }
+        if (rawCmd.includes("-xzf")) {
+          return `tar: extracted archive contents -> OK`;
+        }
+        return "tar: archive operation completed OK";
+      }
+      case "unzip":
+        return "Archive extracted -> SUCCESS";
+      case "du":
+        return [
+          "18.4G   /var/lib/docker/overlay2",
+          "4.2G    /var/log/nginx/access.log",
+          "1.9G    /var/www/arcshell/releases/v2.4.1.tar.gz",
+          "860M    /opt/monitoring/prometheus",
+        ].join("\r\n");
+      case "curl":
+        return [
+          "DNS 1.1.1.1 -> OK (12ms)",
+          "HTTP/2 200 OK · https://api.arcshell.io/health (healthy)",
+          "WARN upstream 10.0.4.18:8080 returned HTTP 502 on /legacy-probe",
+        ].join("\r\n");
+      case "systemctl":
+        return [
+          "  UNIT                      LOAD   ACTIVE SUB     DESCRIPTION",
+          "  arcshell-gateway.service  loaded active running ArcShell API Gateway (OK)",
+          "  nginx.service             loaded active running A high performance web server (OK)",
+          "  postgresql.service        loaded active running PostgreSQL RDBMS (OK)",
+          "  redis-server.service      loaded active running Redis In-Memory Store (OK)",
+          "  legacy-sync.service       loaded failed failed  Legacy Sync Daemon (ERROR)",
+        ].join("\r\n");
       case "free":
         return [
           "               total        used        free      shared  buff/cache   available",
@@ -475,9 +643,9 @@ scrape_configs:
       case "docker":
         return [
           "CONTAINER ID   IMAGE                           STATUS          PORTS                    NAMES",
-          "7b91e2a410f1   ghcr.io/arcshell/gateway:2.4.1  Up 12 days      0.0.0.0:8080->8080/tcp   arcshell-gateway",
-          "3c84d912f7e0   redis:7.4-alpine                Up 19 days      6379/tcp                 arcshell-cache",
-          "9a02f1c8d3b4   prom/prometheus:v2.54.1         Up 19 days      9090/tcp                 prometheus",
+          "7b91e2a410f1   ghcr.io/arcshell/gateway:2.4.1  Up 12 days      0.0.0.0:8080->8080/tcp   arcshell-gateway (healthy)",
+          "3c84d912f7e0   redis:7.4-alpine                Up 19 days      6379/tcp                 arcshell-cache (OK)",
+          "9a02f1c8d3b4   prom/prometheus:v2.54.1         Up 19 days      9090/tcp                 prometheus (READY)",
         ].join("\r\n");
       case "kubectl":
         return [
@@ -489,9 +657,12 @@ scrape_configs:
       case "ss":
         return [
           "Netid  State   Recv-Q  Send-Q  Local Address:Port   Peer Address:Port  Process",
-          "tcp    LISTEN  0       4096    0.0.0.0:443          0.0.0.0:*          users:((\"nginx\",pid=1142,fd=6))",
-          "tcp    LISTEN  0       4096    0.0.0.0:8080         0.0.0.0:*          users:((\"gateway\",pid=2410,fd=9))",
           "tcp    LISTEN  0       128     0.0.0.0:22           0.0.0.0:*          users:((\"sshd\",pid=891,fd=3))",
+          "tcp    LISTEN  0       4096    0.0.0.0:80           0.0.0.0:*          users:((\"nginx\",pid=1142,fd=5))",
+          "tcp    LISTEN  0       4096    0.0.0.0:443          0.0.0.0:*          users:((\"nginx\",pid=1142,fd=6))",
+          "tcp    LISTEN  0       128     127.0.0.1:5432       0.0.0.0:*          users:((\"postgres\",pid=1688,fd=7))",
+          "tcp    LISTEN  0       511     127.0.0.1:6379       0.0.0.0:*          users:((\"redis-server\",pid=902,fd=6))",
+          "tcp    LISTEN  0       4096    0.0.0.0:8080         0.0.0.0:*          users:((\"api-gateway\",pid=2410,fd=9))",
         ].join("\r\n");
       case "ps":
         return [
@@ -503,7 +674,7 @@ scrape_configs:
       case "echo":
         return parts.slice(1).join(" ");
       default:
-        return `\x1b[32m[demo]\x1b[0m executed: ${rawCmd}`;
+        return `\x1b[32m[demo]\x1b[0m executed: ${rawCmd} (OK)`;
     }
   }
 
@@ -705,29 +876,56 @@ scrape_configs:
   }
 
   createTunnel(req: CreateTunnelRequest): TunnelInfo {
+    const kind = req.kind ?? "local";
     const localHost = (req.localHost || "127.0.0.1").trim() || "127.0.0.1";
-    const remoteHost = req.remoteHost.trim() || "127.0.0.1";
-    if (req.localPort < 1 || req.localPort > 65535 || req.remotePort < 1 || req.remotePort > 65535) {
-      throw new Error("端口号必须在 1 到 65535 之间");
+    const remoteHost =
+      kind === "dynamic" ? "*" : (req.remoteHost || "").trim() || "127.0.0.1";
+    const remotePort = kind === "dynamic" ? 0 : (req.remotePort ?? 0);
+
+    if (req.localPort < 1 || req.localPort > 65535) {
+      throw new Error("本地端口必须在 1 到 65535 之间");
     }
+    if (kind !== "dynamic" && (remotePort < 1 || remotePort > 65535)) {
+      throw new Error("远程端口必须在 1 到 65535 之间");
+    }
+
     for (const existing of this.tunnels.values()) {
+      if (existing.status !== "active") continue;
       if (
-        existing.status === "active" &&
+        kind !== "remote" &&
+        existing.kind !== "remote" &&
         existing.localHost === localHost &&
         existing.localPort === req.localPort
       ) {
         throw new Error(`本地端口 ${localHost}:${req.localPort} 已被占用`);
       }
+      if (
+        kind === "remote" &&
+        existing.kind === "remote" &&
+        existing.remoteHost === remoteHost &&
+        existing.remotePort === remotePort
+      ) {
+        throw new Error(`远端监听端口 ${remoteHost}:${remotePort} 已被占用`);
+      }
     }
+
+    const defaultName =
+      kind === "dynamic"
+        ? `SOCKS5 ${localHost}:${req.localPort}`
+        : kind === "remote"
+        ? `R:${remoteHost}:${remotePort} → ${localHost}:${req.localPort}`
+        : `${localHost}:${req.localPort} → ${remoteHost}:${remotePort}`;
+
     const id = `demo-tun-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const info: TunnelInfo = {
       id,
       sessionId: req.sessionId,
-      name: (req.name || "").trim() || `${localHost}:${req.localPort} → ${remoteHost}:${req.remotePort}`,
+      name: (req.name || "").trim() || defaultName,
+      kind,
       localHost,
       localPort: req.localPort,
       remoteHost,
-      remotePort: req.remotePort,
+      remotePort,
       activeConnections: 1,
       bytesTx: 1280,
       bytesRx: 4096,
@@ -788,6 +986,112 @@ scrape_configs:
       clearInterval(this.tunnelTicker);
       this.tunnelTicker = null;
     }
+  }
+
+  // SSH Key Manager demo simulation
+  private loadDemoKeys(): SshKeyInfo[] {
+    try {
+      const raw = localStorage.getItem(LS_DEMO_KEYS);
+      if (raw) return JSON.parse(raw) as SshKeyInfo[];
+    } catch {
+      // ignore
+    }
+    const seed: SshKeyInfo[] = [
+      {
+        id: "demo-key-default",
+        name: "id_ed25519",
+        path: "~/.ssh/id_ed25519",
+        publicKeyPath: "~/.ssh/id_ed25519.pub",
+        algorithm: "ssh-ed25519",
+        fingerprint: "SHA256:4kL8mQ9xV2nB7cR1pT5wZ8yJ3hF6dS0aG9eN2uK4vM",
+        publicKey:
+          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderDemoKeyForArcShell ops@workstation",
+        encrypted: false,
+        managed: false,
+        createdAt: 1732982400,
+      },
+    ];
+    try {
+      localStorage.setItem(LS_DEMO_KEYS, JSON.stringify(seed));
+    } catch {
+      // ignore
+    }
+    return seed;
+  }
+
+  private saveDemoKeys(keys: SshKeyInfo[]) {
+    try {
+      localStorage.setItem(LS_DEMO_KEYS, JSON.stringify(keys));
+    } catch {
+      // ignore
+    }
+  }
+
+  listSshKeys(): SshKeyInfo[] {
+    return this.loadDemoKeys();
+  }
+
+  generateSshKey(req: GenerateKeyRequest): SshKeyInfo {
+    const safeName = req.name.trim().replace(/[^a-zA-Z0-9._-]/g, "_") || `key_${Date.now()}`;
+    const keys = this.loadDemoKeys();
+    const baseDir = req.saveToSshDir ? "~/.ssh" : "arcshell://keys";
+    const path = `${baseDir}/${safeName}`;
+    const algoLabel =
+      req.algorithm === "ed25519"
+        ? "ssh-ed25519"
+        : req.algorithm === "rsa2048"
+        ? "ssh-rsa (2048)"
+        : "ssh-rsa (4096)";
+    const prefix = req.algorithm === "ed25519" ? "ssh-ed25519" : "ssh-rsa";
+    const keyBlob =
+      req.algorithm === "ed25519"
+        ? `AAAAC3NzaC1lZDI1NTE5AAAAI${randomBase64Token(36)}`
+        : `AAAAB3NzaC1yc2EAAAADAQABAAABAQ${randomBase64Token(64)}`;
+    const comment = (req.comment || "").trim() || "arcshell@user";
+
+    const info: SshKeyInfo = {
+      id: `demo-key-${Date.now().toString(36)}`,
+      name: safeName,
+      path,
+      publicKeyPath: `${path}.pub`,
+      algorithm: algoLabel,
+      fingerprint: `SHA256:${randomBase64Token(43).replace(/[+/]/g, "A")}`,
+      publicKey: `${prefix} ${keyBlob} ${comment}`,
+      encrypted: Boolean(req.passphrase),
+      managed: true,
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    this.saveDemoKeys([info, ...keys.filter((k) => k.path !== path)]);
+    return info;
+  }
+
+  deleteSshKey(path: string): void {
+    const keys = this.loadDemoKeys();
+    this.saveDemoKeys(keys.filter((k) => k.path !== path));
+  }
+
+  deploySshKey(publicKey: string): boolean {
+    const trimmed = publicKey.trim();
+    if (
+      !(
+        trimmed.startsWith("ssh-ed25519 ") ||
+        trimmed.startsWith("ssh-rsa ") ||
+        trimmed.startsWith("ecdsa-sha2-")
+      ) ||
+      trimmed.includes("\n") ||
+      trimmed.includes("\r")
+    ) {
+      throw new Error("公钥格式无效：仅支持单行 OpenSSH 公钥 (ssh-ed25519 / ssh-rsa / ecdsa-sha2-)");
+    }
+    const authFile = "/home/ops/.ssh/authorized_keys";
+    const cur = this.sftpReadText(authFile);
+    const lines = cur.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.includes(trimmed)) {
+      return false;
+    }
+    const next = cur.endsWith("\n") || cur === "" ? `${cur}${trimmed}\n` : `${cur}\n${trimmed}\n`;
+    this.sftpWriteText(authFile, next);
+    return true;
   }
 
   pollMetrics(sessionId: string): ServerMetrics {
@@ -868,6 +1172,14 @@ scrape_configs:
       ],
       processes: procs,
       tcpEstablished: 48 + (this.tick % 9),
+      listeningPorts: [
+        { protocol: "tcp", localAddr: "0.0.0.0", port: 22, process: "sshd", pid: 891 },
+        { protocol: "tcp", localAddr: "0.0.0.0", port: 80, process: "nginx", pid: 1142 },
+        { protocol: "tcp", localAddr: "0.0.0.0", port: 443, process: "nginx", pid: 1142 },
+        { protocol: "tcp", localAddr: "127.0.0.1", port: 5432, process: "postgres", pid: 1688 },
+        { protocol: "tcp", localAddr: "127.0.0.1", port: 6379, process: "redis", pid: 902 },
+        { protocol: "tcp", localAddr: "0.0.0.0", port: 8080, process: "api-gateway", pid: 2410 },
+      ],
     };
   }
 
@@ -905,6 +1217,36 @@ export const WEB_DEFAULT_HOSTS: HostPublicView[] = [
     notes: "内置交互式模拟服务器，无需真实凭证即可验收全部终端、SFTP与监控能力",
     createdAt: 1732982400,
     lastConnectedAt: null,
+    protocol: "ssh",
+    proxyUrl: null,
+    startupCommand: null,
+    termType: "xterm-256color",
+    autoTunnels: [],
+  },
+  {
+    id: "demo-telnet-template",
+    name: "Core Switch 01 (Telnet 演示)",
+    group: "Demo Cluster",
+    host: "10.0.4.25",
+    port: 23,
+    username: "admin",
+    authType: "password",
+    hasPassword: false,
+    privateKeyPath: null,
+    hasPrivateKeyPem: false,
+    hasPassphrase: false,
+    jumpHostId: null,
+    colorTag: "#F59E0B",
+    tags: ["demo", "telnet"],
+    keepaliveSec: 15,
+    notes: "演示原生 Telnet 客户端与设备交互体验",
+    createdAt: 1732982400,
+    lastConnectedAt: null,
+    protocol: "telnet",
+    proxyUrl: null,
+    startupCommand: null,
+    termType: "xterm-256color",
+    autoTunnels: [],
   },
 ];
 

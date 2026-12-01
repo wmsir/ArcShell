@@ -4,9 +4,12 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  Globe,
   HardDrive,
   MemoryStick,
   Network,
+  Radio,
+  ServerCog,
   Skull,
   Timer,
 } from "lucide-react";
@@ -95,6 +98,7 @@ export const TelemetryPanel: React.FC = () => {
     telemetryHistory,
     latestTelemetry,
     pushTelemetry,
+    sendCommandToScope,
   } = useAppStore();
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -105,6 +109,7 @@ export const TelemetryPanel: React.FC = () => {
   const isRemote = Boolean(activeSession && (kind === "ssh" || kind === "demo"));
 
   const [procFilter, setProcFilter] = useState("");
+  const [rightTab, setRightTab] = useState<"processes" | "ports">("processes");
   const inFlightRef = useRef(false);
 
   useEffect(() => {
@@ -249,7 +254,62 @@ export const TelemetryPanel: React.FC = () => {
 
       {/* Expandable Full Server Load Dashboard */}
       {telemetryExpanded && metrics && (
-        <div className="@container max-h-[290px] border-t border-[var(--border-hairline)] bg-[var(--bg-void)]/75 p-3 overflow-y-auto grid grid-cols-1 @3xl:grid-cols-3 gap-3 tabular-nums">
+        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-void)]/75">
+          {/* Quick Diagnostic Bar */}
+          <div className="px-3 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/70 flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              一键运维诊断
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  void sendCommandToScope(
+                    "du -sh /* 2>/dev/null | sort -hr | head -n 10",
+                    "pane",
+                    true
+                  );
+                  toast.success("已发送「大文件 Top10」排查指令");
+                }}
+                className="h-6 px-2 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[10.5px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+              >
+                <HardDrive className="w-3 h-3 text-[var(--sig-amber)]" />
+                <span>大文件 Top10</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void sendCommandToScope(
+                    "curl -I -s --max-time 5 https://api.arcshell.io || ping -c 2 1.1.1.1",
+                    "pane",
+                    true
+                  );
+                  toast.success("已发送「检查 DNS/外网」诊断指令");
+                }}
+                className="h-6 px-2 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[10.5px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+              >
+                <Globe className="w-3 h-3 text-[var(--accent)]" />
+                <span>检查 DNS/外网</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void sendCommandToScope(
+                    "systemctl list-units --type=service --state=running,failed --no-pager | head -n 25",
+                    "pane",
+                    true
+                  );
+                  toast.success("已发送「查看系统服务」指令");
+                }}
+                className="h-6 px-2 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[10.5px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+              >
+                <ServerCog className="w-3 h-3 text-[var(--sig-emerald)]" />
+                <span>查看系统服务</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="@container max-h-[270px] p-3 overflow-y-auto grid grid-cols-1 @3xl:grid-cols-3 gap-3 tabular-nums">
           {/* CPU + Per-core */}
           <div className="min-w-0 p-2.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-col justify-between space-y-2 overflow-hidden">
             <div className="flex items-center justify-between">
@@ -330,17 +390,39 @@ export const TelemetryPanel: React.FC = () => {
             </div>
           </div>
 
-          {/* Disks & Top Processes */}
+          {/* Disks & Top Processes / Listening Ports */}
           <div className="min-w-0 p-2.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-col min-h-0 space-y-2 overflow-hidden">
             <div className="flex items-center justify-between gap-2 min-w-0">
-              <span className="text-[11px] font-medium text-[var(--text-primary)] truncate">
-                挂载磁盘 &amp; Top 进程
-              </span>
+              <div className="flex items-center gap-1 rounded-[4px] bg-[var(--bg-void)] p-0.5 border border-[var(--border-hairline)] text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={() => setRightTab("processes")}
+                  className={`px-1.5 py-0.5 rounded-[3px] cursor-pointer ${
+                    rightTab === "processes"
+                      ? "bg-[var(--accent)] text-[#06101B] font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  Top 进程
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightTab("ports")}
+                  className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-1 cursor-pointer ${
+                    rightTab === "ports"
+                      ? "bg-[var(--sig-emerald)] text-[#06101B] font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Radio className="w-2.5 h-2.5" />
+                  <span>监听端口 ({metrics.listeningPorts?.length ?? 0})</span>
+                </button>
+              </div>
               <input
                 type="text"
                 value={procFilter}
                 onChange={(e) => setProcFilter(e.target.value)}
-                placeholder="筛选进程..."
+                placeholder={rightTab === "ports" ? "筛选端口/进程..." : "筛选进程..."}
                 className="w-24 shrink-0 h-5 px-1.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px] outline-none text-[var(--text-primary)]"
               />
             </div>
@@ -368,50 +450,84 @@ export const TelemetryPanel: React.FC = () => {
               ))}
             </div>
 
-            {/* Process table */}
+            {/* Process or Listening Ports Table */}
             <div className="flex-1 overflow-y-auto text-[11px] font-mono-code">
-              <table className="w-full text-left border-collapse">
-                <thead className="text-[10px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
-                  <tr>
-                    <th className="py-1 font-normal">PID</th>
-                    <th className="py-1 font-normal">CPU%</th>
-                    <th className="py-1 font-normal">MEM%</th>
-                    <th className="py-1 font-normal">CMD</th>
-                    <th className="py-1 font-normal text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-hairline)]/50">
-                  {metrics.processes
-                    .filter(
-                      (p) =>
-                        !procFilter ||
-                        p.command.toLowerCase().includes(procFilter.toLowerCase()) ||
-                        String(p.pid).includes(procFilter)
-                    )
-                    .slice(0, 8)
-                    .map((p) => (
-                      <tr key={p.pid} className="hover:bg-[var(--bg-hover)]">
-                        <td className="py-1 text-[var(--text-muted)]">{p.pid}</td>
-                        <td className="py-1 text-[#38BDF8]">{p.cpuPercent.toFixed(1)}</td>
-                        <td className="py-1 text-[#A78BFA]">{p.memPercent.toFixed(1)}</td>
-                        <td className="py-1 text-[var(--text-primary)] truncate max-w-[110px]">
-                          {p.command}
-                        </td>
-                        <td className="py-1 text-right">
-                          <button
-                            type="button"
-                            onClick={() => void handleKill(p.pid, p.command)}
-                            className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/20 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
-                            title={`结束进程 ${p.pid}`}
-                          >
-                            <Skull className="w-3 h-3" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
+              {rightTab === "ports" ? (
+                <table className="w-full text-left border-collapse">
+                  <thead className="text-[10px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
+                    <tr>
+                      <th className="py-1 font-normal">协议</th>
+                      <th className="py-1 font-normal">监听地址</th>
+                      <th className="py-1 font-normal">端口</th>
+                      <th className="py-1 font-normal">进程</th>
+                      <th className="py-1 font-normal text-right">PID</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]/50">
+                    {(metrics.listeningPorts ?? [])
+                      .filter(
+                        (lp) =>
+                          !procFilter ||
+                          String(lp.port).includes(procFilter) ||
+                          lp.process.toLowerCase().includes(procFilter.toLowerCase()) ||
+                          lp.localAddr.includes(procFilter)
+                      )
+                      .map((lp, idx) => (
+                        <tr key={`${lp.protocol}-${lp.localAddr}-${lp.port}-${idx}`} className="hover:bg-[var(--bg-hover)]">
+                          <td className="py-1 text-[var(--text-muted)] uppercase">{lp.protocol}</td>
+                          <td className="py-1 text-[var(--text-secondary)] truncate max-w-[90px]">{lp.localAddr}</td>
+                          <td className="py-1 text-[#38BDF8] font-semibold">{lp.port}</td>
+                          <td className="py-1 text-[var(--sig-emerald)] truncate max-w-[90px]">{lp.process}</td>
+                          <td className="py-1 text-right text-[var(--text-muted)]">{lp.pid ?? "-"}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="w-full text-left border-collapse">
+                  <thead className="text-[10px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
+                    <tr>
+                      <th className="py-1 font-normal">PID</th>
+                      <th className="py-1 font-normal">CPU%</th>
+                      <th className="py-1 font-normal">MEM%</th>
+                      <th className="py-1 font-normal">CMD</th>
+                      <th className="py-1 font-normal text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]/50">
+                    {metrics.processes
+                      .filter(
+                        (p) =>
+                          !procFilter ||
+                          p.command.toLowerCase().includes(procFilter.toLowerCase()) ||
+                          String(p.pid).includes(procFilter)
+                      )
+                      .slice(0, 8)
+                      .map((p) => (
+                        <tr key={p.pid} className="hover:bg-[var(--bg-hover)]">
+                          <td className="py-1 text-[var(--text-muted)]">{p.pid}</td>
+                          <td className="py-1 text-[#38BDF8]">{p.cpuPercent.toFixed(1)}</td>
+                          <td className="py-1 text-[#A78BFA]">{p.memPercent.toFixed(1)}</td>
+                          <td className="py-1 text-[var(--text-primary)] truncate max-w-[110px]">
+                            {p.command}
+                          </td>
+                          <td className="py-1 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void handleKill(p.pid, p.command)}
+                              className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/20 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
+                              title={`结束进程 ${p.pid}`}
+                            >
+                              <Skull className="w-3 h-3" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              )}
             </div>
+          </div>
           </div>
         </div>
       )}

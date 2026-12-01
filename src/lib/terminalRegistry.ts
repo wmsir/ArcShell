@@ -1,6 +1,8 @@
 import type { FitAddon } from "@xterm/addon-fit";
 import type { SearchAddon } from "@xterm/addon-search";
 import type { Terminal } from "@xterm/xterm";
+import type { HighlightRule } from "../types";
+import { applyAnsiHighlights } from "./highlightEngine";
 
 export interface TermRecord {
   term: Terminal;
@@ -14,6 +16,7 @@ export interface TermRecord {
   auditChunks: string[];
   auditBytes: number;
   decoder: TextDecoder;
+  highlightDecoder: TextDecoder;
 }
 
 export const termRegistry = new Map<string, TermRecord>();
@@ -40,12 +43,24 @@ export function decodeBase64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-export function writeToPaneTerminal(paneId: string, bytes: number[] | Uint8Array): void {
+export function writeToPaneTerminal(
+  paneId: string,
+  bytes: number[] | Uint8Array,
+  highlight?: { enabled: boolean; rules: HighlightRule[] }
+): void {
   const rec = termRegistry.get(paneId);
   if (!rec) return;
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (u8.length === 0) return;
-  rec.term.write(u8);
+
+  if (highlight?.enabled && highlight.rules.length > 0) {
+    const text = rec.highlightDecoder.decode(u8, { stream: true });
+    if (text) {
+      rec.term.write(applyAnsiHighlights(text, highlight.rules));
+    }
+  } else {
+    rec.term.write(u8);
+  }
 
   if (rec.recording) {
     const decoded = stripAnsi(rec.decoder.decode(u8, { stream: true }));

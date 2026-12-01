@@ -1,5 +1,5 @@
 use arcshell_core::models::{
-    AppSettings, CreateTunnelRequest, HostInput, QuickConnectRequest, Snippet,
+    AppSettings, CreateTunnelRequest, GenerateKeyRequest, HostInput, QuickConnectRequest, Snippet,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
@@ -155,6 +155,70 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                     .map_err(|e| e.to_string())?;
                 Ok(json!(list))
             }
+            "import_xshell_sessions" => {
+                let paths: Vec<String> = serde_json::from_value(args["paths"].clone())
+                    .map_err(|e| e.to_string())?;
+                let list = core
+                    .storage
+                    .import_xshell_sessions(paths)
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!(list))
+            }
+            "export_hosts_json" => {
+                let include_secrets = args["includeSecrets"].as_bool().unwrap_or(false);
+                let json = core
+                    .storage
+                    .export_hosts_json(include_secrets)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(json))
+            }
+            "import_hosts_json" => {
+                let json_str = args["jsonStr"].as_str().unwrap_or("");
+                let merge = args["merge"].as_bool().unwrap_or(true);
+                let list = core
+                    .storage
+                    .import_hosts_json(json_str, merge)
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!(list))
+            }
+            "list_ssh_keys" => {
+                let c = core.clone();
+                let keys = tokio::task::spawn_blocking(move || c.list_ssh_keys())
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!(keys))
+            }
+            "generate_ssh_key" => {
+                let req: GenerateKeyRequest = serde_json::from_value(args["req"].clone())
+                    .map_err(|e| e.to_string())?;
+                let c = core.clone();
+                let key = tokio::task::spawn_blocking(move || c.generate_ssh_key(req))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(json!(key))
+            }
+            "delete_ssh_key" => {
+                let path = args["path"].as_str().unwrap_or("").to_string();
+                let c = core.clone();
+                tokio::task::spawn_blocking(move || c.delete_ssh_key(&path))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(Value::Null)
+            }
+            "deploy_ssh_key" => {
+                let sid = args["sessionId"].as_str().unwrap_or("");
+                let pubkey = args["publicKey"].as_str().unwrap_or("");
+                core.deploy_ssh_key(sid, pubkey)
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(Value::Null)
+            }
             "list_snippets" => Ok(json!(core.storage.list_snippets().await)),
             "upsert_snippet" => {
                 let snippet: Snippet = serde_json::from_value(args["snippet"].clone())
@@ -239,7 +303,6 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                     push_event(&ev_ref, "host-key-verify", json!(evt));
                 });
                 let res = core
-                    .ssh
                     .connect_saved_host(host_id, Some(cb))
                     .await
                     .map_err(|e| format!("{e:#}"))?;
@@ -254,7 +317,6 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                     push_event(&ev_ref, "host-key-verify", json!(evt));
                 });
                 let res = core
-                    .ssh
                     .connect_config(&cfg, Some(cb))
                     .await
                     .map_err(|e| format!("{e:#}"))?;
@@ -312,8 +374,7 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                         json!({ "paneId": pane_id, "reason": reason }),
                     );
                 });
-                core.ssh
-                    .open_shell(&p.session_id, &p.pane_id, p.cols, p.rows, on_data, on_close)
+                core.open_shell(&p.session_id, &p.pane_id, p.cols, p.rows, on_data, on_close)
                     .await
                     .map_err(|e| e.to_string())?;
                 Ok(Value::Null)
@@ -321,8 +382,7 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
             "write_shell_pane" => {
                 let p: WriteShellArgs =
                     serde_json::from_value(args).map_err(|e| e.to_string())?;
-                core.ssh
-                    .write_shell(&p.pane_id, p.data.as_bytes())
+                core.write_shell(&p.pane_id, p.data.as_bytes())
                     .await
                     .map_err(|e| e.to_string())?;
                 Ok(Value::Null)
@@ -330,15 +390,14 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
             "resize_shell_pane" => {
                 let p: ResizeShellArgs =
                     serde_json::from_value(args).map_err(|e| e.to_string())?;
-                core.ssh
-                    .resize_shell(&p.pane_id, p.cols, p.rows)
+                core.resize_shell(&p.pane_id, p.cols, p.rows)
                     .await
                     .map_err(|e| e.to_string())?;
                 Ok(Value::Null)
             }
             "close_shell_pane" => {
                 let pid = args["paneId"].as_str().unwrap_or("");
-                core.ssh.close_shell(pid).await.map_err(|e| e.to_string())?;
+                core.close_shell(pid).await.map_err(|e| e.to_string())?;
                 Ok(Value::Null)
             }
             "poll_server_metrics" => {

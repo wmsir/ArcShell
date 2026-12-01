@@ -1,9 +1,13 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Command,
+  CopyPlus,
   Cpu,
+  Edit3,
   Minus,
   Plus,
+  Radio,
+  RotateCw,
   Search,
   Settings,
   Sparkles,
@@ -11,6 +15,7 @@ import {
   SunMoon,
   Terminal,
   X,
+  XCircle,
 } from "lucide-react";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
@@ -21,6 +26,13 @@ export const TitleBar: React.FC = () => {
     activeTabId,
     setActiveTab,
     closeTab,
+    duplicateTab,
+    renameTab,
+    closeOtherTabs,
+    closeTabsToRight,
+    closeAllTabs,
+    reconnectPane,
+    toggleBroadcastMode,
     openDemoSession,
     openLocalSession,
     openHostModal,
@@ -29,6 +41,20 @@ export const TitleBar: React.FC = () => {
     cycleUiTheme,
     settings,
   } = useAppStore();
+
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [tabMenu]);
+
+  const menuTab = tabMenu ? tabs.find((t) => t.id === tabMenu.tabId) : undefined;
+  const menuTabIndex = tabMenu ? tabs.findIndex((t) => t.id === tabMenu.tabId) : -1;
 
   return (
     <header
@@ -94,11 +120,17 @@ export const TitleBar: React.FC = () => {
       >
         {tabs.map((tab) => {
           const active = tab.id === activeTabId;
+          const isRenaming = renamingTabId === tab.id;
           return (
             <div
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`group relative h-[32px] max-w-[190px] min-w-[110px] px-2.5 rounded-t-[6px] flex items-center gap-1.5 text-[12px] cursor-pointer border-t border-x transition-colors shrink-0 ${
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setTabMenu({ x: e.clientX, y: e.clientY, tabId: tab.id });
+              }}
+              className={`group relative h-[32px] max-w-[200px] min-w-[110px] px-2.5 rounded-t-[6px] flex items-center gap-1.5 text-[12px] cursor-pointer border-t border-x transition-colors shrink-0 ${
                 active
                   ? "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-primary)] font-medium"
                   : "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
@@ -114,7 +146,35 @@ export const TitleBar: React.FC = () => {
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: tab.colorTag }}
               />
-              <span className="truncate flex-1">{tab.title}</span>
+              {isRenaming ? (
+                <input
+                  autoFocus
+                  type="text"
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      renameTab(tab.id, renameValue);
+                      setRenamingTabId(null);
+                    } else if (e.key === "Escape") {
+                      setRenamingTabId(null);
+                    }
+                  }}
+                  onBlur={() => {
+                    renameTab(tab.id, renameValue);
+                    setRenamingTabId(null);
+                  }}
+                  className="flex-1 min-w-0 h-5 px-1 rounded bg-[var(--bg-surface)] border border-[var(--accent)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                />
+              ) : (
+                <span className="truncate flex-1">{tab.title}</span>
+              )}
+              {tab.protocol === "telnet" && (
+                <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]">
+                  TEL
+                </span>
+              )}
               {tab.broadcastMode && (
                 <span
                   className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/20 text-[var(--sig-amber)]"
@@ -144,7 +204,7 @@ export const TitleBar: React.FC = () => {
             type="button"
             onClick={() => openHostModal(null)}
             className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-            title="新建 SSH 主机连接"
+            title="新建 SSH / Telnet 主机连接 (Alt+N)"
           >
             <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span className="hidden md:inline">新建主机</span>
@@ -160,7 +220,7 @@ export const TitleBar: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={openDemoSession}
+            onClick={() => openDemoSession()}
             className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 bg-[var(--sig-emerald)]/12 text-[var(--sig-emerald)] hover:bg-[var(--sig-emerald)]/22 border border-[var(--sig-emerald)]/30 transition-colors cursor-pointer"
             title="一键启动交互式演示服务器 (终端 + SFTP + 监控)"
           >
@@ -217,6 +277,80 @@ export const TitleBar: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Tab Right-Click Context Menu */}
+      {tabMenu && menuTab && (
+        <div
+          style={{
+            left: Math.min(tabMenu.x, window.innerWidth - 205),
+            top: Math.min(tabMenu.y, window.innerHeight - 250),
+          }}
+          className="fixed z-50 w-[195px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl text-[12px]"
+        >
+          <button
+            type="button"
+            onClick={() => void duplicateTab(menuTab.id)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <CopyPlus className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>复制会话 (Duplicate)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void reconnectPane(menuTab.id, menuTab.activePaneId)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <RotateCw className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+            <span>重新连接</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRenamingTabId(menuTab.id);
+              setRenameValue(menuTab.title);
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Edit3 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span>重命名标签</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleBroadcastMode(menuTab.id)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Radio className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
+            <span>{menuTab.broadcastMode ? "关闭全标签广播" : "切换全标签广播"}</span>
+          </button>
+          <div className="my-1 h-px bg-[var(--border-hairline)]" />
+          <button
+            type="button"
+            disabled={tabs.length <= 1}
+            onClick={() => void closeOtherTabs(menuTab.id)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[var(--text-secondary)] cursor-pointer text-left"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>关闭其他标签</span>
+          </button>
+          <button
+            type="button"
+            disabled={menuTabIndex < 0 || menuTabIndex >= tabs.length - 1}
+            onClick={() => void closeTabsToRight(menuTab.id)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] disabled:opacity-40 text-[var(--text-secondary)] cursor-pointer text-left"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>关闭右侧标签</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void closeAllTabs()}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer text-left"
+          >
+            <XCircle className="w-3.5 h-3.5" />
+            <span>关闭全部标签</span>
+          </button>
+        </div>
+      )}
 
       {/* Hidden icon reference to keep Cpu available if needed */}
       <span className="hidden">

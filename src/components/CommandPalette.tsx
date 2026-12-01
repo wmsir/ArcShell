@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Cable, Code2, Play, Search, Server, Sparkles, Terminal, X } from "lucide-react";
+import { Cable, Code2, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 
@@ -17,6 +17,9 @@ export const CommandPalette: React.FC = () => {
     splitActivePane,
     toggleTelemetry,
     setSidebarView,
+    setKeyManagerOpen,
+    togglePaneLock,
+    updateSettings,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
@@ -71,10 +74,48 @@ export const CommandPalette: React.FC = () => {
     list.push({
       id: "act-tunnels",
       kind: "View",
-      title: "打开 SSH 本地端口转发面板 (-L)",
-      subtitle: "管理 SSH 隧道映射、实时连接数与吞吐量",
+      title: "打开 SSH 隧道转发面板 (-L / -R / -D)",
+      subtitle: "管理本地转发、远程反向转发与 SOCKS5 动态代理",
       icon: <Cable className="w-4 h-4 text-[var(--accent)]" />,
       run: () => setSidebarView("tunnels"),
+    });
+    list.push({
+      id: "act-keys",
+      kind: "Security",
+      title: "打开用户密钥管理器 (Key Manager & ssh-copy-id)",
+      subtitle: "生成 Ed25519 / RSA 密钥对并一键部署公钥至服务器",
+      icon: <KeyRound className="w-4 h-4 text-[var(--sig-amber)]" />,
+      run: () => setKeyManagerOpen(true),
+    });
+    list.push({
+      id: "act-compose",
+      kind: "Xshell",
+      title: "切换命令行编排栏 (Alt+C)",
+      subtitle: "支持多行命令编排、历史搜索与全部会话广播",
+      icon: <Terminal className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => {
+        const cur = useAppStore.getState().settings.composeBarOpen;
+        void updateSettings({ composeBarOpen: !cur });
+      },
+    });
+    list.push({
+      id: "act-quickbar",
+      kind: "Xshell",
+      title: "切换快捷命令栏 (Alt+Q)",
+      subtitle: "顶部单行收藏命令速发栏",
+      icon: <Zap className="w-4 h-4 text-[var(--sig-amber)]" />,
+      run: () => {
+        const cur = useAppStore.getState().settings.quickCommandBarOpen;
+        void updateSettings({ quickCommandBarOpen: !cur });
+      },
+    });
+    list.push({
+      id: "act-lock",
+      kind: "Security",
+      title: "锁定 / 解锁当前终端窗格输入 (Alt+L)",
+      subtitle: "防止生产环境误敲键盘或误粘贴",
+      icon: <Lock className="w-4 h-4 text-[var(--sig-crimson)]" />,
+      run: () => togglePaneLock(),
     });
 
     for (const h of hosts) {
@@ -124,6 +165,9 @@ export const CommandPalette: React.FC = () => {
     splitActivePane,
     toggleTelemetry,
     setSidebarView,
+    setKeyManagerOpen,
+    togglePaneLock,
+    updateSettings,
   ]);
 
   if (!commandPaletteOpen) return null;

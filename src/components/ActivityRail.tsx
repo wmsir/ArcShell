@@ -5,6 +5,7 @@ import {
   Cable,
   Code2,
   FolderTree,
+  KeyRound,
   Radio,
   Server,
   TerminalSquare,
@@ -23,6 +24,8 @@ export const ActivityRail: React.FC = () => {
     activeTabId,
     toggleBroadcastMode,
     splitActivePane,
+    keyManagerOpen,
+    setKeyManagerOpen,
   } = useAppStore();
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -78,9 +81,16 @@ export const ActivityRail: React.FC = () => {
         )}
         {navBtn(
           sidebarView === "tunnels",
-          "SSH 端口转发隧道 (-L)",
+          "SSH 端口转发隧道 (-L / -R / -D)",
           <Cable className="w-[18px] h-[18px]" />,
           () => setSidebarView("tunnels")
+        )}
+        {navBtn(
+          keyManagerOpen,
+          "用户密钥管理 (生成 / ssh-copy-id 部署)",
+          <KeyRound className="w-[18px] h-[18px]" />,
+          () => setKeyManagerOpen(true),
+          "var(--sig-amber)"
         )}
 
         <div className="w-5 h-px bg-[var(--border-hairline)] my-1" />

@@ -1,8 +1,9 @@
-use crate::models::{CreateTunnelRequest, TunnelInfo, TunnelStatus};
-use crate::ssh::SshManager;
+use crate::models::{CreateTunnelRequest, TunnelInfo, TunnelKind, TunnelStatus};
+use crate::ssh::{RemoteForwardHandler, RemoteForwardTarget, SshManager};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use std::collections::HashMap;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ struct TunnelEntry {
     id: String,
     session_id: String,
     name: String,
+    kind: TunnelKind,
     local_host: String,
     local_port: u16,
     remote_host: String,
@@ -37,6 +39,7 @@ impl TunnelEntry {
             id: self.id.clone(),
             session_id: self.session_id.clone(),
             name: self.name.clone(),
+            kind: self.kind.clone(),
             local_host: self.local_host.clone(),
             local_port: self.local_port,
             remote_host: self.remote_host.clone(),
@@ -92,42 +95,48 @@ impl TunnelManager {
         req: CreateTunnelRequest,
         on_update: Option<TunnelUpdateCallback>,
     ) -> Result<TunnelInfo> {
-        let (local_host, local_port, remote_host, remote_port) = validate_tunnel_request(&req)?;
+        let validated = validate_tunnel_request(&req)?;
         let session = self.ssh.get_session(&req.session_id).await?;
-
-        {
-            let guard = self.tunnels.read().await;
-            for existing in guard.values() {
-                if existing.local_host == local_host && existing.local_port == local_port {
-                    return Err(anyhow!(
-                        "local endpoint {local_host}:{local_port} is already forwarded"
-                    ));
-                }
-            }
-        }
-
-        let listener = TcpListener::bind((local_host.as_str(), local_port))
-            .await
-            .with_context(|| format!("failed binding local port {local_host}:{local_port}"))?;
-
-        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let id = Uuid::new_v4().to_string();
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+
+        let default_name = match validated.kind {
+            TunnelKind::Local => format!(
+                "{}:{} -> {}:{}",
+                validated.local_host,
+                validated.local_port,
+                validated.remote_host,
+                validated.remote_port
+            ),
+            TunnelKind::Remote => format!(
+                "R {}:{} -> {}:{}",
+                validated.remote_host,
+                validated.remote_port,
+                validated.local_host,
+                validated.local_port
+            ),
+            TunnelKind::Dynamic => format!(
+                "SOCKS5 {}:{}",
+                validated.local_host, validated.local_port
+            ),
+        };
         let name = req
             .name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
-            .unwrap_or_else(|| format!("{local_host}:{local_port} -> {remote_host}:{remote_port}"));
+            .unwrap_or(default_name);
 
         let entry = Arc::new(TunnelEntry {
             id: id.clone(),
-            session_id: req.session_id,
+            session_id: req.session_id.clone(),
             name,
-            local_host,
-            local_port,
-            remote_host,
-            remote_port,
+            kind: validated.kind.clone(),
+            local_host: validated.local_host.clone(),
+            local_port: validated.local_port,
+            remote_host: validated.remote_host.clone(),
+            remote_port: validated.remote_port,
             created_at: Utc::now().timestamp(),
             active_connections: AtomicU32::new(0),
             bytes_tx: AtomicU64::new(0),
@@ -138,79 +147,245 @@ impl TunnelManager {
             on_update,
         });
 
-        self.tunnels.write().await.insert(id, entry.clone());
-        let info = entry.snapshot().await;
-        entry.emit().await;
-
-        let entry_loop = entry.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    biased;
-                    changed = shutdown_rx.changed() => {
-                        if changed.is_err() || *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                    accept_res = listener.accept() => {
-                        match accept_res {
-                            Ok((tcp_stream, peer_addr)) => {
-                                let _ = tcp_stream.set_nodelay(true);
-                                let conn_entry = entry_loop.clone();
-                                let conn_session = session.clone();
-                                let mut conn_shutdown = entry_loop.shutdown_tx.subscribe();
-                                conn_entry.active_connections.fetch_add(1, Ordering::Relaxed);
-                                conn_entry.emit().await;
-
-                                tokio::spawn(async move {
-                                    let channel_res = {
-                                        let guard = conn_session.handle.lock().await;
-                                        guard
-                                            .channel_open_direct_tcpip(
-                                                &conn_entry.remote_host,
-                                                conn_entry.remote_port as u32,
-                                                &peer_addr.ip().to_string(),
-                                                peer_addr.port() as u32,
-                                            )
-                                            .await
-                                    };
-
-                                    match channel_res {
-                                        Ok(channel) => {
-                                            let ssh_stream = channel.into_stream();
-                                            relay_bidirectional(
-                                                tcp_stream,
-                                                ssh_stream,
-                                                &conn_entry,
-                                                &mut conn_shutdown,
-                                            )
-                                            .await;
-                                        }
-                                        Err(e) => {
-                                            *conn_entry.error.write().await = Some(format!(
-                                                "direct-tcpip failed to {}:{}: {e}",
-                                                conn_entry.remote_host, conn_entry.remote_port
-                                            ));
-                                        }
-                                    }
-
-                                    conn_entry.active_connections.fetch_sub(1, Ordering::Relaxed);
-                                    conn_entry.emit().await;
-                                });
-                            }
-                            Err(e) => {
-                                *entry_loop.status.write().await = TunnelStatus::Error;
-                                *entry_loop.error.write().await = Some(format!("accept failed: {e}"));
-                                entry_loop.emit().await;
-                                break;
-                            }
+        match validated.kind {
+            TunnelKind::Local | TunnelKind::Dynamic => {
+                {
+                    let guard = self.tunnels.read().await;
+                    for existing in guard.values() {
+                        if matches!(existing.kind, TunnelKind::Local | TunnelKind::Dynamic)
+                            && existing.local_host == validated.local_host
+                            && existing.local_port == validated.local_port
+                        {
+                            return Err(anyhow!(
+                                "local endpoint {}:{} is already forwarded",
+                                validated.local_host,
+                                validated.local_port
+                            ));
                         }
                     }
                 }
-            }
-        });
 
-        Ok(info)
+                let listener =
+                    TcpListener::bind((validated.local_host.as_str(), validated.local_port))
+                        .await
+                        .with_context(|| {
+                            format!(
+                                "failed binding local port {}:{}",
+                                validated.local_host, validated.local_port
+                            )
+                        })?;
+
+                self.tunnels.write().await.insert(id, entry.clone());
+                let info = entry.snapshot().await;
+                entry.emit().await;
+
+                let entry_loop = entry.clone();
+                let is_dynamic = validated.kind == TunnelKind::Dynamic;
+                tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            biased;
+                            changed = shutdown_rx.changed() => {
+                                if changed.is_err() || *shutdown_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            accept_res = listener.accept() => {
+                                match accept_res {
+                                    Ok((mut tcp_stream, peer_addr)) => {
+                                        let _ = tcp_stream.set_nodelay(true);
+                                        let conn_entry = entry_loop.clone();
+                                        let conn_session = session.clone();
+                                        let mut conn_shutdown = entry_loop.shutdown_tx.subscribe();
+                                        conn_entry.active_connections.fetch_add(1, Ordering::Relaxed);
+                                        conn_entry.emit().await;
+
+                                        tokio::spawn(async move {
+                                            if is_dynamic {
+                                                let hs = tokio::time::timeout(
+                                                    Duration::from_secs(10),
+                                                    socks5_handshake(&mut tcp_stream),
+                                                )
+                                                .await;
+                                                match hs {
+                                                    Ok(Ok((target_host, target_port))) => {
+                                                        let channel_res = {
+                                                            let guard = conn_session.handle.lock().await;
+                                                            guard
+                                                                .channel_open_direct_tcpip(
+                                                                    &target_host,
+                                                                    target_port as u32,
+                                                                    &peer_addr.ip().to_string(),
+                                                                    peer_addr.port() as u32,
+                                                                )
+                                                                .await
+                                                        };
+                                                        match channel_res {
+                                                            Ok(channel) => {
+                                                                let reply = [0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0];
+                                                                if tcp_stream.write_all(&reply).await.is_ok() {
+                                                                    relay_bidirectional(
+                                                                        tcp_stream,
+                                                                        channel.into_stream(),
+                                                                        &conn_entry,
+                                                                        &mut conn_shutdown,
+                                                                    )
+                                                                    .await;
+                                                                }
+                                                            }
+                                                            Err(e) => {
+                                                                let _ = tcp_stream
+                                                                    .write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                                                                    .await;
+                                                                *conn_entry.error.write().await = Some(format!(
+                                                                    "SOCKS5 direct-tcpip failed to {target_host}:{target_port}: {e}"
+                                                                ));
+                                                            }
+                                                        }
+                                                    }
+                                                    Ok(Err(e)) => {
+                                                        *conn_entry.error.write().await =
+                                                            Some(format!("SOCKS5 handshake failed: {e}"));
+                                                    }
+                                                    Err(_) => {
+                                                        *conn_entry.error.write().await =
+                                                            Some("SOCKS5 handshake timed out".to_string());
+                                                    }
+                                                }
+                                            } else {
+                                                let channel_res = {
+                                                    let guard = conn_session.handle.lock().await;
+                                                    guard
+                                                        .channel_open_direct_tcpip(
+                                                            &conn_entry.remote_host,
+                                                            conn_entry.remote_port as u32,
+                                                            &peer_addr.ip().to_string(),
+                                                            peer_addr.port() as u32,
+                                                        )
+                                                        .await
+                                                };
+                                                match channel_res {
+                                                    Ok(channel) => {
+                                                        relay_bidirectional(
+                                                            tcp_stream,
+                                                            channel.into_stream(),
+                                                            &conn_entry,
+                                                            &mut conn_shutdown,
+                                                        )
+                                                        .await;
+                                                    }
+                                                    Err(e) => {
+                                                        *conn_entry.error.write().await = Some(format!(
+                                                            "direct-tcpip failed to {}:{}: {e}",
+                                                            conn_entry.remote_host, conn_entry.remote_port
+                                                        ));
+                                                    }
+                                                }
+                                            }
+
+                                            conn_entry.active_connections.fetch_sub(1, Ordering::Relaxed);
+                                            conn_entry.emit().await;
+                                        });
+                                    }
+                                    Err(e) => {
+                                        *entry_loop.status.write().await = TunnelStatus::Error;
+                                        *entry_loop.error.write().await = Some(format!("accept failed: {e}"));
+                                        entry_loop.emit().await;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+
+                Ok(info)
+            }
+            TunnelKind::Remote => {
+                let bind_key = (validated.remote_host.clone(), validated.remote_port);
+                {
+                    let rf = session.remote_forwards.read().await;
+                    if rf.contains_key(&bind_key) {
+                        return Err(anyhow!(
+                            "remote endpoint {}:{} is already forwarded on this session",
+                            validated.remote_host,
+                            validated.remote_port
+                        ));
+                    }
+                }
+
+                let entry_cb = entry.clone();
+                let on_channel: RemoteForwardHandler = Arc::new(move |channel| {
+                    let conn_entry = entry_cb.clone();
+                    let mut conn_shutdown = entry_cb.shutdown_tx.subscribe();
+                    tokio::spawn(async move {
+                        conn_entry.active_connections.fetch_add(1, Ordering::Relaxed);
+                        conn_entry.emit().await;
+
+                        match TcpStream::connect((
+                            conn_entry.local_host.as_str(),
+                            conn_entry.local_port,
+                        ))
+                        .await
+                        {
+                            Ok(tcp_stream) => {
+                                let _ = tcp_stream.set_nodelay(true);
+                                relay_bidirectional(
+                                    tcp_stream,
+                                    channel.into_stream(),
+                                    &conn_entry,
+                                    &mut conn_shutdown,
+                                )
+                                .await;
+                            }
+                            Err(e) => {
+                                *conn_entry.error.write().await = Some(format!(
+                                    "remote forward target {}:{} unreachable: {e}",
+                                    conn_entry.local_host, conn_entry.local_port
+                                ));
+                            }
+                        }
+
+                        conn_entry.active_connections.fetch_sub(1, Ordering::Relaxed);
+                        conn_entry.emit().await;
+                    });
+                });
+
+                {
+                    let mut rf = session.remote_forwards.write().await;
+                    rf.insert(
+                        bind_key.clone(),
+                        RemoteForwardTarget {
+                            tunnel_id: id.clone(),
+                            bind_addr: validated.remote_host.clone(),
+                            remote_port: validated.remote_port,
+                            on_channel,
+                        },
+                    );
+                }
+
+                let fwd_res = {
+                    let guard = session.handle.lock().await;
+                    guard
+                        .tcpip_forward(&validated.remote_host, validated.remote_port as u32)
+                        .await
+                };
+
+                if let Err(e) = fwd_res {
+                    session.remote_forwards.write().await.remove(&bind_key);
+                    return Err(anyhow!(
+                        "remote tcpip-forward failed on {}:{}: {e}",
+                        validated.remote_host,
+                        validated.remote_port
+                    ));
+                }
+
+                self.tunnels.write().await.insert(id, entry.clone());
+                let info = entry.snapshot().await;
+                entry.emit().await;
+                Ok(info)
+            }
+        }
     }
 
     pub async fn stop_tunnel(&self, tunnel_id: &str) -> Result<()> {
@@ -220,6 +395,19 @@ impl TunnelManager {
             .await
             .remove(tunnel_id)
             .ok_or_else(|| anyhow!("tunnel not found: {tunnel_id}"))?;
+        if entry.kind == TunnelKind::Remote {
+            if let Ok(session) = self.ssh.get_session(&entry.session_id).await {
+                session
+                    .remote_forwards
+                    .write()
+                    .await
+                    .remove(&(entry.remote_host.clone(), entry.remote_port));
+                let handle = session.handle.lock().await;
+                let _ = handle
+                    .cancel_tcpip_forward(&entry.remote_host, entry.remote_port as u32)
+                    .await;
+            }
+        }
         *entry.status.write().await = TunnelStatus::Stopped;
         let _ = entry.shutdown_tx.send(true);
         entry.emit().await;
@@ -236,12 +424,113 @@ impl TunnelManager {
                 .collect();
             ids.into_iter().filter_map(|id| guard.remove(&id)).collect()
         };
+        let session_opt = self.ssh.get_session(session_id).await.ok();
         for entry in removed {
+            if entry.kind == TunnelKind::Remote {
+                if let Some(session) = &session_opt {
+                    session
+                        .remote_forwards
+                        .write()
+                        .await
+                        .remove(&(entry.remote_host.clone(), entry.remote_port));
+                    let handle = session.handle.lock().await;
+                    let _ = handle
+                        .cancel_tcpip_forward(&entry.remote_host, entry.remote_port as u32)
+                        .await;
+                }
+            }
             *entry.status.write().await = TunnelStatus::Stopped;
             let _ = entry.shutdown_tx.send(true);
             entry.emit().await;
         }
     }
+}
+
+pub async fn socks5_handshake<S>(stream: &mut S) -> Result<(String, u16)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut hdr = [0u8; 2];
+    stream.read_exact(&mut hdr).await?;
+    if hdr[0] != 0x05 {
+        return Err(anyhow!("invalid SOCKS version {}", hdr[0]));
+    }
+    let nmethods = hdr[1] as usize;
+    if nmethods == 0 {
+        let _ = stream.write_all(&[0x05, 0xFF]).await;
+        return Err(anyhow!("SOCKS5 client offered zero auth methods"));
+    }
+    let mut methods = vec![0u8; nmethods];
+    stream.read_exact(&mut methods).await?;
+    if !methods.contains(&0x00) {
+        let _ = stream.write_all(&[0x05, 0xFF]).await;
+        return Err(anyhow!("SOCKS5 client does not support No-Auth (0x00)"));
+    }
+    stream.write_all(&[0x05, 0x00]).await?;
+
+    let mut req_hdr = [0u8; 4];
+    stream.read_exact(&mut req_hdr).await?;
+    if req_hdr[0] != 0x05 {
+        return Err(anyhow!("invalid SOCKS5 request version {}", req_hdr[0]));
+    }
+    if req_hdr[1] != 0x01 {
+        let _ = stream
+            .write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+            .await;
+        return Err(anyhow!("unsupported SOCKS5 command {}", req_hdr[1]));
+    }
+
+    let target_host = match req_hdr[3] {
+        0x01 => {
+            let mut ip = [0u8; 4];
+            stream.read_exact(&mut ip).await?;
+            Ipv4Addr::from(ip).to_string()
+        }
+        0x03 => {
+            let mut len_buf = [0u8; 1];
+            stream.read_exact(&mut len_buf).await?;
+            let len = len_buf[0] as usize;
+            if len == 0 {
+                let _ = stream
+                    .write_all(&[0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                    .await;
+                return Err(anyhow!("empty SOCKS5 domain"));
+            }
+            let mut domain = vec![0u8; len];
+            stream.read_exact(&mut domain).await?;
+            let host = String::from_utf8(domain).context("non-UTF8 SOCKS5 domain")?;
+            if !is_valid_host_token(&host) {
+                let _ = stream
+                    .write_all(&[0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                    .await;
+                return Err(anyhow!("invalid SOCKS5 domain '{host}'"));
+            }
+            host
+        }
+        0x04 => {
+            let mut ip = [0u8; 16];
+            stream.read_exact(&mut ip).await?;
+            Ipv6Addr::from(ip).to_string()
+        }
+        atyp => {
+            let _ = stream
+                .write_all(&[0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await;
+            return Err(anyhow!("unsupported SOCKS5 ATYP {atyp}"));
+        }
+    };
+
+    let mut port_buf = [0u8; 2];
+    stream.read_exact(&mut port_buf).await?;
+    let target_port = u16::from_be_bytes(port_buf);
+    if target_port == 0 {
+        let _ = stream
+            .write_all(&[0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+            .await;
+        return Err(anyhow!("SOCKS5 target port cannot be 0"));
+    }
+
+    Ok((target_host, target_port))
 }
 
 async fn relay_bidirectional<S>(
@@ -324,7 +613,16 @@ async fn relay_bidirectional<S>(
     tokio::join!(up, down);
 }
 
-pub fn validate_tunnel_request(req: &CreateTunnelRequest) -> Result<(String, u16, String, u16)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedTunnel {
+    pub kind: TunnelKind,
+    pub local_host: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+}
+
+pub fn validate_tunnel_request(req: &CreateTunnelRequest) -> Result<ValidatedTunnel> {
     if req.session_id.trim().is_empty() {
         return Err(anyhow!("sessionId cannot be empty"));
     }
@@ -339,14 +637,52 @@ pub fn validate_tunnel_request(req: &CreateTunnelRequest) -> Result<(String, u16
     if req.local_port == 0 {
         return Err(anyhow!("localPort must be between 1 and 65535"));
     }
-    let remote_host = req.remote_host.trim().to_string();
-    if remote_host.is_empty() || !is_valid_host_token(&remote_host) {
-        return Err(anyhow!("invalid remoteHost: '{remote_host}'"));
+
+    match req.kind {
+        TunnelKind::Local => {
+            let remote_host = req.remote_host.trim().to_string();
+            if remote_host.is_empty() || !is_valid_host_token(&remote_host) {
+                return Err(anyhow!("invalid remoteHost: '{remote_host}'"));
+            }
+            if req.remote_port == 0 {
+                return Err(anyhow!("remotePort must be between 1 and 65535"));
+            }
+            Ok(ValidatedTunnel {
+                kind: TunnelKind::Local,
+                local_host,
+                local_port: req.local_port,
+                remote_host,
+                remote_port: req.remote_port,
+            })
+        }
+        TunnelKind::Remote => {
+            let remote_host = if req.remote_host.trim().is_empty() {
+                "127.0.0.1".to_string()
+            } else {
+                req.remote_host.trim().to_string()
+            };
+            if !is_valid_host_token(&remote_host) {
+                return Err(anyhow!("invalid remoteHost: '{remote_host}'"));
+            }
+            if req.remote_port == 0 {
+                return Err(anyhow!("remotePort must be between 1 and 65535"));
+            }
+            Ok(ValidatedTunnel {
+                kind: TunnelKind::Remote,
+                local_host,
+                local_port: req.local_port,
+                remote_host,
+                remote_port: req.remote_port,
+            })
+        }
+        TunnelKind::Dynamic => Ok(ValidatedTunnel {
+            kind: TunnelKind::Dynamic,
+            local_host,
+            local_port: req.local_port,
+            remote_host: "SOCKS5".to_string(),
+            remote_port: 0,
+        }),
     }
-    if req.remote_port == 0 {
-        return Err(anyhow!("remotePort must be between 1 and 65535"));
-    }
-    Ok((local_host, req.local_port, remote_host, req.remote_port))
 }
 
 fn is_valid_host_token(host: &str) -> bool {
@@ -361,43 +697,134 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_tunnel_requests() {
-        let valid = CreateTunnelRequest {
+    fn validates_local_remote_and_dynamic_tunnel_requests() {
+        let valid_local = CreateTunnelRequest {
             session_id: "sess-1".into(),
             name: None,
+            kind: TunnelKind::Local,
             local_host: "".into(),
             local_port: 15432,
             remote_host: "127.0.0.1".into(),
             remote_port: 5432,
         };
-        let (lh, lp, rh, rp) = validate_tunnel_request(&valid).unwrap();
-        assert_eq!(lh, "127.0.0.1");
-        assert_eq!(lp, 15432);
-        assert_eq!(rh, "127.0.0.1");
-        assert_eq!(rp, 5432);
+        let v = validate_tunnel_request(&valid_local).unwrap();
+        assert_eq!(v.kind, TunnelKind::Local);
+        assert_eq!(v.local_host, "127.0.0.1");
+        assert_eq!(v.local_port, 15432);
+        assert_eq!(v.remote_host, "127.0.0.1");
+        assert_eq!(v.remote_port, 5432);
+
+        let valid_remote = CreateTunnelRequest {
+            kind: TunnelKind::Remote,
+            remote_host: "".into(),
+            ..valid_local.clone()
+        };
+        let vr = validate_tunnel_request(&valid_remote).unwrap();
+        assert_eq!(vr.kind, TunnelKind::Remote);
+        assert_eq!(vr.remote_host, "127.0.0.1");
+
+        let valid_dyn = CreateTunnelRequest {
+            kind: TunnelKind::Dynamic,
+            local_port: 1080,
+            remote_host: "".into(),
+            remote_port: 0,
+            ..valid_local.clone()
+        };
+        let vd = validate_tunnel_request(&valid_dyn).unwrap();
+        assert_eq!(vd.kind, TunnelKind::Dynamic);
+        assert_eq!(vd.local_port, 1080);
 
         let zero_local_port = CreateTunnelRequest {
             local_port: 0,
-            ..valid.clone()
+            ..valid_local.clone()
         };
         assert!(validate_tunnel_request(&zero_local_port).is_err());
 
         let zero_remote_port = CreateTunnelRequest {
             remote_port: 0,
-            ..valid.clone()
+            ..valid_local.clone()
         };
         assert!(validate_tunnel_request(&zero_remote_port).is_err());
 
         let empty_remote = CreateTunnelRequest {
             remote_host: "   ".into(),
-            ..valid.clone()
+            ..valid_local.clone()
         };
         assert!(validate_tunnel_request(&empty_remote).is_err());
 
         let bad_local = CreateTunnelRequest {
             local_host: "127.0.0.1 /bad".into(),
-            ..valid
+            ..valid_local
         };
         assert!(validate_tunnel_request(&bad_local).is_err());
+    }
+
+    #[tokio::test]
+    async fn socks5_handshake_parses_ipv4_domain_ipv6_and_rejects_bad_requests() {
+        // 1. IPv4 CONNECT 93.184.216.34:443
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let srv = tokio::spawn(async move { socks5_handshake(&mut server).await });
+        client.write_all(&[0x05, 0x01, 0x00]).await.unwrap();
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [0x05, 0x00]);
+        client
+            .write_all(&[0x05, 0x01, 0x00, 0x01, 93, 184, 216, 34, 0x01, 0xBB])
+            .await
+            .unwrap();
+        let (host, port) = srv.await.unwrap().unwrap();
+        assert_eq!(host, "93.184.216.34");
+        assert_eq!(port, 443);
+
+        // 2. Domain CONNECT example.com:80
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let srv = tokio::spawn(async move { socks5_handshake(&mut server).await });
+        client.write_all(&[0x05, 0x02, 0x02, 0x00]).await.unwrap();
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [0x05, 0x00]);
+        let domain = b"example.com";
+        let mut req = vec![0x05, 0x01, 0x00, 0x03, domain.len() as u8];
+        req.extend_from_slice(domain);
+        req.extend_from_slice(&80u16.to_be_bytes());
+        client.write_all(&req).await.unwrap();
+        let (host, port) = srv.await.unwrap().unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 80);
+
+        // 3. IPv6 CONNECT [::1]:8080
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let srv = tokio::spawn(async move { socks5_handshake(&mut server).await });
+        client.write_all(&[0x05, 0x01, 0x00]).await.unwrap();
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).await.unwrap();
+        let mut req = vec![0x05, 0x01, 0x00, 0x04];
+        req.extend_from_slice(&Ipv6Addr::LOCALHOST.octets());
+        req.extend_from_slice(&8080u16.to_be_bytes());
+        client.write_all(&req).await.unwrap();
+        let (host, port) = srv.await.unwrap().unwrap();
+        assert_eq!(host, "::1");
+        assert_eq!(port, 8080);
+
+        // 4. Rejects non-CONNECT (UDP ASSOCIATE 0x03)
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let srv = tokio::spawn(async move { socks5_handshake(&mut server).await });
+        client.write_all(&[0x05, 0x01, 0x00]).await.unwrap();
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).await.unwrap();
+        client
+            .write_all(&[0x05, 0x03, 0x00, 0x01, 127, 0, 0, 1, 0, 53])
+            .await
+            .unwrap();
+        assert!(srv.await.unwrap().is_err());
+
+        // 5. Rejects no-auth absent
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let srv = tokio::spawn(async move { socks5_handshake(&mut server).await });
+        client.write_all(&[0x05, 0x01, 0x02]).await.unwrap();
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [0x05, 0xFF]);
+        assert!(srv.await.unwrap().is_err());
     }
 }

@@ -1,7 +1,10 @@
 use crate::models::{AuthType, ConnectResult, ExecResult, HostConfig, HostKeyPromptEvent};
 use crate::storage::StorageManager;
 use anyhow::{anyhow, Context, Result};
-use base64::{engine::general_purpose::STANDARD_NO_PAD as B64_NOPAD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD as B64_STD, STANDARD_NO_PAD as B64_NOPAD},
+    Engine,
+};
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::{decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate};
 use russh::{ChannelMsg, ChannelWriteHalf, Disconnect};
@@ -9,9 +12,13 @@ use russh_sftp::client::SftpSession;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::sync::{oneshot, Mutex, RwLock};
 use uuid::Uuid;
 use zeroize::Zeroize;
@@ -22,6 +29,43 @@ const TERMINAL_COALESCE_MS: u64 = 12;
 pub type TerminalDataCallback = Arc<dyn Fn(String, Vec<u8>) + Send + Sync>;
 pub type TerminalCloseCallback = Arc<dyn Fn(String, Option<String>) + Send + Sync>;
 pub type HostKeyPromptCallback = Arc<dyn Fn(HostKeyPromptEvent) + Send + Sync>;
+pub type RemoteForwardHandler = Arc<dyn Fn(russh::Channel<Msg>) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct RemoteForwardTarget {
+    pub tunnel_id: String,
+    pub bind_addr: String,
+    pub remote_port: u16,
+    pub on_channel: RemoteForwardHandler,
+}
+
+pub type RemoteForwardRegistry = Arc<RwLock<HashMap<(String, u16), RemoteForwardTarget>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProxyKind {
+    HttpConnect,
+    Socks5,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyConfig {
+    pub kind: ProxyKind,
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+impl Drop for ProxyConfig {
+    fn drop(&mut self) {
+        if let Some(u) = self.username.as_mut() {
+            u.zeroize();
+        }
+        if let Some(p) = self.password.as_mut() {
+            p.zeroize();
+        }
+    }
+}
 
 pub struct SshSessionState {
     pub session_id: String,
@@ -29,10 +73,14 @@ pub struct SshSessionState {
     pub host_addr: String,
     pub port: u16,
     pub username: String,
+    pub term_type: String,
+    pub startup_command: Option<String>,
+    pub startup_sent: AtomicBool,
     pub handle: Arc<Mutex<client::Handle<ClientHandler>>>,
     pub _jump_handles: Vec<client::Handle<ClientHandler>>,
     pub sftp: Arc<Mutex<Option<Arc<SftpSession>>>>,
     pub home_dir: Mutex<Option<String>>,
+    pub remote_forwards: RemoteForwardRegistry,
 }
 
 struct ShellPaneHandle {
@@ -46,6 +94,7 @@ pub struct ClientHandler {
     storage: Arc<StorageManager>,
     pending_prompts: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
     on_host_key_prompt: Option<HostKeyPromptCallback>,
+    remote_forwards: RemoteForwardRegistry,
 }
 
 impl client::Handler for ClientHandler {
@@ -130,6 +179,38 @@ impl client::Handler for ClientHandler {
 
         Ok(false)
     }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: russh::client::ChannelOpenHandle,
+        _session: &mut russh::client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        let port = u16::try_from(connected_port).unwrap_or(0);
+        let target = {
+            let guard = self.remote_forwards.read().await;
+            guard
+                .get(&(connected_address.to_string(), port))
+                .or_else(|| guard.get(&("0.0.0.0".to_string(), port)))
+                .or_else(|| guard.get(&(String::new(), port)))
+                .or_else(|| guard.iter().find(|((_, p), _)| *p == port).map(|(_, v)| v))
+                .cloned()
+        };
+        let Some(target) = target else {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+
+        reply.accept().await;
+        (target.on_channel)(channel);
+        Ok(())
+    }
 }
 
 pub struct SshManager {
@@ -175,10 +256,30 @@ impl SshManager {
         host: &HostConfig,
         on_host_key_prompt: Option<HostKeyPromptCallback>,
     ) -> Result<ConnectResult> {
+        let remote_forwards: RemoteForwardRegistry = Arc::new(RwLock::new(HashMap::new()));
         let mut chain_guard = Vec::new();
         let (handle, jump_handles) = self
-            .connect_recursive(host, on_host_key_prompt, &mut chain_guard)
+            .connect_recursive(
+                host,
+                on_host_key_prompt,
+                remote_forwards.clone(),
+                &mut chain_guard,
+            )
             .await?;
+
+        let term_type = host
+            .term_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("xterm-256color")
+            .to_string();
+        let startup_command = host
+            .startup_command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
 
         let session_id = Uuid::new_v4().to_string();
         let state = Arc::new(SshSessionState {
@@ -191,10 +292,14 @@ impl SshManager {
             host_addr: host.host.clone(),
             port: host.port,
             username: host.username.clone(),
+            term_type,
+            startup_command,
+            startup_sent: AtomicBool::new(false),
             handle: Arc::new(Mutex::new(handle)),
             _jump_handles: jump_handles,
             sftp: Arc::new(Mutex::new(None)),
             home_dir: Mutex::new(None),
+            remote_forwards,
         });
 
         self.sessions.write().await.insert(session_id.clone(), state.clone());
@@ -224,6 +329,7 @@ impl SshManager {
         &'a self,
         host: &'a HostConfig,
         on_host_key_prompt: Option<HostKeyPromptCallback>,
+        remote_forwards: RemoteForwardRegistry,
         visited: &'a mut Vec<String>,
     ) -> Pin<Box<dyn Future<Output = Result<(client::Handle<ClientHandler>, Vec<client::Handle<ClientHandler>>)>> + Send + 'a>>
     {
@@ -251,13 +357,16 @@ impl SshManager {
                 storage: self.storage.clone(),
                 pending_prompts: self.pending_prompts.clone(),
                 on_host_key_prompt: on_host_key_prompt.clone(),
+                remote_forwards,
             };
 
             let mut kept_jumps = Vec::new();
             let mut handle = if let Some(jump_id) = &host.jump_host_id {
                 let jump_cfg = self.storage.get_host_decrypted(jump_id).await?;
-                let (jump_handle, mut nested) =
-                    self.connect_recursive(&jump_cfg, on_host_key_prompt, visited).await?;
+                let jump_forwards = Arc::new(RwLock::new(HashMap::new()));
+                let (jump_handle, mut nested) = self
+                    .connect_recursive(&jump_cfg, on_host_key_prompt, jump_forwards, visited)
+                    .await?;
                 let tcp_chan = jump_handle
                     .channel_open_direct_tcpip(&host.host, host.port as u32, "127.0.0.1", 0)
                     .await
@@ -277,6 +386,14 @@ impl SshManager {
                 kept_jumps.append(&mut nested);
                 kept_jumps.push(jump_handle);
                 h
+            } else if let Some(proxy_url) = host.proxy_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let stream = connect_via_proxy(proxy_url, &host.host, host.port).await?;
+                tokio::time::timeout(
+                    Duration::from_secs(20),
+                    client::connect_stream(config, stream, handler),
+                )
+                .await
+                .map_err(|_| anyhow!("SSH handshake timed out via proxy"))??
             } else {
                 let addr = format!("{}:{}", host.host, host.port);
                 tokio::time::timeout(
@@ -301,6 +418,14 @@ impl SshManager {
             .ok_or_else(|| anyhow!("SSH session not found: {session_id}"))
     }
 
+    pub async fn has_session(&self, session_id: &str) -> bool {
+        self.sessions.read().await.contains_key(session_id)
+    }
+
+    pub async fn has_pane(&self, pane_id: &str) -> bool {
+        self.shells.read().await.contains_key(pane_id)
+    }
+
     pub async fn open_shell(
         &self,
         session_id: &str,
@@ -319,7 +444,7 @@ impl SshManager {
         channel
             .request_pty(
                 true,
-                "xterm-256color",
+                &session.term_type,
                 cols.max(20),
                 rows.max(5),
                 0,
@@ -336,9 +461,24 @@ impl SshManager {
             pane_id.to_string(),
             ShellPaneHandle {
                 session_id: session_id.to_string(),
-                writer,
+                writer: writer.clone(),
             },
         );
+
+        if let Some(cmd) = session.startup_command.clone() {
+            if !cmd.is_empty() && !session.startup_sent.swap(true, Ordering::SeqCst) {
+                let startup_writer = writer;
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    let payload = if cmd.ends_with('\n') {
+                        cmd
+                    } else {
+                        format!("{cmd}\n")
+                    };
+                    let _ = startup_writer.data(payload.as_bytes()).await;
+                });
+            }
+        }
 
         let pane_key = pane_id.to_string();
         let shells_ref = self.shells.clone();
@@ -485,16 +625,286 @@ impl SshManager {
         }
 
         if let Some(session) = self.sessions.write().await.remove(session_id) {
+            let forwards: Vec<RemoteForwardTarget> = {
+                let mut rf = session.remote_forwards.write().await;
+                rf.drain().map(|(_, v)| v).collect()
+            };
             if let Some(sftp) = session.sftp.lock().await.take() {
                 let _ = sftp.close().await;
             }
             let handle = session.handle.lock().await;
+            for target in forwards {
+                let _ = handle
+                    .cancel_tcpip_forward(&target.bind_addr, target.remote_port as u32)
+                    .await;
+            }
             let _ = handle
                 .disconnect(Disconnect::ByApplication, "Disconnected by user", "en")
                 .await;
         }
         Ok(())
     }
+}
+
+pub fn parse_proxy_url(raw: &str) -> Result<ProxyConfig> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("proxy URL cannot be empty"));
+    }
+    let (scheme, rest) = trimmed
+        .split_once("://")
+        .ok_or_else(|| anyhow!("proxy URL must include scheme (http:// or socks5://)"))?;
+    let kind = match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => ProxyKind::HttpConnect,
+        "socks5" | "socks5h" => ProxyKind::Socks5,
+        other => return Err(anyhow!("unsupported proxy scheme: {other}")),
+    };
+
+    let rest = rest.split('/').next().unwrap_or(rest).trim();
+    if rest.is_empty() {
+        return Err(anyhow!("proxy URL missing host:port"));
+    }
+
+    let (auth_part, host_port) = if let Some((auth, hp)) = rest.rsplit_once('@') {
+        (Some(auth), hp)
+    } else {
+        (None, rest)
+    };
+
+    let (username, password) = if let Some(auth) = auth_part {
+        if let Some((u, p)) = auth.split_once(':') {
+            (
+                Some(percent_decode(u)),
+                if p.is_empty() {
+                    None
+                } else {
+                    Some(percent_decode(p))
+                },
+            )
+        } else {
+            (Some(percent_decode(auth)), None)
+        }
+    } else {
+        (None, None)
+    };
+
+    let (host, port_str) = if host_port.starts_with('[') {
+        let end = host_port
+            .find(']')
+            .ok_or_else(|| anyhow!("invalid IPv6 proxy host in '{host_port}'"))?;
+        let h = &host_port[1..end];
+        let after = &host_port[end + 1..];
+        let p = after
+            .strip_prefix(':')
+            .ok_or_else(|| anyhow!("proxy URL missing port"))?;
+        (h.to_string(), p)
+    } else {
+        let (h, p) = host_port
+            .rsplit_once(':')
+            .ok_or_else(|| anyhow!("proxy URL missing port"))?;
+        (h.to_string(), p)
+    };
+
+    let host = host.trim().to_string();
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(anyhow!("invalid proxy host"));
+    }
+    let port: u16 = port_str
+        .trim()
+        .parse()
+        .map_err(|_| anyhow!("invalid proxy port '{port_str}'"))?;
+    if port == 0 {
+        return Err(anyhow!("proxy port must be between 1 and 65535"));
+    }
+
+    Ok(ProxyConfig {
+        kind,
+        host,
+        port,
+        username,
+        password,
+    })
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+pub(crate) async fn connect_via_proxy(
+    proxy_url: &str,
+    target_host: &str,
+    target_port: u16,
+) -> Result<TcpStream> {
+    if target_host.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
+        return Err(anyhow!("invalid target host"));
+    }
+    let proxy = parse_proxy_url(proxy_url)?;
+    let proxy_addr = format!("{}:{}", proxy.host, proxy.port);
+    let mut stream = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(&proxy_addr))
+        .await
+        .map_err(|_| anyhow!("proxy TCP connect timed out to {proxy_addr}"))?
+        .with_context(|| format!("failed connecting to proxy {proxy_addr}"))?;
+    let _ = stream.set_nodelay(true);
+
+    match proxy.kind {
+        ProxyKind::HttpConnect => {
+            let mut req = format!(
+                "CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n"
+            );
+            if let Some(user) = &proxy.username {
+                let mut creds = format!("{user}:{}", proxy.password.as_deref().unwrap_or(""));
+                let encoded = B64_STD.encode(creds.as_bytes());
+                creds.zeroize();
+                req.push_str(&format!("Proxy-Authorization: Basic {encoded}\r\n"));
+            }
+            req.push_str("\r\n");
+            stream.write_all(req.as_bytes()).await?;
+            req.zeroize();
+
+            let mut resp_buf = Vec::with_capacity(512);
+            let mut byte = [0u8; 1];
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let n = stream.read(&mut byte).await?;
+                    if n == 0 {
+                        return Err(anyhow!("proxy closed connection during HTTP CONNECT"));
+                    }
+                    resp_buf.push(byte[0]);
+                    if resp_buf.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                    if resp_buf.len() >= 8192 {
+                        return Err(anyhow!("proxy HTTP CONNECT response header too large"));
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|_| anyhow!("proxy HTTP CONNECT timed out"))??;
+
+            let resp_text = String::from_utf8_lossy(&resp_buf);
+            let status_line = resp_text.lines().next().unwrap_or("");
+            let code = status_line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(0);
+            if !(200..300).contains(&code) {
+                return Err(anyhow!("HTTP CONNECT proxy rejected tunnel: {status_line}"));
+            }
+        }
+        ProxyKind::Socks5 => {
+            let has_auth = proxy.username.is_some();
+            let greeting: Vec<u8> = if has_auth {
+                vec![0x05, 0x02, 0x00, 0x02]
+            } else {
+                vec![0x05, 0x01, 0x00]
+            };
+            stream.write_all(&greeting).await?;
+
+            let mut method_rep = [0u8; 2];
+            tokio::time::timeout(Duration::from_secs(15), stream.read_exact(&mut method_rep))
+                .await
+                .map_err(|_| anyhow!("SOCKS5 proxy handshake timed out"))??;
+            if method_rep[0] != 0x05 {
+                return Err(anyhow!("unexpected SOCKS5 version {}", method_rep[0]));
+            }
+            match method_rep[1] {
+                0x00 => {}
+                0x02 => {
+                    let user = proxy.username.as_deref().unwrap_or("").as_bytes();
+                    let pass = proxy.password.as_deref().unwrap_or("").as_bytes();
+                    if user.len() > 255 || pass.len() > 255 {
+                        return Err(anyhow!("SOCKS5 username/password exceeds 255 bytes"));
+                    }
+                    let mut auth_pkt = Vec::with_capacity(3 + user.len() + pass.len());
+                    auth_pkt.push(0x01);
+                    auth_pkt.push(user.len() as u8);
+                    auth_pkt.extend_from_slice(user);
+                    auth_pkt.push(pass.len() as u8);
+                    auth_pkt.extend_from_slice(pass);
+                    stream.write_all(&auth_pkt).await?;
+                    auth_pkt.zeroize();
+
+                    let mut auth_rep = [0u8; 2];
+                    stream.read_exact(&mut auth_rep).await?;
+                    if auth_rep[1] != 0x00 {
+                        return Err(anyhow!("SOCKS5 proxy authentication failed"));
+                    }
+                }
+                0xFF => return Err(anyhow!("SOCKS5 proxy rejected authentication methods")),
+                other => return Err(anyhow!("unsupported SOCKS5 auth method {other}")),
+            }
+
+            let mut connect_req = Vec::with_capacity(64);
+            connect_req.extend_from_slice(&[0x05, 0x01, 0x00]);
+            if let Ok(ip) = target_host.parse::<IpAddr>() {
+                match ip {
+                    IpAddr::V4(v4) => {
+                        connect_req.push(0x01);
+                        connect_req.extend_from_slice(&v4.octets());
+                    }
+                    IpAddr::V6(v6) => {
+                        connect_req.push(0x04);
+                        connect_req.extend_from_slice(&v6.octets());
+                    }
+                }
+            } else {
+                let host_bytes = target_host.as_bytes();
+                if host_bytes.is_empty() || host_bytes.len() > 255 {
+                    return Err(anyhow!("invalid target host length for SOCKS5"));
+                }
+                connect_req.push(0x03);
+                connect_req.push(host_bytes.len() as u8);
+                connect_req.extend_from_slice(host_bytes);
+            }
+            connect_req.extend_from_slice(&target_port.to_be_bytes());
+            stream.write_all(&connect_req).await?;
+
+            let mut rep_hdr = [0u8; 4];
+            tokio::time::timeout(Duration::from_secs(15), stream.read_exact(&mut rep_hdr))
+                .await
+                .map_err(|_| anyhow!("SOCKS5 connect reply timed out"))??;
+            if rep_hdr[0] != 0x05 || rep_hdr[1] != 0x00 {
+                return Err(anyhow!("SOCKS5 proxy connect failed with code {}", rep_hdr[1]));
+            }
+            match rep_hdr[3] {
+                0x01 => {
+                    let mut rest = [0u8; 6];
+                    stream.read_exact(&mut rest).await?;
+                }
+                0x03 => {
+                    let mut len_buf = [0u8; 1];
+                    stream.read_exact(&mut len_buf).await?;
+                    let mut rest = vec![0u8; len_buf[0] as usize + 2];
+                    stream.read_exact(&mut rest).await?;
+                }
+                0x04 => {
+                    let mut rest = [0u8; 18];
+                    stream.read_exact(&mut rest).await?;
+                }
+                other => return Err(anyhow!("invalid SOCKS5 reply ATYP {other}")),
+            }
+        }
+    }
+
+    Ok(stream)
 }
 
 async fn authenticate_handle(
@@ -596,6 +1006,7 @@ mod tests {
             storage: storage.clone(),
             pending_prompts: Arc::new(Mutex::new(HashMap::new())),
             on_host_key_prompt: None,
+            remote_forwards: Arc::new(RwLock::new(HashMap::new())),
         };
         assert!(!handler.check_server_key(&pub1).await.unwrap());
 
@@ -622,5 +1033,29 @@ mod tests {
         assert!(!handler.check_server_key(&pub2).await.unwrap());
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn parses_http_and_socks5_proxy_urls() {
+        let http = parse_proxy_url("http://127.0.0.1:7890").unwrap();
+        assert_eq!(http.kind, ProxyKind::HttpConnect);
+        assert_eq!(http.host, "127.0.0.1");
+        assert_eq!(http.port, 7890);
+        assert!(http.username.is_none());
+
+        let socks = parse_proxy_url("socks5h://alice:s%40cret@proxy.internal:1080/").unwrap();
+        assert_eq!(socks.kind, ProxyKind::Socks5);
+        assert_eq!(socks.host, "proxy.internal");
+        assert_eq!(socks.port, 1080);
+        assert_eq!(socks.username.as_deref(), Some("alice"));
+        assert_eq!(socks.password.as_deref(), Some("s@cret"));
+
+        let ipv6 = parse_proxy_url("socks5://[::1]:10808").unwrap();
+        assert_eq!(ipv6.host, "::1");
+        assert_eq!(ipv6.port, 10808);
+
+        assert!(parse_proxy_url("ftp://1.2.3.4:21").is_err());
+        assert!(parse_proxy_url("http://127.0.0.1").is_err());
+        assert!(parse_proxy_url("socks5://127.0.0.1:0").is_err());
     }
 }

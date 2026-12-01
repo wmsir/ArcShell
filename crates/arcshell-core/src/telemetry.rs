@@ -1,4 +1,6 @@
-use crate::models::{DiskMetric, NetInterfaceMetric, ProcessMetric, ServerMetrics};
+use crate::models::{
+    DiskMetric, ListeningPortMetric, NetInterfaceMetric, ProcessMetric, ServerMetrics,
+};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default)]
@@ -44,6 +46,8 @@ if [ "$OS_TYPE" = "Linux" ]; then
   df -P -k 2>/dev/null
   echo "===PS==="
   ps -eo pid=,user=,%cpu=,%mem=,comm= --sort=-%cpu 2>/dev/null | head -n 15
+  echo "===PORTS==="
+  (ss -tulnpH 2>/dev/null || netstat -tulnp 2>/dev/null) | head -n 30
 else
   echo "===UPTIME==="
   echo "0 0"
@@ -61,6 +65,8 @@ else
   df -P -k 2>/dev/null
   echo "===PS==="
   ps -axo pid=,user=,%cpu=,%mem=,comm= -r 2>/dev/null | head -n 15
+  echo "===PORTS==="
+  lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | tail -n +2 | head -n 30
 fi
 '"#
 }
@@ -324,6 +330,8 @@ pub fn parse_telemetry_output(
         });
     }
 
+    let listening_ports = parse_listening_ports(&get_sec("PORTS"));
+
     let metrics = ServerMetrics {
         session_id: session_id.to_string(),
         timestamp_ms: now_ms,
@@ -350,6 +358,7 @@ pub fn parse_telemetry_output(
         disks,
         processes,
         tcp_established,
+        listening_ports,
     };
 
     let snapshot = NetSnapshot {
@@ -358,6 +367,122 @@ pub fn parse_telemetry_output(
     };
 
     (metrics, snapshot)
+}
+
+fn split_addr_port(endpoint: &str) -> Option<(String, u16)> {
+    let (addr, port_str) = endpoint.rsplit_once(':')?;
+    let port = port_str.parse::<u16>().ok()?;
+    if port == 0 {
+        return None;
+    }
+    let clean_addr = if addr.is_empty() { "*" } else { addr };
+    Some((clean_addr.to_string(), port))
+}
+
+fn parse_ss_users(tail: &str) -> (String, Option<u32>) {
+    let process = if let Some(q1) = tail.find('"') {
+        let rest = &tail[q1 + 1..];
+        rest.find('"')
+            .map(|q2| rest[..q2].to_string())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let pid = tail.find("pid=").and_then(|idx| {
+        let rest = &tail[idx + 4..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse::<u32>().ok()
+    });
+    (process, pid)
+}
+
+pub fn parse_listening_ports(section: &str) -> Vec<ListeningPortMetric> {
+    let mut out = Vec::new();
+    for raw_line in section.lines() {
+        let line = raw_line.trim();
+        if line.is_empty()
+            || line.starts_with("Netid")
+            || line.starts_with("Active")
+            || line.starts_with("Proto")
+            || line.starts_with("COMMAND")
+        {
+            continue;
+        }
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.is_empty() {
+            continue;
+        }
+
+        let proto_lower = cols[0].to_ascii_lowercase();
+        if proto_lower.starts_with("tcp") || proto_lower.starts_with("udp") {
+            // Distinguish `ss` (col[1] is LISTEN/UNCONN) vs `netstat` (col[1]/col[2] are numbers)
+            if cols.len() >= 5 && (cols[1] == "LISTEN" || cols[1] == "UNCONN") {
+                if let Some((local_addr, port)) = split_addr_port(cols[4]) {
+                    let tail = if cols.len() > 6 { cols[6..].join(" ") } else { String::new() };
+                    let (mut process, pid) = parse_ss_users(&tail);
+                    if process.is_empty() {
+                        process = "-".to_string();
+                    }
+                    out.push(ListeningPortMetric {
+                        protocol: cols[0].to_string(),
+                        local_addr,
+                        port,
+                        process,
+                        pid,
+                    });
+                }
+            } else if cols.len() >= 6 && cols[1].chars().all(|c| c.is_ascii_digit()) {
+                // `netstat -tulnp`
+                if let Some((local_addr, port)) = split_addr_port(cols[3]) {
+                    let pid_prog = cols
+                        .iter()
+                        .skip(5)
+                        .find(|c| c.contains('/'))
+                        .copied()
+                        .unwrap_or("-");
+                    let (pid, process) = if let Some((p, name)) = pid_prog.split_once('/') {
+                        (
+                            p.parse::<u32>().ok(),
+                            name.trim_end_matches(':').to_string(),
+                        )
+                    } else {
+                        (None, "-".to_string())
+                    };
+                    out.push(ListeningPortMetric {
+                        protocol: cols[0].to_string(),
+                        local_addr,
+                        port,
+                        process: if process.is_empty() { "-".into() } else { process },
+                        pid,
+                    });
+                }
+            }
+        } else if cols.len() >= 9 && (cols.contains(&"TCP") || cols.contains(&"UDP")) {
+            // macOS/BSD `lsof -nP -iTCP -sTCP:LISTEN`
+            let process = cols[0].to_string();
+            let pid = cols[1].parse::<u32>().ok();
+            if let Some(proto_idx) = cols.iter().position(|c| *c == "TCP" || *c == "UDP") {
+                if let Some(endpoint) = cols.get(proto_idx + 1) {
+                    if let Some((local_addr, port)) = split_addr_port(endpoint) {
+                        out.push(ListeningPortMetric {
+                            protocol: cols[proto_idx].to_ascii_lowercase(),
+                            local_addr,
+                            port,
+                            process,
+                            pid,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        a.port
+            .cmp(&b.port)
+            .then_with(|| a.protocol.cmp(&b.protocol))
+            .then_with(|| a.local_addr.cmp(&b.local_addr))
+    });
+    out
 }
 
 #[cfg(test)]
@@ -407,6 +532,10 @@ Filesystem     1024-blocks      Used Available Capacity Mounted on
 ===PS===
   1024 root      18.5  4.2 nginx
   2048 postgres  12.0  9.1 postgres
+===PORTS===
+tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=901,fd=3))
+tcp   LISTEN 0      511    [::]:443           [::]:*       users:(("nginx",pid=1024,fd=6))
+udp   UNCONN 0      0      127.0.0.53%lo:53   0.0.0.0:*    users:(("systemd-resolve",pid=512,fd=12))
 "#;
 
         let mut prev_map = HashMap::new();
@@ -430,6 +559,32 @@ Filesystem     1024-blocks      Used Available Capacity Mounted on
         assert_eq!(m.tcp_established, 42);
         assert_eq!(m.disks.len(), 1);
         assert_eq!(m.processes.len(), 2);
+        assert_eq!(m.listening_ports.len(), 3);
+        assert_eq!(m.listening_ports[0].port, 22);
+        assert_eq!(m.listening_ports[0].process, "sshd");
+        assert_eq!(m.listening_ports[0].pid, Some(901));
+        assert_eq!(m.listening_ports[1].port, 53);
+        assert_eq!(m.listening_ports[2].port, 443);
+        assert_eq!(m.listening_ports[2].local_addr, "[::]");
         assert_eq!(next_snap.interfaces.get("eth0"), Some(&(2_048_000, 1_024_000)));
+    }
+
+    #[test]
+    fn parses_netstat_and_lsof_listening_ports() {
+        let netstat_raw = r#"
+Active Internet connections (only servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name
+tcp        0      0 0.0.0.0:5432            0.0.0.0:*               LISTEN      2048/postgres
+tcp6       0      0 :::8080                 :::*                    LISTEN      3001/node
+udp        0      0 0.0.0.0:68              0.0.0.0:*                           512/dhclient
+"#;
+        let ports = parse_listening_ports(netstat_raw);
+        assert_eq!(ports.len(), 3);
+        assert_eq!(ports[0].port, 68);
+        assert_eq!(ports[0].process, "dhclient");
+        assert_eq!(ports[1].port, 5432);
+        assert_eq!(ports[1].pid, Some(2048));
+        assert_eq!(ports[2].port, 8080);
+        assert_eq!(ports[2].local_addr, "::");
     }
 }

@@ -8,18 +8,23 @@ import {
   writeText as copyClipboard,
 } from "@tauri-apps/plugin-clipboard-manager";
 import {
+  decodeXshBytes,
   demoEngine,
+  parseXshText,
   WEB_DEFAULT_HOSTS,
   WEB_DEFAULT_KNOWN_HOSTS,
   WEB_DEFAULT_SNIPPETS,
 } from "./demoEngine";
+import { DEFAULT_HIGHLIGHT_RULES } from "./highlightEngine";
 import { decodeBase64ToBytes } from "./terminalRegistry";
 import type {
   AppSettings,
   ConnectResult,
   CreateTunnelRequest,
+  GenerateKeyRequest,
   HostInput,
   HostKeyPromptEvent,
+  HostProtocol,
   HostPublicView,
   KnownHostRecord,
   LocalFsEntry,
@@ -27,6 +32,7 @@ import type {
   ServerMetrics,
   SftpEntry,
   Snippet,
+  SshKeyInfo,
   TransferProgressEvent,
   TunnelInfo,
 } from "../types";
@@ -81,6 +87,12 @@ const DEFAULT_WEB_SETTINGS: AppSettings = {
   autoFollowCwd: true,
   autoAcceptUnknownHostKey: false,
   rightClickPaste: false,
+  copyOnSelect: true,
+  pasteConfirmMultiline: true,
+  composeBarOpen: true,
+  quickCommandBarOpen: true,
+  highlightEnabled: true,
+  highlightRules: DEFAULT_HIGHLIGHT_RULES,
 };
 
 const ohosEventSubscribers = new Map<string, Set<(payload: unknown) => void>>();
@@ -159,6 +171,11 @@ export const bridge = {
       notes: input.notes ?? null,
       createdAt: Math.floor(Date.now() / 1000),
       lastConnectedAt: null,
+      protocol: input.protocol || "ssh",
+      proxyUrl: input.proxyUrl ?? null,
+      startupCommand: input.startupCommand ?? null,
+      termType: input.termType || "xterm-256color",
+      autoTunnels: input.autoTunnels ?? [],
     };
     const next = list.some((h) => h.id === id)
       ? list.map((h) => (h.id === id ? view : h))
@@ -180,6 +197,130 @@ export const bridge = {
       return callBackend<HostPublicView[]>("import_ssh_config", { customPath: null });
     }
     return [];
+  },
+
+  async pickXshFiles(): Promise<string[] | null> {
+    if (isTauriRuntime()) {
+      const selected = await openDialog({
+        multiple: true,
+        directory: false,
+        filters: [{ name: "Xshell Session", extensions: ["xsh"] }],
+      });
+      if (!selected) return null;
+      return Array.isArray(selected) ? selected : [selected];
+    }
+    return null;
+  },
+
+  async importXshellSessions(paths: string[]): Promise<HostPublicView[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<HostPublicView[]>("import_xshell_sessions", { paths });
+    }
+    return [];
+  },
+
+  async importXshellFilesBrowser(files: File[]): Promise<HostPublicView[]> {
+    const imported: HostPublicView[] = [];
+    for (const file of files) {
+      const buf = await file.arrayBuffer();
+      const text = decodeXshBytes(buf);
+      const parsed = parseXshText(text, file.name);
+      if (parsed) {
+        const saved = await bridge.upsertHost(parsed);
+        imported.push(saved);
+      }
+    }
+    return imported;
+  },
+
+  async exportHostsJson(includeSecrets = false): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("export_hosts_json", { includeSecrets });
+    }
+    const list = await bridge.listHosts();
+    return JSON.stringify(list, null, 2);
+  },
+
+  async importHostsJson(jsonStr: string, merge = true): Promise<HostPublicView[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<HostPublicView[]>("import_hosts_json", { jsonStr, merge });
+    }
+    const parsed = JSON.parse(jsonStr) as unknown;
+    if (!Array.isArray(parsed)) {
+      throw new Error("无效的 JSON 格式：需要主机配置数组");
+    }
+    const incoming: HostPublicView[] = parsed.map((raw, idx) => {
+      const h = raw as Partial<HostPublicView>;
+      if (!h || typeof h.host !== "string" || !h.host.trim()) {
+        throw new Error(`第 ${idx + 1} 条主机配置缺少 host 字段`);
+      }
+      return {
+        id: h.id && typeof h.id === "string" ? h.id : `host-${Date.now()}-${idx}`,
+        name: typeof h.name === "string" && h.name.trim() ? h.name : h.host,
+        group: typeof h.group === "string" && h.group.trim() ? h.group : "Default",
+        host: h.host.trim(),
+        port: typeof h.port === "number" && h.port > 0 ? h.port : 22,
+        username: typeof h.username === "string" && h.username.trim() ? h.username : "root",
+        authType: h.authType === "private_key" ? "private_key" : "password",
+        hasPassword: Boolean(h.hasPassword),
+        privateKeyPath: h.privateKeyPath ?? null,
+        hasPrivateKeyPem: Boolean(h.hasPrivateKeyPem),
+        hasPassphrase: Boolean(h.hasPassphrase),
+        jumpHostId: h.jumpHostId ?? null,
+        colorTag: h.colorTag || "#38BDF8",
+        tags: Array.isArray(h.tags) ? h.tags : [],
+        keepaliveSec: typeof h.keepaliveSec === "number" ? h.keepaliveSec : 15,
+        notes: h.notes ?? null,
+        createdAt: typeof h.createdAt === "number" ? h.createdAt : Math.floor(Date.now() / 1000),
+        lastConnectedAt: h.lastConnectedAt ?? null,
+        protocol: h.protocol === "telnet" ? "telnet" : "ssh",
+        proxyUrl: h.proxyUrl ?? null,
+        startupCommand: h.startupCommand ?? null,
+        termType: h.termType || "xterm-256color",
+        autoTunnels: Array.isArray(h.autoTunnels) ? h.autoTunnels : [],
+      };
+    });
+    if (!merge) {
+      localStorage.setItem(LS_HOSTS, JSON.stringify(incoming));
+      return incoming;
+    }
+    const existing = await bridge.listHosts();
+    const map = new Map<string, HostPublicView>(existing.map((h) => [h.id, h]));
+    for (const h of incoming) {
+      map.set(h.id, h);
+    }
+    const next = Array.from(map.values());
+    localStorage.setItem(LS_HOSTS, JSON.stringify(next));
+    return next;
+  },
+
+  async listSshKeys(): Promise<SshKeyInfo[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<SshKeyInfo[]>("list_ssh_keys");
+    }
+    return demoEngine.listSshKeys();
+  },
+
+  async generateSshKey(req: GenerateKeyRequest): Promise<SshKeyInfo> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<SshKeyInfo>("generate_ssh_key", { req });
+    }
+    return demoEngine.generateSshKey(req);
+  },
+
+  async deleteSshKey(path: string): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("delete_ssh_key", { path });
+    }
+    demoEngine.deleteSshKey(path);
+  },
+
+  async deploySshKey(sessionId: string, publicKey: string): Promise<void> {
+    if (sessionId.startsWith("demo-") || (!isTauriRuntime() && !isOhosRuntime())) {
+      demoEngine.deploySshKey(publicKey);
+      return;
+    }
+    return callBackend<void>("deploy_ssh_key", { sessionId, publicKey });
   },
 
   async listSnippets(): Promise<Snippet[]> {
@@ -348,10 +489,12 @@ export const bridge = {
     sessionId: string,
     paneId: string,
     cols: number,
-    rows: number
+    rows: number,
+    protocol: HostProtocol = "ssh",
+    hostLabel?: string
   ): Promise<void> {
     if (kind === "demo") {
-      demoEngine.openPane(paneId);
+      demoEngine.openPane(paneId, protocol, hostLabel);
       return;
     }
     if (kind === "local") {

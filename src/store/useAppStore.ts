@@ -1,16 +1,19 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
+import { DEFAULT_HIGHLIGHT_RULES } from "../lib/highlightEngine";
 import { disposePaneTerminal } from "../lib/terminalRegistry";
 import type {
   AppSettings,
   CreateTunnelRequest,
   HostInput,
   HostKeyPromptEvent,
+  HostProtocol,
   HostPublicView,
   KnownHostRecord,
   LocalFsEntry,
   PaneNode,
+  PendingMultilinePaste,
   QuickConnectRequest,
   ServerMetrics,
   SessionKind,
@@ -21,6 +24,30 @@ import type {
   TransferProgressEvent,
   TunnelInfo,
 } from "../types";
+
+const LS_CMD_HISTORY = "arcshell_cmd_history_v1";
+const MAX_CMD_HISTORY = 200;
+
+function loadCommandHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(LS_CMD_HISTORY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_CMD_HISTORY)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCommandHistory(items: string[]): void {
+  try {
+    localStorage.setItem(LS_CMD_HISTORY, JSON.stringify(items.slice(0, MAX_CMD_HISTORY)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export type SidebarView = "hosts" | "sftp" | "dual_sftp" | "tunnels";
 
@@ -162,11 +189,17 @@ interface AppState {
   sftpRefreshTick: number;
   sftpTargetPathBySession: Record<string, string>;
 
+  // Xshell v0.3.0 UX states
+  commandHistory: string[];
+  lockedPanes: Record<string, boolean>;
+  pendingMultilinePaste: PendingMultilinePaste | null;
+
   // Modals & prompts
   hostModalOpen: boolean;
   editingHost: HostPublicView | null;
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
+  keyManagerOpen: boolean;
   editorState: EditorState | null;
   chmodState: ChmodState | null;
   hostKeyPrompt: HostKeyPromptEvent | null;
@@ -185,16 +218,29 @@ interface AppState {
   // Hosts & Settings
   saveHost: (input: HostInput) => Promise<void>;
   removeHost: (hostId: string) => Promise<void>;
+  cloneHost: (host: HostPublicView) => Promise<void>;
+  connectHostGroup: (groupName: string) => Promise<void>;
   importSshConfig: () => Promise<void>;
+  importXshellSessions: (paths: string[]) => Promise<void>;
+  importXshellFilesBrowser: (files: File[]) => Promise<void>;
+  exportHostsJson: (includeSecrets?: boolean) => Promise<string>;
+  importHostsJson: (jsonStr: string, merge?: boolean) => Promise<number>;
   updateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   cycleUiTheme: () => Promise<void>;
 
-  // Snippets
+  // Snippets & Command Execution
   saveSnippet: (snippet: Snippet) => Promise<void>;
   removeSnippet: (id: string) => Promise<void>;
   exportSnippetsJson: () => Promise<string>;
   importSnippetsJson: (jsonStr: string, merge?: boolean) => Promise<number>;
+  sendCommandToScope: (
+    cmd: string,
+    scope: "pane" | "tab" | "all",
+    autoEnter: boolean
+  ) => Promise<void>;
   sendCommandToActive: (command: string, autoEnter: boolean, broadcast?: boolean) => Promise<void>;
+  togglePaneLock: (paneId?: string) => void;
+  setPendingMultilinePaste: (p: PendingMultilinePaste | null) => void;
 
   // Known Hosts
   loadKnownHosts: () => Promise<void>;
@@ -209,7 +255,7 @@ interface AppState {
   // Connections & Tabs & Panes
   connectSavedHost: (host: HostPublicView) => Promise<void>;
   quickConnect: (req: QuickConnectRequest) => Promise<void>;
-  openDemoSession: () => void;
+  openDemoSession: (opts?: { protocol?: HostProtocol; title?: string; hostLabel?: string }) => void;
   openLocalSession: () => void;
   reconnectPane: (tabId: string, paneId: string) => Promise<void>;
   setActiveTab: (tabId: string) => void;
@@ -218,6 +264,11 @@ interface AppState {
   updateSplitRatio: (tabId: string, splitId: string, ratio: number) => void;
   toggleMaximizePane: (tabId: string, paneId: string) => void;
   toggleBroadcastMode: (tabId: string) => void;
+  duplicateTab: (tabId: string) => Promise<void>;
+  renameTab: (tabId: string, title: string) => void;
+  closeOtherTabs: (tabId: string) => Promise<void>;
+  closeTabsToRight: (tabId: string) => Promise<void>;
+  closeAllTabs: () => Promise<void>;
   closePane: (tabId: string, paneId: string) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
   markPaneClosed: (paneId: string) => void;
@@ -236,6 +287,7 @@ interface AppState {
   closeHostModal: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setKeyManagerOpen: (open: boolean) => void;
   setEditorState: (s: EditorState | null) => void;
   setChmodState: (s: ChmodState | null) => void;
   setHostKeyPrompt: (evt: HostKeyPromptEvent | null) => void;
@@ -257,6 +309,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoFollowCwd: true,
   autoAcceptUnknownHostKey: false,
   rightClickPaste: false,
+  copyOnSelect: true,
+  pasteConfirmMultiline: true,
+  composeBarOpen: true,
+  quickCommandBarOpen: true,
+  highlightEnabled: true,
+  highlightRules: DEFAULT_HIGHLIGHT_RULES,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -286,10 +344,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   sftpRefreshTick: 0,
   sftpTargetPathBySession: {},
 
+  commandHistory: loadCommandHistory(),
+  lockedPanes: {},
+  pendingMultilinePaste: null,
+
   hostModalOpen: false,
   editingHost: null,
   commandPaletteOpen: false,
   settingsOpen: false,
+  keyManagerOpen: false,
   editorState: null,
   chmodState: null,
   hostKeyPrompt: null,
@@ -306,7 +369,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         bridge.listKnownHosts().catch(() => []),
         bridge.listTunnels(null).catch(() => []),
       ]);
-      const settings: AppSettings = { ...DEFAULT_SETTINGS, ...fetchedSettings };
+      const settings: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        ...fetchedSettings,
+        highlightRules:
+          Array.isArray(fetchedSettings.highlightRules) && fetchedSettings.highlightRules.length > 0
+            ? fetchedSettings.highlightRules
+            : DEFAULT_HIGHLIGHT_RULES,
+      };
       document.documentElement.setAttribute("data-theme", settings.theme || "obsidian");
       set({ initialized: true, hosts, snippets, settings, knownHosts, tunnels });
       await get().loadLocalDir(settings.defaultDownloadDir || undefined);
@@ -341,6 +411,42 @@ export const useAppStore = create<AppState>((set, get) => ({
     toast.success("已删除主机配置");
   },
 
+  cloneHost: async (host) => {
+    const saved = await bridge.upsertHost({
+      name: `${host.name} (副本)`,
+      group: host.group,
+      host: host.host,
+      port: host.port,
+      username: host.username,
+      authType: host.authType,
+      privateKeyPath: host.privateKeyPath ?? undefined,
+      jumpHostId: host.jumpHostId ?? undefined,
+      colorTag: host.colorTag,
+      tags: host.tags,
+      keepaliveSec: host.keepaliveSec,
+      notes: host.notes ?? undefined,
+      protocol: host.protocol ?? "ssh",
+      proxyUrl: host.proxyUrl ?? undefined,
+      startupCommand: host.startupCommand ?? undefined,
+      termType: host.termType ?? undefined,
+      autoTunnels: host.autoTunnels ?? [],
+    });
+    set((s) => ({ hosts: [...s.hosts, saved] }));
+    toast.success(`已克隆主机「${saved.name}」`);
+  },
+
+  connectHostGroup: async (groupName) => {
+    const targets = get().hosts.filter((h) => (h.group || "Default") === groupName);
+    if (targets.length === 0) {
+      toast.info(`分组「${groupName}」暂无主机`);
+      return;
+    }
+    toast.info(`正在批量连接分组「${groupName}」(${targets.length} 台)...`);
+    for (const h of targets) {
+      await get().connectSavedHost(h);
+    }
+  },
+
   importSshConfig: async () => {
     try {
       const imported = await bridge.importSshConfig();
@@ -350,6 +456,55 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       toast.error(`导入失败: ${String(err)}`);
     }
+  },
+
+  importXshellSessions: async (paths) => {
+    if (paths.length === 0) return;
+    try {
+      const imported = await bridge.importXshellSessions(paths);
+      const hosts = await bridge.listHosts();
+      set({ hosts });
+      toast.success(
+        imported.length > 0
+          ? `成功导入 ${imported.length} 个 Xshell (.xsh) 会话`
+          : "未解析到有效的 Xshell 会话"
+      );
+    } catch (err) {
+      toast.error(`.xsh 导入失败: ${String(err)}`);
+    }
+  },
+
+  importXshellFilesBrowser: async (files) => {
+    if (files.length === 0) return;
+    try {
+      const imported = await bridge.importXshellFilesBrowser(files);
+      const hosts = await bridge.listHosts();
+      set({ hosts });
+      toast.success(
+        imported.length > 0
+          ? `成功导入 ${imported.length} 个 Xshell (.xsh) 会话`
+          : "未解析到有效的 Xshell 会话"
+      );
+    } catch (err) {
+      toast.error(`.xsh 导入失败: ${String(err)}`);
+    }
+  },
+
+  exportHostsJson: async (includeSecrets = false) => {
+    return bridge.exportHostsJson(includeSecrets);
+  },
+
+  importHostsJson: async (jsonStr, merge = true) => {
+    const prevCount = get().hosts.length;
+    const updated = await bridge.importHostsJson(jsonStr, merge);
+    set({ hosts: updated });
+    const diff = updated.length - prevCount;
+    toast.success(
+      merge
+        ? `已导入并合并主机配置 (当前共 ${updated.length} 台${diff > 0 ? `，新增 ${diff} 台` : ""})`
+        : `已导入替换主机配置 (共 ${updated.length} 台)`
+    );
+    return updated.length;
   },
 
   updateSettings: async (partial) => {
@@ -439,7 +594,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const info = await bridge.createTunnel(req);
       get().upsertTunnelUpdate(info);
-      toast.success(`已启动本地端口转发 ${info.localHost}:${info.localPort} → ${info.remoteHost}:${info.remotePort}`);
+      const desc =
+        info.kind === "dynamic"
+          ? `已启动 SOCKS5 动态代理 (-D) ${info.localHost}:${info.localPort}`
+          : info.kind === "remote"
+          ? `已启动远程转发 (-R) ${info.remoteHost}:${info.remotePort} → ${info.localHost}:${info.localPort}`
+          : `已启动本地转发 (-L) ${info.localHost}:${info.localPort} → ${info.remoteHost}:${info.remotePort}`;
+      toast.success(desc);
       return info;
     } catch (err) {
       toast.error(`创建端口转发失败: ${String(err)}`);
@@ -470,30 +631,91 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { tunnels: [info, ...s.tunnels] };
     }),
 
-  sendCommandToActive: async (command, autoEnter, forceBroadcast = false) => {
-    const { tabs, activeTabId } = get();
-    const tab = tabs.find((t) => t.id === activeTabId);
-    if (!tab) {
+  sendCommandToScope: async (cmd, scope, autoEnter) => {
+    const { tabs, activeTabId, lockedPanes, commandHistory } = get();
+    if (tabs.length === 0) {
       toast.error("请先打开或连接一个终端会话");
       return;
     }
-    const payload = autoEnter ? `${command}\r` : command;
-    const targets =
-      forceBroadcast || tab.broadcastMode
-        ? collectLeafPanes(tab.root)
-        : collectLeafPanes(tab.root).filter((p) => p.paneId === tab.activePaneId);
 
-    for (const p of targets) {
+    const trimmed = cmd.trim();
+    if (trimmed) {
+      const nextHistory = [trimmed, ...commandHistory.filter((c) => c !== trimmed)].slice(
+        0,
+        MAX_CMD_HISTORY
+      );
+      saveCommandHistory(nextHistory);
+      set({ commandHistory: nextHistory });
+    }
+
+    let rawTargets: Array<Extract<PaneNode, { type: "leaf" }>> = [];
+    if (scope === "all") {
+      rawTargets = tabs.flatMap((t) => collectLeafPanes(t.root));
+    } else {
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab) {
+        toast.error("请先选择一个活动终端标签");
+        return;
+      }
+      const leaves = collectLeafPanes(tab.root);
+      rawTargets =
+        scope === "tab" ? leaves : leaves.filter((p) => p.paneId === tab.activePaneId);
+    }
+
+    const unlocked = rawTargets.filter((p) => !lockedPanes[p.paneId]);
+    const skippedCount = rawTargets.length - unlocked.length;
+
+    if (unlocked.length === 0) {
+      toast.warning("目标终端窗格已锁定输入，请先解锁 (Alt+L)");
+      return;
+    }
+
+    const payload = autoEnter ? `${cmd}\r` : cmd;
+    for (const p of unlocked) {
       await bridge.writeShellPane(p.kind, p.paneId, payload);
+    }
+
+    if (skippedCount > 0) {
+      toast.info(`已跳过 ${skippedCount} 个已锁定的窗格`);
     }
   },
 
+  sendCommandToActive: async (command, autoEnter, forceBroadcast = false) => {
+    const { tabs, activeTabId } = get();
+    const tab = tabs.find((t) => t.id === activeTabId);
+    const scope = forceBroadcast || tab?.broadcastMode ? "tab" : "pane";
+    await get().sendCommandToScope(command, scope, autoEnter);
+  },
+
+  togglePaneLock: (paneId) => {
+    const { tabs, activeTabId, lockedPanes } = get();
+    const tab = tabs.find((t) => t.id === activeTabId);
+    const targetId = paneId || tab?.activePaneId;
+    if (!targetId) return;
+    const nextLocked = !lockedPanes[targetId];
+    set({ lockedPanes: { ...lockedPanes, [targetId]: nextLocked } });
+    toast.info(nextLocked ? "已锁定当前窗格输入 (仅允许滚动/复制)" : "已解除窗格输入锁定");
+  },
+
+  setPendingMultilinePaste: (p) => set({ pendingMultilinePaste: p }),
+
   connectSavedHost: async (host) => {
     if (host.id === "demo-host-template") {
-      get().openDemoSession();
+      get().openDemoSession({ protocol: "ssh", title: "Demo Prod 01" });
       return;
     }
-    const toastId = toast.loading(`正在连接 ${host.username}@${host.host}:${host.port}...`);
+    if (host.id === "demo-telnet-template") {
+      get().openDemoSession({
+        protocol: "telnet",
+        title: host.name,
+        hostLabel: `${host.host}:${host.port}`,
+      });
+      return;
+    }
+    const protocol: HostProtocol = host.protocol === "telnet" ? "telnet" : "ssh";
+    const toastId = toast.loading(
+      `正在通过 ${protocol.toUpperCase()} 连接 ${host.username}@${host.host}:${host.port}...`
+    );
     try {
       const res = await bridge.connectHost(host.id);
       const paneId = uid("pane");
@@ -501,6 +723,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const sessionMeta: SessionMeta = {
         sessionId: res.sessionId,
         kind: "ssh",
+        protocol,
         label: host.name,
         hostLabel: `${host.username}@${host.host}:${host.port}`,
         hostId: host.id,
@@ -521,6 +744,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         title: host.name,
         colorTag: host.colorTag || "#38BDF8",
         kind: "ssh",
+        protocol,
         primarySessionId: res.sessionId,
         root: leaf,
         activePaneId: paneId,
@@ -531,15 +755,32 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions: { ...s.sessions, [res.sessionId]: sessionMeta },
         tabs: [...s.tabs, tab],
         activeTabId: tabId,
-        sidebarView: "sftp",
+        sidebarView: protocol === "telnet" ? "hosts" : "sftp",
       }));
       toast.success(`已连接 ${host.name}`, { id: toastId });
+
+      // Start configured auto-tunnels for SSH sessions
+      if (protocol !== "telnet" && Array.isArray(host.autoTunnels) && host.autoTunnels.length > 0) {
+        for (const spec of host.autoTunnels) {
+          if (!spec.enabled) continue;
+          await get().createTunnel({
+            sessionId: res.sessionId,
+            name: spec.name ?? undefined,
+            kind: spec.kind,
+            localHost: spec.localHost,
+            localPort: spec.localPort,
+            remoteHost: spec.remoteHost,
+            remotePort: spec.remotePort,
+          });
+        }
+      }
     } catch (err) {
       toast.error(`连接失败: ${String(err)}`, { id: toastId });
     }
   },
 
   quickConnect: async (req) => {
+    const protocol: HostProtocol = req.protocol === "telnet" ? "telnet" : "ssh";
     const label = `${req.username}@${req.host}`;
     const toastId = toast.loading(`正在连接 ${label}:${req.port}...`);
     try {
@@ -549,6 +790,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const sessionMeta: SessionMeta = {
         sessionId: res.sessionId,
         kind: "ssh",
+        protocol,
         label,
         hostLabel: `${label}:${req.port}`,
         quickConnectReq: req,
@@ -569,6 +811,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         title: label,
         colorTag: "#38BDF8",
         kind: "ssh",
+        protocol,
         primarySessionId: res.sessionId,
         root: leaf,
         activePaneId: paneId,
@@ -579,7 +822,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions: { ...s.sessions, [res.sessionId]: sessionMeta },
         tabs: [...s.tabs, tab],
         activeTabId: tabId,
-        sidebarView: "sftp",
+        sidebarView: protocol === "telnet" ? "hosts" : "sftp",
       }));
       toast.success(`已连接 ${label}`, { id: toastId });
     } catch (err) {
@@ -587,16 +830,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  openDemoSession: () => {
+  openDemoSession: (opts) => {
+    const protocol: HostProtocol = opts?.protocol ?? "ssh";
+    const isTelnet = protocol === "telnet";
     const sessionId = uid("demo");
     const paneId = uid("pane");
     const tabId = uid("tab");
+    const title = opts?.title || (isTelnet ? "Core Switch 01 (Telnet)" : "Demo Prod 01");
+    const hostLabel =
+      opts?.hostLabel || (isTelnet ? "10.0.4.25:23 (Telnet)" : "ops@demo-prod-01.arcshell.io:22");
     const sessionMeta: SessionMeta = {
       sessionId,
       kind: "demo",
-      label: "demo-prod-01",
-      hostLabel: "ops@demo-prod-01.arcshell.io:22",
-      colorTag: "#10B981",
+      protocol,
+      label: isTelnet ? "core-switch-01" : "demo-prod-01",
+      hostLabel,
+      colorTag: isTelnet ? "#F59E0B" : "#10B981",
       homeDir: "/var/www/arcshell",
       status: "connected",
     };
@@ -605,14 +854,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       paneId,
       sessionId,
       kind: "demo",
-      title: "ops@demo-prod-01 · #1",
+      title: isTelnet ? "telnet://10.0.4.25 · #1" : "ops@demo-prod-01 · #1",
       status: "connected",
     };
     const tab: TabItem = {
       id: tabId,
-      title: "Demo Prod 01",
-      colorTag: "#10B981",
+      title,
+      colorTag: isTelnet ? "#F59E0B" : "#10B981",
       kind: "demo",
+      protocol,
       primarySessionId: sessionId,
       root: leaf,
       activePaneId: paneId,
@@ -623,9 +873,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessions: { ...s.sessions, [sessionId]: sessionMeta },
       tabs: [...s.tabs, tab],
       activeTabId: tabId,
-      sidebarView: "sftp",
+      sidebarView: isTelnet ? "hosts" : "sftp",
     }));
-    toast.success("已启动交互式演示服务器 (SFTP + 监控 + 终端就绪)");
+    toast.success(
+      isTelnet
+        ? "已启动 Telnet 演示会话 (RFC 854/1073)"
+        : "已启动交互式演示服务器 (SFTP + 监控 + 终端就绪)"
+    );
   },
 
   openLocalSession: () => {
@@ -731,6 +985,67 @@ export const useAppStore = create<AppState>((set, get) => ({
         t.id === tabId ? { ...t, broadcastMode: !t.broadcastMode } : t
       ),
     })),
+
+  duplicateTab: async (tabId) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    if (tab.kind === "demo") {
+      get().openDemoSession({
+        protocol: tab.protocol ?? "ssh",
+        title: `${tab.title} (副本)`,
+      });
+      return;
+    }
+    if (tab.kind === "local") {
+      get().openLocalSession();
+      return;
+    }
+    const meta = get().sessions[tab.primarySessionId];
+    if (meta?.hostId) {
+      const host = get().hosts.find((h) => h.id === meta.hostId);
+      if (host) {
+        await get().connectSavedHost(host);
+        return;
+      }
+    }
+    if (meta?.quickConnectReq) {
+      await get().quickConnect(meta.quickConnectReq);
+      return;
+    }
+    toast.error("找不到原始连接配置，无法复制会话");
+  },
+
+  renameTab: (tabId, title) => {
+    const clean = title.trim();
+    if (!clean) return;
+    set((s) => ({
+      tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, title: clean } : t)),
+    }));
+  },
+
+  closeOtherTabs: async (tabId) => {
+    const others = get().tabs.filter((t) => t.id !== tabId).map((t) => t.id);
+    for (const id of others) {
+      await get().closeTab(id);
+    }
+  },
+
+  closeTabsToRight: async (tabId) => {
+    const tabs = get().tabs;
+    const idx = tabs.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    const right = tabs.slice(idx + 1).map((t) => t.id);
+    for (const id of right) {
+      await get().closeTab(id);
+    }
+  },
+
+  closeAllTabs: async () => {
+    const ids = get().tabs.map((t) => t.id);
+    for (const id of ids) {
+      await get().closeTab(id);
+    }
+  },
 
   reconnectPane: async (tabId, paneId) => {
     const tab = get().tabs.find((t) => t.id === tabId);
@@ -889,19 +1204,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     const nextLeaves = collectLeafPanes(nextRoot);
-    set((s) => ({
-      tabs: s.tabs.map((t) =>
-        t.id === tabId
-          ? {
-              ...t,
-              root: nextRoot,
-              activePaneId:
-                t.activePaneId === paneId ? nextLeaves[0]?.paneId ?? "" : t.activePaneId,
-              maximizedPaneId: t.maximizedPaneId === paneId ? null : t.maximizedPaneId,
-            }
-          : t
-      ),
-    }));
+    set((s) => {
+      const nextLocked = { ...s.lockedPanes };
+      delete nextLocked[paneId];
+      return {
+        lockedPanes: nextLocked,
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                root: nextRoot,
+                activePaneId:
+                  t.activePaneId === paneId ? nextLeaves[0]?.paneId ?? "" : t.activePaneId,
+                maximizedPaneId: t.maximizedPaneId === paneId ? null : t.maximizedPaneId,
+              }
+            : t
+        ),
+      };
+    });
   },
 
   closeTab: async (tabId) => {
@@ -932,8 +1252,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nextActive =
         s.activeTabId === tabId ? remaining[remaining.length - 1]?.id ?? null : s.activeTabId;
 
+      const nextLocked = { ...s.lockedPanes };
+      for (const l of leaves) {
+        delete nextLocked[l.paneId];
+      }
+
       if (closedSessions.length === 0) {
-        return { tabs: remaining, activeTabId: nextActive };
+        return { tabs: remaining, activeTabId: nextActive, lockedPanes: nextLocked };
       }
 
       const nextSessions = { ...s.sessions };
@@ -952,6 +1277,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         tabs: remaining,
         activeTabId: nextActive,
+        lockedPanes: nextLocked,
         sessions: nextSessions,
         telemetryHistory: nextTelemetryHistory,
         latestTelemetry: nextLatestTelemetry,
@@ -1035,11 +1361,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   closeHostModal: () => set({ hostModalOpen: false, editingHost: null }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setKeyManagerOpen: (open) => set({ keyManagerOpen: open }),
   setEditorState: (s) => set({ editorState: s }),
   setChmodState: (s) => set({ chmodState: s }),
   setHostKeyPrompt: (evt) => set({ hostKeyPrompt: evt }),
   openSnippetModal: (snippet = null) =>
-    set({ snippetModalOpen: true, editingSnippet: snippet }),
+    set({ snippetModalOpen: true, editingSnippet: snippet, snippetsOpen: true }),
   closeSnippetModal: () => set({ snippetModalOpen: false, editingSnippet: null }),
   setSnippetVarPrompt: (v) => set({ snippetVarPrompt: v }),
 }));
