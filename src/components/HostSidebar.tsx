@@ -1,11 +1,13 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  ArrowLeftRight,
   ChevronDown,
   ChevronRight,
   Copy,
   Download,
   Edit3,
+  FileCode2,
   FileDown,
   FileInput,
   KeyRound,
@@ -42,6 +44,9 @@ export const HostSidebar: React.FC = () => {
     importHostsJson,
     openDemoSession,
     openLocalSession,
+    openXftpTab,
+    exportSshConfig,
+    exportXshellXsh,
     openSettingsTab,
   } = useAppStore();
 
@@ -50,8 +55,21 @@ export const HostSidebar: React.FC = () => {
   const [quickPass, setQuickPass] = useState("");
   const [showQuickPass, setShowQuickPass] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [hostCtxMenu, setHostCtxMenu] = useState<{
+    x: number;
+    y: number;
+    host: HostPublicView;
+  } | null>(null);
+  const [confirmDeleteHost, setConfirmDeleteHost] = useState<HostPublicView | null>(null);
   const xshInputRef = useRef<HTMLInputElement>(null);
   const jsonImportRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!hostCtxMenu) return;
+    const close = () => setHostCtxMenu(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [hostCtxMenu]);
 
   const connectedHostIds = useMemo(() => {
     const set = new Set<string>();
@@ -69,7 +87,9 @@ export const HostSidebar: React.FC = () => {
         h.name.toLowerCase().includes(q) ||
         h.host.toLowerCase().includes(q) ||
         h.username.toLowerCase().includes(q) ||
-        h.group.toLowerCase().includes(q)
+        h.group.toLowerCase().includes(q) ||
+        (h.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
+        (h.notes ?? "").toLowerCase().includes(q)
     );
     const map = new Map<string, HostPublicView[]>();
     for (const h of filtered) {
@@ -87,19 +107,31 @@ export const HostSidebar: React.FC = () => {
     if (!raw) return;
     let user = "root";
     let rest = raw;
-    if (raw.includes("@")) {
-      const [u, r] = raw.split("@", 2);
+    const atIdx = raw.lastIndexOf("@");
+    if (atIdx >= 0) {
+      const u = raw.slice(0, atIdx).trim();
       if (u) user = u;
-      rest = r;
+      rest = raw.slice(atIdx + 1).trim();
     }
     let host = rest;
     let port = 22;
-    if (rest.includes(":")) {
-      const [h, p] = rest.split(":", 2);
-      host = h;
-      const parsedPort = Number(p);
-      if (parsedPort > 0 && parsedPort <= 65535) port = parsedPort;
+    if (rest.startsWith("[")) {
+      const m = rest.match(/^\[([^\]]+)\](?::(\d+))?$/);
+      if (m) {
+        host = m[1];
+        const parsedPort = Number(m[2]);
+        if (parsedPort > 0 && parsedPort <= 65535) port = parsedPort;
+      }
+    } else {
+      const firstColon = rest.indexOf(":");
+      const lastColon = rest.lastIndexOf(":");
+      if (firstColon >= 0 && firstColon === lastColon) {
+        host = rest.slice(0, firstColon).trim();
+        const parsedPort = Number(rest.slice(firstColon + 1));
+        if (parsedPort > 0 && parsedPort <= 65535) port = parsedPort;
+      }
     }
+    if (!host) return;
     await quickConnect({
       host,
       port,
@@ -327,6 +359,11 @@ export const HostSidebar: React.FC = () => {
                       <div
                         key={h.id}
                         onDoubleClick={() => void connectSavedHost(h)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setHostCtxMenu({ x: e.clientX, y: e.clientY, host: h });
+                        }}
                         className="group px-2 py-1.5 rounded-[6px] hover:bg-[var(--bg-hover)] border border-transparent hover:border-[var(--border-hairline)] flex items-center gap-2 cursor-pointer transition-colors"
                       >
                         <span
@@ -391,7 +428,7 @@ export const HostSidebar: React.FC = () => {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              void removeHost(h.id);
+                              setConfirmDeleteHost(h);
                             }}
                             className="p-1 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer"
                             title="删除"
@@ -442,6 +479,147 @@ export const HostSidebar: React.FC = () => {
           <span>本地终端</span>
         </button>
       </div>
+
+      {/* Host Item Context Menu */}
+      {hostCtxMenu && (
+        <div
+          style={{
+            left: Math.min(hostCtxMenu.x, window.innerWidth - 205),
+            top: Math.min(hostCtxMenu.y, window.innerHeight - 280),
+          }}
+          className="fixed z-50 w-[196px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl text-[12px]"
+        >
+          <button
+            type="button"
+            onClick={() => void connectSavedHost(hostCtxMenu.host)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--accent)] font-medium cursor-pointer text-left"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>连接主机</span>
+          </button>
+          {hostCtxMenu.host.protocol !== "telnet" && (
+            <button
+              type="button"
+              onClick={async () => {
+                const targetHost = hostCtxMenu.host;
+                const before = new Set(Object.keys(useAppStore.getState().sessions));
+                await connectSavedHost(targetHost);
+                const created = Object.values(useAppStore.getState().sessions).find(
+                  (s) => !before.has(s.sessionId) && s.protocol !== "telnet"
+                );
+                if (created) openXftpTab(created.sessionId);
+              }}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>连接并打开 Xftp</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => openHostModal(hostCtxMenu.host)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Edit3 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span>编辑连接</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void cloneHost(hostCtxMenu.host)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span>克隆副本</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void exportSshConfig({ hostIds: [hostCtxMenu.host.id], includeNotes: true })
+                .then((txt) => bridge.copyText(txt))
+                .then(() => toast.success(`已复制「${hostCtxMenu.host.name}」OpenSSH 配置`))
+                .catch((err) => toast.error(`导出失败: ${String(err)}`));
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <FileCode2 className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+            <span>复制 OpenSSH 配置</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = hostCtxMenu.host;
+              void exportXshellXsh(target.id)
+                .then(async (xsh) => {
+                  const defaultName = `${target.name || target.host}.xsh`;
+                  if (isTauriRuntime()) {
+                    const p = await bridge.pickSaveFile(defaultName, [
+                      { name: "Xshell Session", extensions: ["xsh"] },
+                    ]);
+                    if (!p) return;
+                    await bridge.saveTextToPath(p, xsh);
+                    toast.success(`已导出 .xsh → ${p}`);
+                  } else {
+                    await bridge.saveTextToPath(defaultName, xsh);
+                    toast.success(`已导出 ${defaultName}`);
+                  }
+                })
+                .catch((err) => toast.error(`导出 .xsh 失败: ${String(err)}`));
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
+          >
+            <FileDown className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
+            <span>导出为 Xshell (.xsh)</span>
+          </button>
+          <div className="my-1 h-px bg-[var(--border-hairline)]" />
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteHost(hostCtxMenu.host)}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer text-left"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除主机</span>
+          </button>
+        </div>
+      )}
+
+      {/* Host Delete Confirmation Modal */}
+      {confirmDeleteHost && (
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmDeleteHost(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-[360px] rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-4 space-y-3">
+            <div className="text-[13px] font-semibold text-[var(--sig-crimson)]">
+              确认删除主机「{confirmDeleteHost.name}」？
+            </div>
+            <p className="text-[11.5px] font-mono-code text-[var(--text-secondary)]">
+              {confirmDeleteHost.username}@{confirmDeleteHost.host}:{confirmDeleteHost.port}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteHost(null)}
+                className="h-7 px-3 rounded-[5px] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-secondary)] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const id = confirmDeleteHost.id;
+                  setConfirmDeleteHost(null);
+                  await removeHost(id);
+                }}
+                className="h-7 px-3 rounded-[5px] bg-[var(--sig-crimson)] text-white text-[11.5px] font-semibold cursor-pointer"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -5,7 +5,12 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 
 ---
 
-## 核心特性 / Key Features (v0.4.1)
+## 核心特性 / Key Features (v0.4.2)
+
+- **企业级安全、并发与稳定性深度加固 (v0.4.2)**
+  - **加密与密钥库加固**：修复首次初始化密钥库竞态、异常 UTF-8 路径下的敏感内存清零、`known_hosts` 域名大小写归一化、`export_ssh_config` 跳板机传递导出、本地磁盘受保护根目录/符号链接防护及 Windows 保留设备名/ADS 过滤；代理凭证严格脱敏并支持独立密文/明文配置包迁移。
+  - **高并发 SSH / SFTP / Telnet / MCP 生命周期**：`Handle` 无锁并发复用、每通道超时与 10 MiB 命令输出上限、SFTP 断连一键取消传输与 `.part` 原子下载、MCP HTTP 服务关闭即时中断活跃连接及 Stdio 代理超时保护。
+  - **UI 细节与跨窗口一致性**：新增 `Ctrl+/` 快捷键一览弹窗、主机列表右键菜单与二次删除确认（主机/片段/SFTP/进程终止）、Light 模式图表与焦点环 WCAG 对比度优化、IME 组合输入防护及独立 Xftp 窗口实时状态同步。
 
 - **绿色便携配置目录 & 无缝升级迁移 (`<exe_dir>/config/`)**
   - 默认优先在可执行文件同级 `config/` 目录持久化主机配置、AES-256-GCM 密钥库、命令片段、已知指纹与全局设置（可在「设置 → 外观与终端」一键查看并打开），替换升级新版后自动兼容并无损继承旧版系统目录及早期配置。
@@ -77,11 +82,11 @@ npm run tauri dev
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-local.ps1
 ```
-编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe`、`arcshell-mcp.exe` 与 NSIS 安装包 `ArcShell_0.4.1_x64-setup.exe`）。
+编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe`、`arcshell-mcp.exe` 与 NSIS 安装包 `ArcShell_0.4.2_x64-setup.exe`）。
 
 ### 4. GitHub Actions 自动多平台编译发布
 推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 全平台包、`arcshell-mcp` CLI 可执行文件与鸿蒙 PC (`.hap`) 编译并发布到 GitHub Releases：
 ```bash
-git tag v0.4.1
-git push origin v0.4.1
+git tag v0.4.2
+git push origin v0.4.2
 ```

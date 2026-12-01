@@ -46,15 +46,21 @@ export const KeyManagerModal: React.FC = () => {
       ? sessions[activeTab.primarySessionId]
       : undefined;
 
-  const [targetSessionId, setTargetSessionId] = useState("");
+  const [targetSessionId, setTargetSessionId] = useState(
+    () => activeRemoteSession?.sessionId ?? remoteSessions[0]?.sessionId ?? ""
+  );
 
   useEffect(() => {
     if (activeRemoteSession?.sessionId) {
       setTargetSessionId(activeRemoteSession.sessionId);
-    } else if (remoteSessions.length > 0 && !remoteSessions.some((s) => s.sessionId === targetSessionId)) {
+    }
+  }, [activeRemoteSession?.sessionId]);
+
+  useEffect(() => {
+    if (remoteSessions.length > 0 && !remoteSessions.some((s) => s.sessionId === targetSessionId)) {
       setTargetSessionId(remoteSessions[0].sessionId);
     }
-  }, [activeRemoteSession?.sessionId, remoteSessions, targetSessionId]);
+  }, [remoteSessions, targetSessionId]);
 
   const loadKeys = useCallback(async () => {
     setLoading(true);

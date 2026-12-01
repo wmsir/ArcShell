@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
+import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, Keyboard, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 
@@ -21,6 +21,7 @@ export const CommandPalette: React.FC = () => {
     openXftpTab,
     openXftpWindow,
     openSettingsTab,
+    setShortcutsOpen,
     togglePaneLock,
     updateSettings,
   } = useAppStore();
@@ -78,6 +79,14 @@ export const CommandPalette: React.FC = () => {
       subtitle: "启用本地 Streamable HTTP / arcshell-mcp Stdio 协议与令牌管理",
       icon: <Cpu className="w-4 h-4 text-[var(--sig-emerald)]" />,
       run: () => openSettingsTab("mcp"),
+    });
+    list.push({
+      id: "act-shortcuts",
+      kind: "Help",
+      title: "查看全部快捷键一览 (Ctrl+/)",
+      subtitle: "浏览全局工作区、终端窗格与 Xftp 双栏文件管理快捷键",
+      icon: <Keyboard className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => setShortcutsOpen(true),
     });
     list.push({
       id: "act-demo",
@@ -209,6 +218,7 @@ export const CommandPalette: React.FC = () => {
     openXftpTab,
     openXftpWindow,
     openSettingsTab,
+    setShortcutsOpen,
     togglePaneLock,
     updateSettings,
   ]);

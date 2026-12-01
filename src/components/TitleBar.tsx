@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
-  Command,
   CopyPlus,
   Cpu,
   Edit3,
   ExternalLink,
   FileCode2,
+  Keyboard,
   Minus,
   Plus,
   Radio,
@@ -45,6 +45,7 @@ export const TitleBar: React.FC = () => {
     openHostModal,
     setCommandPaletteOpen,
     setSettingsOpen,
+    setShortcutsOpen,
     cycleUiTheme,
     settings,
   } = useAppStore();
@@ -52,6 +53,10 @@ export const TitleBar: React.FC = () => {
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const cancelRenameRef = useRef(false);
+  const isMac =
+    typeof navigator !== "undefined" &&
+    /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
   useEffect(() => {
     if (!tabMenu) return;
@@ -111,12 +116,12 @@ export const TitleBar: React.FC = () => {
         type="button"
         onClick={() => setCommandPaletteOpen(true)}
         className="mx-2 h-[24px] px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
-        title="快速连接 / 命令面板 (Ctrl+K)"
+        title={`快速连接 / 命令面板 (${isMac ? "⌘K" : "Ctrl+K"})`}
       >
         <Search className="w-3 h-3 text-[var(--accent)]" />
         <span className="hidden sm:inline">快速连接 / 搜索</span>
-        <kbd className="ml-1 px-1 py-0.2 rounded text-[10px] font-mono-code bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-hairline)] flex items-center gap-0.5">
-          <Command className="w-2.5 h-2.5" />K
+        <kbd className="ml-1 px-1 py-0.2 rounded text-[10px] font-mono-code bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-hairline)]">
+          {isMac ? "⌘K" : "Ctrl+K"}
         </kbd>
       </button>
 
@@ -161,14 +166,21 @@ export const TitleBar: React.FC = () => {
                   onChange={(e) => setRenameValue(e.target.value)}
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter") {
+                      cancelRenameRef.current = false;
                       renameTab(tab.id, renameValue);
                       setRenamingTabId(null);
                     } else if (e.key === "Escape") {
+                      cancelRenameRef.current = true;
                       setRenamingTabId(null);
                     }
                   }}
                   onBlur={() => {
+                    if (cancelRenameRef.current) {
+                      cancelRenameRef.current = false;
+                      return;
+                    }
                     renameTab(tab.id, renameValue);
                     setRenamingTabId(null);
                   }}
@@ -209,9 +221,10 @@ export const TitleBar: React.FC = () => {
             </div>
           );
         })}
+      </div>
 
-        {/* New tab buttons */}
-        <div className="flex items-center gap-1 ml-1 mb-1 shrink-0">
+      {/* Pinned New Session Action Strip (never scrolled out by many tabs) */}
+      <div className="flex items-center gap-1 px-1.5 h-full shrink-0">
           <button
             type="button"
             onClick={() => openHostModal(null)}
@@ -219,7 +232,7 @@ export const TitleBar: React.FC = () => {
             title="新建 SSH / Telnet 主机连接 (Alt+N)"
           >
             <Plus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-            <span className="hidden md:inline">新建主机</span>
+            <span className="hidden xl:inline">新建主机</span>
           </button>
           <button
             type="button"
@@ -228,7 +241,7 @@ export const TitleBar: React.FC = () => {
             title="打开本地终端 (PowerShell / Bash)"
           >
             <Terminal className="w-3 h-3 shrink-0" />
-            <span className="hidden lg:inline">本地终端</span>
+            <span className="hidden xl:inline">本地终端</span>
           </button>
           <button
             type="button"
@@ -246,13 +259,20 @@ export const TitleBar: React.FC = () => {
             title="打开 Xftp 全屏双栏文件传输工作区 (Alt+F)"
           >
             <ArrowLeftRight className="w-3 h-3 shrink-0" />
-            <span className="hidden md:inline">Xftp 传输</span>
+            <span className="hidden lg:inline">Xftp 传输</span>
           </button>
-        </div>
       </div>
 
       {/* Right utilities + Window controls */}
       <div className="flex items-center h-full shrink-0 border-l border-[var(--border-hairline)]">
+        <button
+          type="button"
+          onClick={() => setShortcutsOpen(true)}
+          className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+          title={`快捷键一览 (${isMac ? "⌘/" : "Ctrl+/"})`}
+        >
+          <Keyboard className="w-3.5 h-3.5" />
+        </button>
         <button
           type="button"
           onClick={() => void cycleUiTheme()}

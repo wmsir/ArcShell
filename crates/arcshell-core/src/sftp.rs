@@ -2,14 +2,13 @@ use crate::models::{SftpEntry, TransferDirection, TransferProgressEvent, Transfe
 use crate::ssh::SshManager;
 use anyhow::{anyhow, Context, Result};
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{FileAttributes, FilePermissions};
+use russh_sftp::protocol::{FileAttributes, FilePermissions, OpenFlags};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Mutex, Notify, Semaphore};
+use tokio::sync::{watch, Mutex, Semaphore};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
@@ -22,31 +21,39 @@ const MAX_EDITABLE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone)]
 struct CancelHandle {
-    flag: Arc<AtomicBool>,
-    notify: Arc<Notify>,
+    tx: Arc<watch::Sender<bool>>,
+    rx: watch::Receiver<bool>,
 }
 
 impl CancelHandle {
     fn new() -> Self {
+        let (tx, rx) = watch::channel(false);
         Self {
-            flag: Arc::new(AtomicBool::new(false)),
-            notify: Arc::new(Notify::new()),
+            tx: Arc::new(tx),
+            rx,
         }
     }
 
     fn cancel(&self) {
-        self.flag.store(true, Ordering::SeqCst);
-        self.notify.notify_waiters();
+        let _ = self.tx.send(true);
     }
 
     fn is_cancelled(&self) -> bool {
-        self.flag.load(Ordering::SeqCst)
+        *self.rx.borrow()
+    }
+
+    async fn cancelled(&self) {
+        if *self.rx.borrow() {
+            return;
+        }
+        let mut rx = self.rx.clone();
+        let _ = rx.wait_for(|v| *v).await;
     }
 }
 
 pub struct SftpManager {
     ssh: Arc<SshManager>,
-    cancels: Arc<Mutex<HashMap<String, CancelHandle>>>,
+    cancels: Arc<Mutex<HashMap<String, (String, CancelHandle)>>>,
     semaphore: Arc<Semaphore>,
 }
 
@@ -66,10 +73,12 @@ impl SftpManager {
             return Ok(existing.clone());
         }
 
-        let channel = {
-            let handle = session.handle.lock().await;
-            handle.channel_open_session().await?
-        };
+        let channel = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            session.handle.channel_open_session(),
+        )
+        .await
+        .map_err(|_| anyhow!("opening SFTP channel timed out"))??;
         channel.request_subsystem(true, "sftp").await?;
         let sftp = SftpSession::new(channel.into_stream())
             .await
@@ -80,10 +89,15 @@ impl SftpManager {
         Ok(arc_sftp)
     }
 
-    async fn invalidate_sftp(&self, session_id: &str) {
+    async fn invalidate_sftp_if_same(&self, session_id: &str, failed: &Arc<SftpSession>) {
         if let Ok(session) = self.ssh.get_session(session_id).await {
-            if let Some(old) = session.sftp.lock().await.take() {
-                let _ = old.close().await;
+            let mut guard = session.sftp.lock().await;
+            if let Some(existing) = guard.as_ref() {
+                if Arc::ptr_eq(existing, failed) {
+                    if let Some(old) = guard.take() {
+                        let _ = old.close().await;
+                    }
+                }
             }
         }
     }
@@ -91,28 +105,44 @@ impl SftpManager {
     pub async fn cancel_transfer(&self, task_id: &str) {
         let handle = {
             let guard = self.cancels.lock().await;
-            guard.get(task_id).cloned()
+            guard.get(task_id).map(|(_, h)| h.clone())
         };
         if let Some(h) = handle {
             h.cancel();
         }
     }
 
-    async fn register_cancel(&self, task_id: &str) -> CancelHandle {
+    pub async fn cancel_session_transfers(&self, session_id: &str) {
+        let handles: Vec<CancelHandle> = {
+            let guard = self.cancels.lock().await;
+            guard
+                .values()
+                .filter(|(sid, _)| sid == session_id)
+                .map(|(_, h)| h.clone())
+                .collect()
+        };
+        for h in handles {
+            h.cancel();
+        }
+    }
+
+    async fn register_cancel(&self, session_id: &str, task_id: &str) -> CancelHandle {
         let handle = CancelHandle::new();
         self.cancels
             .lock()
             .await
-            .insert(task_id.to_string(), handle.clone());
+            .insert(task_id.to_string(), (session_id.to_string(), handle.clone()));
         handle
     }
 
     pub async fn list_dir(&self, session_id: &str, path: &str) -> Result<(String, Vec<SftpEntry>)> {
-        match self.list_dir_once(session_id, path).await {
+        let sftp = self.get_sftp(session_id).await?;
+        match self.list_dir_once(session_id, &sftp, path).await {
             Ok(res) => Ok(res),
             Err(err) if is_recoverable_sftp_err(&err) => {
-                self.invalidate_sftp(session_id).await;
-                self.list_dir_once(session_id, path).await
+                self.invalidate_sftp_if_same(session_id, &sftp).await;
+                let fresh = self.get_sftp(session_id).await?;
+                self.list_dir_once(session_id, &fresh, path).await
             }
             Err(err) => Err(err),
         }
@@ -121,22 +151,57 @@ impl SftpManager {
     pub async fn is_remote_dir(&self, session_id: &str, path: &str) -> Result<bool> {
         let clean = sanitize_remote_path(path)?;
         let sftp = self.get_sftp(session_id).await?;
-        let meta = sftp.metadata(&clean).await?;
-        Ok(meta.is_dir())
+        match sftp.metadata(&clean).await {
+            Ok(meta) => Ok(meta.is_dir()),
+            Err(err) => {
+                let aerr: anyhow::Error = err.into();
+                if is_recoverable_sftp_err(&aerr) {
+                    self.invalidate_sftp_if_same(session_id, &sftp).await;
+                    let fresh = self.get_sftp(session_id).await?;
+                    Ok(fresh.metadata(&clean).await?.is_dir())
+                } else {
+                    Err(aerr)
+                }
+            }
+        }
     }
 
-    async fn list_dir_once(&self, session_id: &str, path: &str) -> Result<(String, Vec<SftpEntry>)> {
+    async fn list_dir_once(
+        &self,
+        session_id: &str,
+        sftp: &SftpSession,
+        path: &str,
+    ) -> Result<(String, Vec<SftpEntry>)> {
         if path.contains('\0') {
             return Err(anyhow!("invalid remote path containing NUL byte"));
         }
-        let sftp = self.get_sftp(session_id).await?;
-        let query = if path.trim().is_empty() || path.trim() == "~" {
-            "."
+        let trimmed = path.trim();
+        let query = if trimmed.is_empty() || trimmed == "~" {
+            ".".to_string()
+        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            let home = if let Ok(sess) = self.ssh.get_session(session_id).await {
+                let cached = sess.home_dir.lock().await.clone();
+                if let Some(h) = cached {
+                    h
+                } else if let Ok(dot) = sftp.canonicalize(".").await {
+                    *sess.home_dir.lock().await = Some(dot.clone());
+                    dot
+                } else {
+                    ".".to_string()
+                }
+            } else {
+                ".".to_string()
+            };
+            if rest.is_empty() {
+                home
+            } else {
+                join_posix(&home, rest)
+            }
         } else {
-            path.trim()
+            trimmed.to_string()
         };
         let resolved = sftp
-            .canonicalize(query)
+            .canonicalize(&query)
             .await
             .with_context(|| format!("failed resolving remote path '{query}'"))?;
 
@@ -155,7 +220,11 @@ impl SftpManager {
             let file_type = item.file_type();
             let perms_raw = meta.permissions.unwrap_or(0);
             let perms_mode = perms_raw & 0o7777;
-            let perms_octal = format!("{:03o}", perms_raw & 0o777);
+            let perms_octal = if perms_mode > 0o777 {
+                format!("{:04o}", perms_mode)
+            } else {
+                format!("{:03o}", perms_mode & 0o777)
+            };
             let is_symlink = file_type.is_symlink();
             let full_path = join_posix(&resolved, &name);
             let is_dir = if is_symlink {
@@ -207,7 +276,15 @@ impl SftpManager {
     pub async fn create_dir(&self, session_id: &str, path: &str) -> Result<()> {
         let clean = sanitize_remote_path(path)?;
         let sftp = self.get_sftp(session_id).await?;
-        ensure_remote_dir_recursive(&sftp, &clean).await
+        match ensure_remote_dir_recursive(&sftp, &clean).await {
+            Ok(()) => Ok(()),
+            Err(err) if is_recoverable_sftp_err(&err) => {
+                self.invalidate_sftp_if_same(session_id, &sftp).await;
+                let fresh = self.get_sftp(session_id).await?;
+                ensure_remote_dir_recursive(&fresh, &clean).await
+            }
+            Err(err) => Err(err),
+        }
     }
 
     pub async fn create_empty_file(&self, session_id: &str, path: &str) -> Result<()> {
@@ -216,9 +293,24 @@ impl SftpManager {
             return Err(anyhow!("cannot create file at '/'"));
         }
         let sftp = self.get_sftp(session_id).await?;
-        let mut f = sftp.create(&clean).await?;
-        f.shutdown().await?;
-        Ok(())
+        let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
+        let create_once = |client: Arc<SftpSession>, target: String| async move {
+            let mut f = client
+                .open_with_flags(&target, flags)
+                .await
+                .with_context(|| format!("failed creating empty file '{target}' (already exists or permission denied)"))?;
+            f.shutdown().await?;
+            Ok::<(), anyhow::Error>(())
+        };
+        match create_once(sftp.clone(), clean.clone()).await {
+            Ok(()) => Ok(()),
+            Err(err) if is_recoverable_sftp_err(&err) => {
+                self.invalidate_sftp_if_same(session_id, &sftp).await;
+                let fresh = self.get_sftp(session_id).await?;
+                create_once(fresh, clean).await
+            }
+            Err(err) => Err(err),
+        }
     }
 
     pub async fn rename(&self, session_id: &str, old_path: &str, new_path: &str) -> Result<()> {
@@ -228,63 +320,120 @@ impl SftpManager {
             return Err(anyhow!("invalid target path '/'"));
         }
         let sftp = self.get_sftp(session_id).await?;
-        sftp.rename(&clean_old, &clean_new)
-            .await
-            .with_context(|| format!("failed moving/renaming '{clean_old}' -> '{clean_new}'"))?;
-        Ok(())
+        match sftp.rename(&clean_old, &clean_new).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                let aerr: anyhow::Error = anyhow::Error::from(err)
+                    .context(format!("failed moving/renaming '{clean_old}' -> '{clean_new}'"));
+                if is_recoverable_sftp_err(&aerr) {
+                    self.invalidate_sftp_if_same(session_id, &sftp).await;
+                    let fresh = self.get_sftp(session_id).await?;
+                    fresh
+                        .rename(&clean_old, &clean_new)
+                        .await
+                        .with_context(|| format!("failed moving/renaming '{clean_old}' -> '{clean_new}'"))?;
+                    Ok(())
+                } else {
+                    Err(aerr)
+                }
+            }
+        }
     }
 
     pub async fn chmod(&self, session_id: &str, path: &str, mode_octal: &str) -> Result<()> {
         let clean = sanitize_remote_path(path)?;
+        let mode = parse_chmod_mode(mode_octal)?;
         let sftp = self.get_sftp(session_id).await?;
-        let mode = u32::from_str_radix(mode_octal.trim(), 8)
-            .with_context(|| format!("invalid octal mode: {mode_octal}"))?;
         let attrs = FileAttributes {
             permissions: Some(mode),
             ..Default::default()
         };
-        sftp.set_metadata(&clean, attrs)
-            .await
-            .with_context(|| format!("failed chmod {mode_octal} on '{clean}'"))?;
-        Ok(())
+        match sftp.set_metadata(&clean, attrs).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                let aerr: anyhow::Error =
+                    anyhow::Error::from(err).context(format!("failed chmod {mode_octal} on '{clean}'"));
+                if is_recoverable_sftp_err(&aerr) {
+                    self.invalidate_sftp_if_same(session_id, &sftp).await;
+                    let fresh = self.get_sftp(session_id).await?;
+                    let attrs2 = FileAttributes {
+                        permissions: Some(mode),
+                        ..Default::default()
+                    };
+                    fresh
+                        .set_metadata(&clean, attrs2)
+                        .await
+                        .with_context(|| format!("failed chmod {mode_octal} on '{clean}'"))?;
+                    Ok(())
+                } else {
+                    Err(aerr)
+                }
+            }
+        }
     }
 
     pub async fn delete_entry(&self, session_id: &str, path: &str, is_dir: bool) -> Result<()> {
         let clean = validate_delete_target(path)?;
         let sftp = self.get_sftp(session_id).await?;
-        if !is_dir {
-            sftp.remove_file(&clean)
-                .await
-                .with_context(|| format!("failed removing file '{clean}'"))?;
-            return Ok(());
-        }
-        delete_remote_dir_recursive(&sftp, &clean).await
-    }
-
-    pub async fn read_text_file(&self, session_id: &str, path: &str) -> Result<String> {
-        match self.read_text_file_once(session_id, path).await {
-            Ok(res) => Ok(res),
+        let res = Self::delete_entry_once(&sftp, &clean, is_dir).await;
+        match res {
+            Ok(()) => Ok(()),
             Err(err) if is_recoverable_sftp_err(&err) => {
-                self.invalidate_sftp(session_id).await;
-                self.read_text_file_once(session_id, path).await
+                self.invalidate_sftp_if_same(session_id, &sftp).await;
+                let fresh = self.get_sftp(session_id).await?;
+                Self::delete_entry_once(&fresh, &clean, is_dir).await
             }
             Err(err) => Err(err),
         }
     }
 
-    async fn read_text_file_once(&self, session_id: &str, path: &str) -> Result<String> {
-        let clean = sanitize_remote_path(path)?;
+    async fn delete_entry_once(sftp: &SftpSession, clean: &str, is_dir: bool) -> Result<()> {
+        let meta = sftp
+            .symlink_metadata(clean)
+            .await
+            .with_context(|| format!("failed stating '{clean}' before delete"))?;
+        // Never recurse through a symlink pointing to a directory: only unlink the symlink itself.
+        if meta.file_type().is_symlink() || !is_dir || !meta.file_type().is_dir() {
+            sftp.remove_file(clean)
+                .await
+                .with_context(|| format!("failed removing '{}'", clean))?;
+            return Ok(());
+        }
+        delete_remote_dir_recursive(sftp, clean).await
+    }
+
+    pub async fn read_text_file(&self, session_id: &str, path: &str) -> Result<String> {
         let sftp = self.get_sftp(session_id).await?;
+        match self.read_text_file_once(&sftp, path).await {
+            Ok(res) => Ok(res),
+            Err(err) if is_recoverable_sftp_err(&err) => {
+                self.invalidate_sftp_if_same(session_id, &sftp).await;
+                let fresh = self.get_sftp(session_id).await?;
+                self.read_text_file_once(&fresh, path).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn read_text_file_once(&self, sftp: &SftpSession, path: &str) -> Result<String> {
+        let clean = sanitize_remote_path(path)?;
         let meta = sftp.metadata(&clean).await?;
         if let Some(sz) = meta.size {
-            if sz as usize > MAX_EDITABLE_BYTES {
+            if sz > MAX_EDITABLE_BYTES as u64 {
                 return Err(anyhow!(
                     "file is too large for inline editor ({:.2} MB > 2 MB limit)",
                     sz as f64 / (1024.0 * 1024.0)
                 ));
             }
         }
-        let bytes = sftp.read(&clean).await?;
+        let file = sftp.open(&clean).await?;
+        let mut bytes = Vec::with_capacity(
+            meta.size
+                .map(|s| (s as usize).min(MAX_EDITABLE_BYTES))
+                .unwrap_or(4096),
+        );
+        let mut limited = tokio::io::AsyncReadExt::take(file, (MAX_EDITABLE_BYTES as u64) + 1);
+        limited.read_to_end(&mut bytes).await?;
         if bytes.len() > MAX_EDITABLE_BYTES {
             return Err(anyhow!("file exceeds 2 MB inline editor limit"));
         }
@@ -292,22 +441,28 @@ impl SftpManager {
     }
 
     pub async fn write_text_file(&self, session_id: &str, path: &str, content: &str) -> Result<()> {
-        match self.write_text_file_once(session_id, path, content).await {
+        let sftp = self.get_sftp(session_id).await?;
+        match self.write_text_file_once(&sftp, path, content).await {
             Ok(()) => Ok(()),
             Err(err) if is_recoverable_sftp_err(&err) => {
-                self.invalidate_sftp(session_id).await;
-                self.write_text_file_once(session_id, path, content).await
+                self.invalidate_sftp_if_same(session_id, &sftp).await;
+                let fresh = self.get_sftp(session_id).await?;
+                self.write_text_file_once(&fresh, path, content).await
             }
             Err(err) => Err(err),
         }
     }
 
-    async fn write_text_file_once(&self, session_id: &str, path: &str, content: &str) -> Result<()> {
+    async fn write_text_file_once(
+        &self,
+        sftp: &SftpSession,
+        path: &str,
+        content: &str,
+    ) -> Result<()> {
         let clean = sanitize_remote_path(path)?;
         if clean == "/" {
             return Err(anyhow!("cannot write file to '/'"));
         }
-        let sftp = self.get_sftp(session_id).await?;
         sftp.write(&clean, content.as_bytes()).await?;
         Ok(())
     }
@@ -321,72 +476,86 @@ impl SftpManager {
     ) -> Result<Vec<String>> {
         let clean_remote_dir = sanitize_remote_path(remote_dir)?;
         let sftp = self.get_sftp(session_id).await?;
-        let mut pending_files: Vec<(PathBuf, String, u64)> = Vec::new();
 
-        for raw_local in local_paths {
-            let local_root = PathBuf::from(&raw_local);
-            if !local_root.exists() {
-                continue;
-            }
-            let root_name = local_root
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "upload".to_string());
-            let clean_root_name = sanitize_entry_name(&root_name)?;
+        type UploadScanResult = (Vec<String>, Vec<(PathBuf, String, u64)>);
+        let (dirs_to_create, pending_files) = tokio::task::spawn_blocking(move || -> Result<UploadScanResult> {
+            let mut dirs = Vec::new();
+            let mut files = Vec::new();
 
-            if local_root.is_file() {
-                let remote_file = join_posix(&clean_remote_dir, &clean_root_name);
-                let size = tokio::fs::metadata(&local_root)
-                    .await
-                    .map(|m| m.len())
-                    .unwrap_or(0);
-                pending_files.push((local_root, remote_file, size));
-            } else if local_root.is_dir() {
-                let remote_base = join_posix(&clean_remote_dir, &clean_root_name);
-                ensure_remote_dir_recursive(&sftp, &remote_base).await?;
+            for raw_local in local_paths {
+                let local_root = PathBuf::from(&raw_local);
+                let root_meta = std::fs::symlink_metadata(&local_root)
+                    .with_context(|| format!("local path does not exist: '{}'", local_root.display()))?;
+                if root_meta.file_type().is_symlink() {
+                    return Err(anyhow!(
+                        "refusing to upload top-level symlink '{}'",
+                        local_root.display()
+                    ));
+                }
+                let root_name = local_root
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "upload".to_string());
+                let clean_root_name = sanitize_entry_name(&root_name)?;
 
-                for entry in WalkDir::new(&local_root)
-                    .follow_links(false)
-                    .max_depth(MAX_RECURSION_DEPTH)
-                    .into_iter()
-                    .filter_map(|e| e.ok())
-                {
-                    if entry.file_type().is_symlink() {
-                        continue;
-                    }
-                    let rel = match entry.path().strip_prefix(&local_root) {
-                        Ok(r) => r,
-                        Err(_) => continue,
-                    };
-                    if rel.as_os_str().is_empty() {
-                        continue;
-                    }
-                    let mut clean_parts = Vec::new();
-                    for c in rel.components() {
-                        if let Component::Normal(os) = c {
-                            let part = sanitize_entry_name(&os.to_string_lossy())?;
-                            clean_parts.push(part);
+                if root_meta.is_file() {
+                    let remote_file = join_posix(&clean_remote_dir, &clean_root_name);
+                    files.push((local_root, remote_file, root_meta.len()));
+                } else if root_meta.is_dir() {
+                    let remote_base = join_posix(&clean_remote_dir, &clean_root_name);
+                    dirs.push(remote_base.clone());
+
+                    for entry_res in WalkDir::new(&local_root)
+                        .follow_links(false)
+                        .max_depth(MAX_RECURSION_DEPTH)
+                    {
+                        let entry = entry_res.map_err(|e| {
+                            anyhow!("failed traversing local directory '{}': {e}", local_root.display())
+                        })?;
+                        if entry.file_type().is_symlink() {
+                            continue;
                         }
-                    }
-                    if clean_parts.is_empty() {
-                        continue;
-                    }
-                    let rel_posix = clean_parts.join("/");
-                    let target_remote = join_posix(&remote_base, &rel_posix);
-                    if entry.file_type().is_dir() {
-                        ensure_remote_dir_recursive(&sftp, &target_remote).await?;
-                    } else if entry.file_type().is_file() {
-                        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                        pending_files.push((entry.path().to_path_buf(), target_remote, size));
+                        let rel = match entry.path().strip_prefix(&local_root) {
+                            Ok(r) => r,
+                            Err(_) => continue,
+                        };
+                        if rel.as_os_str().is_empty() {
+                            continue;
+                        }
+                        let mut clean_parts = Vec::new();
+                        for c in rel.components() {
+                            if let Component::Normal(os) = c {
+                                let part = sanitize_entry_name(&os.to_string_lossy())?;
+                                clean_parts.push(part);
+                            }
+                        }
+                        if clean_parts.is_empty() {
+                            continue;
+                        }
+                        let rel_posix = clean_parts.join("/");
+                        let target_remote = join_posix(&remote_base, &rel_posix);
+                        if entry.file_type().is_dir() {
+                            dirs.push(target_remote);
+                        } else if entry.file_type().is_file() {
+                            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                            files.push((entry.path().to_path_buf(), target_remote, size));
+                        }
                     }
                 }
             }
+            Ok((dirs, files))
+        })
+        .await
+        .map_err(|e| anyhow!("upload walk task failed: {e}"))??;
+
+        for dir in dirs_to_create {
+            ensure_remote_dir_recursive(&sftp, &dir).await?;
         }
 
         let mut task_ids = Vec::with_capacity(pending_files.len());
         for (local_path, remote_path, total_bytes) in pending_files {
             let task_id = Uuid::new_v4().to_string();
-            let cancel_handle = self.register_cancel(&task_id).await;
+            let cancel_handle = self.register_cancel(session_id, &task_id).await;
             let file_name = local_path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -517,7 +686,7 @@ impl SftpManager {
         let mut task_ids = Vec::with_capacity(pending_files.len());
         for (remote_file, local_file, known_size) in pending_files {
             let task_id = Uuid::new_v4().to_string();
-            let cancel_handle = self.register_cancel(&task_id).await;
+            let cancel_handle = self.register_cancel(session_id, &task_id).await;
             let file_name = local_file
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -574,7 +743,7 @@ impl SftpManager {
 async fn run_upload_task(
     sftp: Arc<SftpSession>,
     semaphore: Arc<Semaphore>,
-    cancels: Arc<Mutex<HashMap<String, CancelHandle>>>,
+    cancels: Arc<Mutex<HashMap<String, (String, CancelHandle)>>>,
     cancel_handle: CancelHandle,
     task_id: String,
     session_id: String,
@@ -587,7 +756,7 @@ async fn run_upload_task(
 ) {
     let permit = tokio::select! {
         biased;
-        _ = cancel_handle.notify.notified() => {
+        _ = cancel_handle.cancelled() => {
             cancels.lock().await.remove(&task_id);
             on_progress(TransferProgressEvent {
                 task_id,
@@ -661,7 +830,7 @@ async fn run_upload_task(
 
             let read_res = tokio::select! {
                 biased;
-                _ = cancel_handle.notify.notified() => {
+                _ = cancel_handle.cancelled() => {
                     let _ = remote_file.shutdown().await;
                     return Err(anyhow!("cancelled"));
                 }
@@ -673,7 +842,7 @@ async fn run_upload_task(
 
             tokio::select! {
                 biased;
-                _ = cancel_handle.notify.notified() => {
+                _ = cancel_handle.cancelled() => {
                     let _ = remote_file.shutdown().await;
                     return Err(anyhow!("cancelled"));
                 }
@@ -727,7 +896,7 @@ async fn run_upload_task(
             });
         }
         Err(e) => {
-            let is_cancel = e.to_string() == "cancelled";
+            let is_cancel = cancel_handle.is_cancelled();
             on_progress(TransferProgressEvent {
                 task_id,
                 session_id,
@@ -753,7 +922,7 @@ async fn run_upload_task(
 async fn run_download_task(
     sftp: Arc<SftpSession>,
     semaphore: Arc<Semaphore>,
-    cancels: Arc<Mutex<HashMap<String, CancelHandle>>>,
+    cancels: Arc<Mutex<HashMap<String, (String, CancelHandle)>>>,
     cancel_handle: CancelHandle,
     task_id: String,
     session_id: String,
@@ -766,7 +935,7 @@ async fn run_download_task(
 ) {
     let permit = tokio::select! {
         biased;
-        _ = cancel_handle.notify.notified() => {
+        _ = cancel_handle.cancelled() => {
             cancels.lock().await.remove(&task_id);
             on_progress(TransferProgressEvent {
                 task_id,
@@ -834,12 +1003,28 @@ async fn run_download_task(
         error: None,
     });
 
+    // Stage download into a sibling .part file so cancelling or failing never destroys
+    // a pre-existing local file at `local_path`.
+    let part_path = PathBuf::from(format!(
+        "{}.arcshell.{}.part",
+        local_path.display(),
+        &task_id[..8.min(task_id.len())]
+    ));
+
     let result: Result<u64> = async {
         if let Some(parent) = local_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
+        if let Ok(meta) = tokio::fs::symlink_metadata(&local_path).await {
+            if meta.file_type().is_symlink() {
+                return Err(anyhow!(
+                    "refusing to overwrite local symlink '{}'",
+                    local_path.display()
+                ));
+            }
+        }
         let mut remote_file = sftp.open(&remote_path).await?;
-        let mut local_file = tokio::fs::File::create(&local_path).await?;
+        let mut local_file = tokio::fs::File::create(&part_path).await?;
         let mut buf = vec![0u8; CHUNK_SIZE];
         let mut transferred = 0u64;
         let started = Instant::now();
@@ -851,7 +1036,7 @@ async fn run_download_task(
             }
             let n = tokio::select! {
                 biased;
-                _ = cancel_handle.notify.notified() => {
+                _ = cancel_handle.cancelled() => {
                     return Err(anyhow!("cancelled"));
                 }
                 r = remote_file.read(&mut buf) => r?,
@@ -882,6 +1067,17 @@ async fn run_download_task(
             }
         }
         local_file.flush().await?;
+        local_file.sync_all().await?;
+        drop(local_file);
+        tokio::fs::rename(&part_path, &local_path)
+            .await
+            .with_context(|| {
+                format!(
+                    "failed committing downloaded file '{}' -> '{}'",
+                    part_path.display(),
+                    local_path.display()
+                )
+            })?;
         Ok(transferred)
     }
     .await;
@@ -906,10 +1102,8 @@ async fn run_download_task(
             });
         }
         Err(e) => {
-            let is_cancel = e.to_string() == "cancelled";
-            if is_cancel {
-                let _ = tokio::fs::remove_file(&local_path).await;
-            }
+            let _ = tokio::fs::remove_file(&part_path).await;
+            let is_cancel = cancel_handle.is_cancelled();
             on_progress(TransferProgressEvent {
                 task_id,
                 session_id,
@@ -1000,8 +1194,42 @@ pub fn sanitize_entry_name(name: &str) -> Result<String> {
         || name.contains('/')
         || name.contains('\\')
         || name.contains('\0')
+        || name.contains(':')
+        || name.ends_with('.')
+        || name.ends_with(' ')
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
     {
         return Err(anyhow!("unsafe or invalid entry name: '{name}'"));
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        return Err(anyhow!("reserved Windows device name not allowed: '{name}'"));
     }
     let mut comps = Path::new(name).components();
     match (comps.next(), comps.next()) {
@@ -1041,16 +1269,19 @@ async fn ensure_remote_dir_recursive(sftp: &SftpSession, path: &str) -> Result<(
         String::new()
     };
     for part in trimmed.split('/').filter(|p| !p.is_empty()) {
-        if acc.is_empty() {
-            acc.push_str(part);
-        } else if acc == "/" {
+        if acc.is_empty() || acc == "/" {
             acc.push_str(part);
         } else {
             acc.push('/');
             acc.push_str(part);
         }
         if !sftp.try_exists(&acc).await.unwrap_or(false) {
-            let _ = sftp.create_dir(&acc).await;
+            if let Err(err) = sftp.create_dir(&acc).await {
+                if !sftp.try_exists(&acc).await.unwrap_or(false) {
+                    return Err(anyhow::Error::from(err)
+                        .context(format!("failed creating remote directory '{acc}'")));
+                }
+            }
         }
     }
     Ok(())
@@ -1105,6 +1336,19 @@ async fn delete_remote_dir_recursive(sftp: &SftpSession, root: &str) -> Result<(
     Ok(())
 }
 
+fn parse_chmod_mode(mode_octal: &str) -> Result<u32> {
+    let trimmed = mode_octal.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("chmod mode cannot be empty"));
+    }
+    let mode = u32::from_str_radix(trimmed, 8)
+        .with_context(|| format!("invalid octal mode: {mode_octal}"))?;
+    if mode > 0o7777 {
+        return Err(anyhow!("chmod mode must be <= 7777"));
+    }
+    Ok(mode)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1148,5 +1392,20 @@ mod tests {
             validate_delete_target("/var/log/old/").unwrap(),
             "/var/log/old"
         );
+    }
+
+    #[test]
+    fn rejects_windows_reserved_names_ads_and_validates_chmod() {
+        for bad in ["CON", "nul", "COM1.txt", "lpt9.log", "foo:bar", "aux."] {
+            assert!(sanitize_entry_name(bad).is_err(), "expected err for {bad}");
+        }
+        assert_eq!(sanitize_entry_name("console.log").unwrap(), "console.log");
+
+        assert_eq!(parse_chmod_mode("4755").unwrap(), 0o4755);
+        assert_eq!(parse_chmod_mode("0644").unwrap(), 0o644);
+        assert!(parse_chmod_mode("10000").is_err());
+        assert!(parse_chmod_mode("77777").is_err());
+        assert!(parse_chmod_mode("999").is_err());
+        assert!(parse_chmod_mode("  ").is_err());
     }
 }

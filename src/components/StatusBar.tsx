@@ -2,7 +2,15 @@ import React from "react";
 import { Cpu, Highlighter, Lock, ShieldCheck, Terminal, Unlock, Wifi, Zap } from "lucide-react";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
-export const StatusBar: React.FC = () => {
+interface StatusBarProps {
+  standalone?: boolean;
+  standaloneSessionId?: string;
+}
+
+export const StatusBar: React.FC<StatusBarProps> = ({
+  standalone = false,
+  standaloneSessionId,
+}) => {
   const {
     tabs,
     activeTabId,
@@ -17,11 +25,20 @@ export const StatusBar: React.FC = () => {
     openSettingsTab,
   } = useAppStore();
   const activeTab = tabs.find((t) => t.id === activeTabId);
-  const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
+  const activeSession = standalone
+    ? standaloneSessionId
+      ? sessions[standaloneSessionId]
+      : undefined
+    : activeTab
+    ? sessions[activeTab.primarySessionId]
+    : undefined;
   const metrics = activeSession ? latestTelemetry[activeSession.sessionId] : undefined;
   const runningTx = transfers.filter((t) => t.status === "running").length;
-  const paneCount = activeTab && activeTab.viewMode !== "xftp" ? collectLeafPanes(activeTab.root).length : 0;
-  const activePaneLocked = activeTab ? Boolean(lockedPanes[activeTab.activePaneId]) : false;
+  const paneCount =
+    !standalone && activeTab && activeTab.viewMode !== "xftp"
+      ? collectLeafPanes(activeTab.root).length
+      : 0;
+  const activePaneLocked = !standalone && activeTab ? Boolean(lockedPanes[activeTab.activePaneId]) : false;
   const mcpEnabled = Boolean(settings.mcp?.enabled);
   const mcpPort = mcpStatus?.port || settings.mcp?.port || 17890;
 
@@ -53,62 +70,66 @@ export const StatusBar: React.FC = () => {
       </div>
 
       <div className="flex items-center gap-2 shrink-0 font-mono-code">
-        <button
-          type="button"
-          onClick={() => void updateSettings({ quickCommandBarOpen: !settings.quickCommandBarOpen })}
-          className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
-            settings.quickCommandBarOpen
-              ? "text-[var(--sig-amber)] bg-[var(--sig-amber)]/12"
-              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          }`}
-          title="切换快捷命令栏 (Alt+Q)"
-        >
-          <Zap className="w-3 h-3" />
-          <span className="hidden sm:inline">快捷栏</span>
-        </button>
+        {!standalone && (
+          <>
+            <button
+              type="button"
+              onClick={() => void updateSettings({ quickCommandBarOpen: !settings.quickCommandBarOpen })}
+              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                settings.quickCommandBarOpen
+                  ? "text-[var(--sig-amber)] bg-[var(--sig-amber)]/12"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+              title="切换快捷命令栏 (Alt+Q)"
+            >
+              <Zap className="w-3 h-3" />
+              <span className="hidden sm:inline">快捷栏</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => void updateSettings({ composeBarOpen: !settings.composeBarOpen })}
-          className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
-            settings.composeBarOpen
-              ? "text-[var(--accent)] bg-[var(--accent-soft)]"
-              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          }`}
-          title="切换命令行编排栏 (Alt+C)"
-        >
-          <Terminal className="w-3 h-3" />
-          <span className="hidden sm:inline">编排栏</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => void updateSettings({ composeBarOpen: !settings.composeBarOpen })}
+              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                settings.composeBarOpen
+                  ? "text-[var(--accent)] bg-[var(--accent-soft)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+              title="切换命令行编排栏 (Alt+C)"
+            >
+              <Terminal className="w-3 h-3" />
+              <span className="hidden sm:inline">编排栏</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => void updateSettings({ highlightEnabled: !settings.highlightEnabled })}
-          className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
-            settings.highlightEnabled
-              ? "text-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12"
-              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          }`}
-          title="切换关键字高亮引擎"
-        >
-          <Highlighter className="w-3 h-3" />
-          <span className="hidden md:inline">高亮</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => void updateSettings({ highlightEnabled: !settings.highlightEnabled })}
+              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                settings.highlightEnabled
+                  ? "text-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+              title="切换关键字高亮引擎"
+            >
+              <Highlighter className="w-3 h-3" />
+              <span className="hidden md:inline">高亮</span>
+            </button>
 
-        {activeTab && (
-          <button
-            type="button"
-            onClick={() => togglePaneLock(activeTab.activePaneId)}
-            className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
-              activePaneLocked
-                ? "text-[var(--sig-crimson)] bg-[var(--sig-crimson)]/15"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-            title="锁定/解锁当前窗格输入 (Alt+L)"
-          >
-            {activePaneLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-            <span className="hidden md:inline">{activePaneLocked ? "已锁定" : "未锁"}</span>
-          </button>
+            {activeTab && activeTab.viewMode !== "xftp" && (
+              <button
+                type="button"
+                onClick={() => togglePaneLock(activeTab.activePaneId)}
+                className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                  activePaneLocked
+                    ? "text-[var(--sig-crimson)] bg-[var(--sig-crimson)]/15"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+                title="锁定/解锁当前窗格输入 (Alt+L)"
+              >
+                {activePaneLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                <span className="hidden md:inline">{activePaneLocked ? "已锁定" : "未锁"}</span>
+              </button>
+            )}
+          </>
         )}
 
         <button

@@ -40,5 +40,8 @@ jobs:
           npx tsc --noEmit
           npm run build
 
+      - name: Run Rust Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Run Rust Workspace Tests
         run: cargo test --workspace

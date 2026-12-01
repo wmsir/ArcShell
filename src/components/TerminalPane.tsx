@@ -111,9 +111,25 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   );
 
   const handleExportLog = useCallback(async () => {
-    const content = getPaneAuditLog(paneId);
+    let content = getPaneAuditLog(paneId);
     if (!content.trim()) {
-      toast.info("当前审计日志为空，请先开启 Rec 录制终端输出");
+      const rec = termRegistry.get(paneId);
+      if (rec) {
+        const buf = rec.term.buffer.active;
+        const lines: string[] = [];
+        for (let i = 0; i < buf.length; i++) {
+          lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+        }
+        while (lines.length > 0 && lines[lines.length - 1] === "") {
+          lines.pop();
+        }
+        if (lines.length > 0) {
+          content = `=== ArcShell Terminal Scrollback Export (${new Date().toISOString()}) ===\n${lines.join("\n")}\n`;
+        }
+      }
+    }
+    if (!content.trim()) {
+      toast.info("当前终端缓冲与审计日志均为空");
       return;
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -199,56 +215,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       const search = new SearchAddon();
       term.loadAddon(fit);
       term.loadAddon(search);
-      term.loadAddon(new WebLinksAddon());
-
-      term.attachCustomKeyEventHandler((e) => {
-        if (e.type !== "keydown") return true;
-        // Let Alt+C / Alt+Q / Alt+L / Alt+N / Alt+1..9 bubble to App global shortcuts
-        if (e.altKey && !e.ctrlKey && !e.metaKey) {
-          const k = e.key.toLowerCase();
-          if (k === "c" || k === "q" || k === "l" || k === "n" || /^[1-9]$/.test(k)) {
-            return false;
-          }
-        }
-        const mod = e.ctrlKey || e.metaKey;
-        if (!mod) return true;
-
-        const key = e.key.toLowerCase();
-        // Let global shortcuts (Ctrl+K, Ctrl+Tab, Ctrl+Shift+T, font zoom Ctrl+=/+/ -/0) bubble to window
-        if (
-          e.key === "Tab" ||
-          (key === "t" && e.shiftKey) ||
-          (!e.altKey && (key === "k" || key === "=" || key === "+" || key === "-" || key === "0"))
-        ) {
-          return false;
-        }
-        // Ctrl+F -> open inline terminal find bar
-        if (key === "f" && !e.shiftKey) {
-          e.preventDefault();
-          setSearchOpen(true);
-          return false;
-        }
-        // Ctrl+Shift+C -> copy selection
-        if (key === "c" && e.shiftKey) {
-          const sel = term.getSelection();
-          if (sel) {
-            void bridge.copyText(sel);
-            term.clearSelection();
-          }
-          return false;
-        }
-        // Ctrl+Shift+V -> paste clipboard with multiline safety check
-        if (key === "v" && e.shiftKey) {
-          void bridge
-            .readText()
-            .then((text) => {
-              if (text) attemptPasteText(text);
-            })
-            .catch(() => {});
-          return false;
-        }
-        return true;
-      });
+      term.loadAddon(
+        new WebLinksAddon((_, uri) => {
+          void bridge.openUrl(uri);
+        })
+      );
 
       rec = {
         term,
@@ -265,9 +236,60 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         highlightDecoder: new TextDecoder("utf-8", { fatal: false }),
         altScreen: false,
         pendingAnsiTail: "",
+        auditPendingTail: "",
       };
       termRegistry.set(paneId, rec);
     }
+
+    // Bind custom key handler on every mount so split/reorder remounts use fresh closures
+    rec.term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      // Let Alt+C / Alt+Q / Alt+L / Alt+N / Alt+F / Alt+1..9 bubble to App global shortcuts
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === "c" || k === "q" || k === "l" || k === "n" || k === "f" || /^[1-9]$/.test(k)) {
+          return false;
+        }
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return true;
+
+      const key = e.key.toLowerCase();
+      // Let global shortcuts (Ctrl+K, Ctrl+/, Ctrl+Tab, Ctrl+Shift+T, font zoom Ctrl+=/+/ -/0) bubble to window
+      if (
+        e.key === "Tab" ||
+        (key === "t" && e.shiftKey) ||
+        (!e.altKey && (key === "k" || key === "/" || key === "=" || key === "+" || key === "-" || key === "0"))
+      ) {
+        return false;
+      }
+      // Ctrl+F -> open inline terminal find bar
+      if (key === "f" && !e.shiftKey) {
+        e.preventDefault();
+        setSearchOpen(true);
+        return false;
+      }
+      // Ctrl+Shift+C -> copy selection
+      if (key === "c" && e.shiftKey) {
+        const sel = rec.term.getSelection();
+        if (sel) {
+          void bridge.copyText(sel);
+          rec.term.clearSelection();
+        }
+        return false;
+      }
+      // Ctrl+Shift+V -> paste clipboard with multiline safety check
+      if (key === "v" && e.shiftKey) {
+        void bridge
+          .readText()
+          .then((text) => {
+            if (text) attemptPasteText(text);
+          })
+          .catch(() => {});
+        return false;
+      }
+      return true;
+    });
 
     mount.innerHTML = "";
     mount.appendChild(rec.hostEl);
@@ -374,19 +396,25 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     };
     rec.hostEl.addEventListener("paste", onPasteCapture, true);
 
+    let resizeRaf: number | null = null;
     const observer = new ResizeObserver(() => {
-      const current = termRegistry.get(paneId);
-      if (!current) return;
-      try {
-        current.fit.fit();
-        void bridge.resizeShellPane(kind, paneId, current.term.cols, current.term.rows);
-      } catch {
-        // ignore resize errors when hidden
-      }
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        const current = termRegistry.get(paneId);
+        if (!current) return;
+        try {
+          current.fit.fit();
+          void bridge.resizeShellPane(kind, paneId, current.term.cols, current.term.rows);
+        } catch {
+          // ignore resize errors when hidden
+        }
+      });
     });
     observer.observe(mount);
 
     return () => {
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
       if (copyTimer) clearTimeout(copyTimer);
       onDataDisposable.dispose();
       onSelDisposable.dispose();

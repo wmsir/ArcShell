@@ -7,9 +7,8 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
-use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 const PREFIX: &str = "enc:v1:";
@@ -24,7 +23,7 @@ fn derive_passphrase_key(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
     state.copy_from_slice(&hasher.finalize());
     for _ in 0..PW_KDF_ROUNDS {
         let mut round = Sha256::new();
-        round.update(&state);
+        round.update(state);
         round.update(salt);
         state.copy_from_slice(&round.finalize());
     }
@@ -83,13 +82,17 @@ pub fn decrypt_with_passphrase(stored: &str, passphrase: &str) -> Result<String>
     key.zeroize();
 
     let nonce = Nonce::from_slice(nonce_bytes);
-    let mut plaintext = cipher
+    let plaintext = cipher
         .decrypt(nonce, ciphertext)
         .map_err(|_| anyhow!("decryption failed: wrong passphrase or corrupted backup bundle"))?;
-    let out = String::from_utf8(std::mem::take(&mut plaintext))
-        .context("decrypted bundle is not valid utf-8");
-    plaintext.zeroize();
-    out
+    match String::from_utf8(plaintext) {
+        Ok(s) => Ok(s),
+        Err(e) => {
+            let mut bytes = e.into_bytes();
+            bytes.zeroize();
+            Err(anyhow!("decrypted bundle is not valid utf-8"))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -104,22 +107,26 @@ impl Drop for VaultCrypto {
 }
 
 impl VaultCrypto {
+    fn read_existing_key(key_path: &Path) -> Result<Self> {
+        let raw = Zeroizing::new(
+            fs::read_to_string(key_path)
+                .with_context(|| format!("failed reading vault key at {}", key_path.display()))?,
+        );
+        let decoded = Zeroizing::new(
+            B64.decode(raw.trim())
+                .context("failed decoding vault master key")?,
+        );
+        if decoded.len() != 32 {
+            return Err(anyhow!("invalid vault master key length"));
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&decoded);
+        Ok(Self { key })
+    }
+
     pub fn load_or_init(key_path: &Path) -> Result<Self> {
         if key_path.exists() {
-            let raw = Zeroizing::new(
-                fs::read_to_string(key_path)
-                    .with_context(|| format!("failed reading vault key at {}", key_path.display()))?,
-            );
-            let decoded = Zeroizing::new(
-                B64.decode(raw.trim())
-                    .context("failed decoding vault master key")?,
-            );
-            if decoded.len() != 32 {
-                return Err(anyhow!("invalid vault master key length"));
-            }
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&decoded);
-            return Ok(Self { key });
+            return Self::read_existing_key(key_path);
         }
 
         if let Some(parent) = key_path.parent() {
@@ -129,43 +136,51 @@ impl VaultCrypto {
         OsRng.fill_bytes(&mut key);
         let encoded = Zeroizing::new(B64.encode(key));
 
-        let parent = key_path.parent().unwrap_or_else(|| Path::new("."));
-        let tmp_path = parent.join(format!(".vault.key.{}.tmp", Uuid::new_v4()));
-        let write_res = (|| -> Result<()> {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp_path)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
-            }
-            file.write_all(encoded.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&tmp_path, key_path)?;
-            Ok(())
-        })();
-        if let Err(e) = write_res {
-            let _ = fs::remove_file(&tmp_path);
-            key.zeroize();
-            return Err(e);
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
         }
 
-        Ok(Self { key })
+        match opts.open(key_path) {
+            Ok(mut file) => {
+                let write_res = (|| -> Result<()> {
+                    file.write_all(encoded.as_bytes())?;
+                    file.sync_all()?;
+                    Ok(())
+                })();
+                if let Err(e) = write_res {
+                    drop(file);
+                    let _ = fs::remove_file(key_path);
+                    key.zeroize();
+                    return Err(e);
+                }
+                Ok(Self { key })
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                key.zeroize();
+                Self::read_existing_key(key_path)
+            }
+            Err(e) => {
+                key.zeroize();
+                Err(e.into())
+            }
+        }
     }
 
     pub fn from_raw_key(key: [u8; 32]) -> Self {
         Self { key }
     }
 
+    pub fn is_encrypted(stored: &str) -> bool {
+        stored.starts_with(PREFIX)
+    }
+
     pub fn encrypt(&self, plaintext: &str) -> Result<String> {
         if plaintext.is_empty() {
             return Ok(String::new());
-        }
-        if plaintext.starts_with(PREFIX) {
-            return Ok(plaintext.to_string());
         }
         let cipher = Aes256Gcm::new_from_slice(&self.key)
             .map_err(|e| anyhow!("cipher init failed: {e}"))?;
@@ -202,13 +217,17 @@ impl VaultCrypto {
         let cipher = Aes256Gcm::new_from_slice(&self.key)
             .map_err(|e| anyhow!("cipher init failed: {e}"))?;
         let nonce = Nonce::from_slice(nonce_bytes);
-        let mut plaintext = cipher
+        let plaintext = cipher
             .decrypt(nonce, ciphertext)
             .map_err(|_| anyhow!("decryption failed: vault key mismatch or tampered data"))?;
-        let out = String::from_utf8(std::mem::take(&mut plaintext))
-            .context("decrypted secret is not utf-8");
-        plaintext.zeroize();
-        out
+        match String::from_utf8(plaintext) {
+            Ok(s) => Ok(s),
+            Err(e) => {
+                let mut bytes = e.into_bytes();
+                bytes.zeroize();
+                Err(anyhow!("decrypted secret is not utf-8"))
+            }
+        }
     }
 }
 

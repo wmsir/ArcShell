@@ -7,7 +7,7 @@ use crate::ArcShellCore;
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -511,7 +511,7 @@ impl McpEngine {
             }
             "ssh_connect" => {
                 let cb = self.effective_host_key_cb(settings.mcp.auto_trust_known_hosts);
-                if args.get("host_id").is_some() || args.get("host_name").is_some() {
+                if opt_str(&args, "host_id").is_some() || opt_str(&args, "host_name").is_some() {
                     let (sid, _) = self.resolve_or_connect_session(&args).await?;
                     let active = self
                         .core
@@ -607,9 +607,19 @@ impl McpEngine {
                 if !settings.mcp.allow_exec {
                     return Err(anyhow!("MCP script execution is disabled by ArcShell settings (allowExec = false)"));
                 }
+                const MAX_LOCAL_SCRIPT_BYTES: u64 = 2 * 1024 * 1024;
                 let script = if let Some(inline) = opt_str(&args, "script") {
                     inline
                 } else if let Some(path) = opt_str(&args, "local_script_path") {
+                    let meta = tokio::fs::metadata(&path)
+                        .await
+                        .map_err(|e| anyhow!("failed stating local script '{path}': {e}"))?;
+                    if meta.len() > MAX_LOCAL_SCRIPT_BYTES {
+                        return Err(anyhow!(
+                            "local script '{path}' exceeds max allowed size ({} > {MAX_LOCAL_SCRIPT_BYTES} bytes)",
+                            meta.len()
+                        ));
+                    }
                     tokio::fs::read_to_string(&path)
                         .await
                         .map_err(|e| anyhow!("failed reading local script '{path}': {e}"))?
@@ -818,8 +828,7 @@ impl McpEngine {
         local_list: Vec<String>,
         download_is_dir: Option<bool>,
     ) -> Result<Value> {
-        let state = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
-        let expected_ids = Arc::new(Mutex::new(HashSet::<String>::new()));
+        let state = Arc::new(std::sync::Mutex::new(HashMap::<String, (bool, Value)>::new()));
         let notify = Arc::new(Notify::new());
 
         let state_cb = state.clone();
@@ -835,16 +844,11 @@ impl McpEngine {
             );
             let tid = evt.task_id.clone();
             let serialized = serde_json::to_value(&evt).unwrap_or_else(|_| json!({}));
-            if let Ok(mut map) = state_cb.try_lock() {
-                map.insert(tid, serialized);
-            } else {
-                let map_ref = state_cb.clone();
-                let n_ref = notify_cb.clone();
-                tokio::spawn(async move {
-                    map_ref.lock().await.insert(tid, serialized);
-                    n_ref.notify_waiters();
-                });
-                return;
+            if let Ok(mut map) = state_cb.lock() {
+                if map.get(&tid).is_some_and(|(is_term, _)| *is_term) {
+                    return;
+                }
+                map.insert(tid, (terminal, serialized));
             }
             if terminal {
                 notify_cb.notify_waiters();
@@ -876,39 +880,40 @@ impl McpEngine {
             return Ok(json!({ "tasks": [], "completed": 0, "failed": 0 }));
         }
 
-        {
-            let mut exp = expected_ids.lock().await;
-            for id in &task_ids {
-                exp.insert(id.clone());
-            }
-        }
-
         let deadline = tokio::time::Instant::now() + Duration::from_secs(MCP_TRANSFER_WAIT_SECS);
         loop {
             let done = {
-                let map = state.lock().await;
-                task_ids.iter().all(|id| {
-                    map.get(id)
-                        .and_then(|v| v.get("status"))
-                        .and_then(|s| s.as_str())
-                        .is_some_and(|st| st == "completed" || st == "failed" || st == "cancelled")
-                })
+                let map = state.lock().map_err(|_| anyhow!("transfer state lock poisoned"))?;
+                task_ids
+                    .iter()
+                    .all(|id| map.get(id).is_some_and(|(is_term, _)| *is_term))
             };
             if done {
                 break;
             }
             if tokio::time::Instant::now() >= deadline {
+                let incomplete: Vec<String> = {
+                    let map = state.lock().map_err(|_| anyhow!("transfer state lock poisoned"))?;
+                    task_ids
+                        .iter()
+                        .filter(|id| !map.get(*id).is_some_and(|(is_term, _)| *is_term))
+                        .cloned()
+                        .collect()
+                };
+                for id in incomplete {
+                    self.core.sftp.cancel_transfer(&id).await;
+                }
                 return Err(anyhow!("SFTP transfer timed out after {MCP_TRANSFER_WAIT_SECS}s"));
             }
             let _ = tokio::time::timeout(Duration::from_millis(250), notify.notified()).await;
         }
 
-        let map = state.lock().await;
+        let map = state.lock().map_err(|_| anyhow!("transfer state lock poisoned"))?;
         let mut results = Vec::with_capacity(task_ids.len());
         let mut completed = 0usize;
         let mut failed = 0usize;
         for id in &task_ids {
-            if let Some(item) = map.get(id) {
+            if let Some((_, item)) = map.get(id) {
                 if item.get("status").and_then(|s| s.as_str()) == Some("completed") {
                     completed += 1;
                 } else {
@@ -1184,6 +1189,54 @@ mod tests {
 
         let audit = engine.get_audit_log().await;
         assert_eq!(audit.len(), 3);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn ssh_connect_null_host_id_falls_through_and_oversized_local_script_rejected() {
+        let dir = std::env::temp_dir().join(format!("arcshell_mcp_v042_{}", Uuid::new_v4()));
+        let core = Arc::new(ArcShellCore::new(dir.clone()).unwrap());
+        let engine = McpEngine::new(core.clone(), None, None, None);
+
+        // null host_id should fall through to required `host` validation instead of saved-host lookup
+        let conn_res = engine
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "ssh_connect",
+                    "arguments": { "host_id": null, "host_name": "  " }
+                }
+            }))
+            .await
+            .unwrap();
+        assert_eq!(conn_res["result"]["isError"], true);
+        let conn_err = conn_res["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(conn_err.contains("host"));
+
+        // Oversized local_script_path must be rejected before reading into memory
+        let big_script = dir.join("too_big.sh");
+        std::fs::write(&big_script, vec![b'a'; 2 * 1024 * 1024 + 64]).unwrap();
+        let script_res = engine
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "ssh_exec_script",
+                    "arguments": {
+                        "session_id": "missing",
+                        "local_script_path": big_script.to_string_lossy().to_string()
+                    }
+                }
+            }))
+            .await
+            .unwrap();
+        assert_eq!(script_res["result"]["isError"], true);
+        let script_err = script_res["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(script_err.contains("exceeds max allowed size"));
 
         let _ = std::fs::remove_dir_all(dir);
     }

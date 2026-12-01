@@ -33,16 +33,17 @@ import type {
 
 const LS_CMD_HISTORY = "arcshell_cmd_history_v1";
 const MAX_CMD_HISTORY = 200;
-const autoReconnectTimers = new Map<
-  string,
-  { timer: ReturnType<typeof setTimeout>; attempts: number }
->();
+const autoReconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const autoReconnectAttempts = new Map<string, number>();
 
-function clearAutoReconnect(paneId: string): void {
-  const rec = autoReconnectTimers.get(paneId);
-  if (rec) {
-    clearTimeout(rec.timer);
+function clearAutoReconnect(paneId: string, resetAttempts = true): void {
+  const timer = autoReconnectTimers.get(paneId);
+  if (timer) {
+    clearTimeout(timer);
     autoReconnectTimers.delete(paneId);
+  }
+  if (resetAttempts) {
+    autoReconnectAttempts.delete(paneId);
   }
 }
 
@@ -224,6 +225,7 @@ interface AppState {
   editingHost: HostPublicView | null;
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
+  shortcutsOpen: boolean;
   keyManagerOpen: boolean;
   editorState: EditorState | null;
   chmodState: ChmodState | null;
@@ -244,6 +246,8 @@ interface AppState {
   // Hosts & Settings
   saveHost: (input: HostInput) => Promise<void>;
   removeHost: (hostId: string) => Promise<void>;
+  refreshHostsFromBackend: () => Promise<void>;
+  refreshSettingsFromBackend: () => Promise<void>;
   cloneHost: (host: HostPublicView) => Promise<void>;
   connectHostGroup: (groupName: string) => Promise<void>;
   importSshConfig: () => Promise<void>;
@@ -284,7 +288,7 @@ interface AppState {
   quickConnect: (req: QuickConnectRequest) => Promise<void>;
   openDemoSession: (opts?: { protocol?: HostProtocol; title?: string; hostLabel?: string }) => void;
   openLocalSession: () => void;
-  reconnectPane: (tabId: string, paneId: string) => Promise<void>;
+  reconnectPane: (tabId: string, paneId: string, fromAutoReconnect?: boolean) => Promise<void>;
   setActiveTab: (tabId: string) => void;
   setActivePane: (tabId: string, paneId: string) => void;
   splitActivePane: (direction: SplitDirection, targetPaneId?: string) => void;
@@ -335,6 +339,7 @@ interface AppState {
   closeHostModal: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
   setKeyManagerOpen: (open: boolean) => void;
   setEditorState: (s: EditorState | null) => void;
   setChmodState: (s: ChmodState | null) => void;
@@ -410,6 +415,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   editingHost: null,
   commandPaletteOpen: false,
   settingsOpen: false,
+  shortcutsOpen: false,
   keyManagerOpen: false,
   editorState: null,
   chmodState: null,
@@ -476,6 +482,38 @@ export const useAppStore = create<AppState>((set, get) => ({
     await bridge.deleteHost(hostId);
     set((s) => ({ hosts: s.hosts.filter((h) => h.id !== hostId) }));
     toast.success("已删除主机配置");
+  },
+
+  refreshHostsFromBackend: async () => {
+    try {
+      const hosts = await bridge.listHosts();
+      set({ hosts });
+    } catch {
+      // ignore transient cross-window sync error
+    }
+  },
+
+  refreshSettingsFromBackend: async () => {
+    try {
+      const fetched = await bridge.getSettings();
+      const merged: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        ...fetched,
+        mcp: {
+          ...DEFAULT_WEB_MCP_SETTINGS,
+          ...(fetched.mcp ?? {}),
+        },
+        highlightRules:
+          Array.isArray(fetched.highlightRules) && fetched.highlightRules.length > 0
+            ? fetched.highlightRules
+            : DEFAULT_HIGHLIGHT_RULES,
+      };
+      document.documentElement.setAttribute("data-theme", merged.theme || "light");
+      set({ settings: merged });
+      await get().refreshMcpState();
+    } catch {
+      // ignore transient cross-window sync error
+    }
   },
 
   cloneHost: async (host) => {
@@ -1143,14 +1181,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  reconnectPane: async (tabId, paneId) => {
-    clearAutoReconnect(paneId);
+  reconnectPane: async (tabId, paneId, fromAutoReconnect = false) => {
+    clearAutoReconnect(paneId, !fromAutoReconnect);
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab) return;
     const target = collectLeafPanes(tab.root).find((l) => l.paneId === paneId);
     if (!target) return;
 
     if (target.kind === "demo") {
+      clearAutoReconnect(paneId, true);
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === tabId
@@ -1175,6 +1214,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (target.kind === "local") {
+      clearAutoReconnect(paneId, true);
       await bridge.closeShellPane("local", paneId).catch(() => {});
       set((s) => ({
         tabs: s.tabs.map((t) =>
@@ -1225,6 +1265,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         throw new Error("缺少主机连接凭证信息，请重新发起连接");
       }
 
+      clearAutoReconnect(paneId, true);
+
       const newSessionMeta: SessionMeta = {
         ...oldMeta,
         sessionId: res.sessionId,
@@ -1234,8 +1276,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const oldStillUsed = get().tabs.some(
         (t) =>
-          t.id !== tabId &&
-          collectLeafPanes(t.root).some((p) => p.paneId !== paneId && p.sessionId === oldSessionId)
+          (t.viewMode === "xftp" && t.primarySessionId === oldSessionId) ||
+          (t.viewMode !== "xftp" &&
+            collectLeafPanes(t.root).some(
+              (p) => !(t.id === tabId && p.paneId === paneId) && p.sessionId === oldSessionId
+            ))
       );
       if (!oldStillUsed && oldSessionId !== res.sessionId) {
         await bridge.disconnectSession(oldSessionId).catch(() => {});
@@ -1303,7 +1348,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   closePane: async (tabId, paneId) => {
-    clearAutoReconnect(paneId);
+    clearAutoReconnect(paneId, true);
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab) return;
     const leaves = collectLeafPanes(tab.root);
@@ -1324,15 +1369,55 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     const nextLeaves = collectLeafPanes(nextRoot);
+
+    let dropSessionId: string | null = null;
+    if (target) {
+      const stillUsed = get().tabs.some((other) => {
+        if (other.id === tabId) {
+          return nextLeaves.some((l) => l.sessionId === target.sessionId);
+        }
+        return (
+          (other.viewMode === "xftp" && other.primarySessionId === target.sessionId) ||
+          (other.viewMode !== "xftp" &&
+            collectLeafPanes(other.root).some((p) => p.sessionId === target.sessionId))
+        );
+      });
+      if (!stillUsed) {
+        dropSessionId = target.sessionId;
+        await bridge.disconnectSession(dropSessionId).catch(() => {});
+      }
+    }
+
     set((s) => {
       const nextLocked = { ...s.lockedPanes };
       delete nextLocked[paneId];
+      const nextSessions = { ...s.sessions };
+      const nextTelemetryHistory = { ...s.telemetryHistory };
+      const nextLatestTelemetry = { ...s.latestTelemetry };
+      const nextSftpPaths = { ...s.sftpTargetPathBySession };
+      if (dropSessionId) {
+        delete nextSessions[dropSessionId];
+        delete nextTelemetryHistory[dropSessionId];
+        delete nextLatestTelemetry[dropSessionId];
+        delete nextSftpPaths[dropSessionId];
+      }
       return {
         lockedPanes: nextLocked,
+        sessions: nextSessions,
+        telemetryHistory: nextTelemetryHistory,
+        latestTelemetry: nextLatestTelemetry,
+        sftpTargetPathBySession: nextSftpPaths,
+        tunnels: dropSessionId
+          ? s.tunnels.filter((t) => t.sessionId !== dropSessionId)
+          : s.tunnels,
         tabs: s.tabs.map((t) =>
           t.id === tabId
             ? {
                 ...t,
+                primarySessionId:
+                  target && t.primarySessionId === target.sessionId
+                    ? nextLeaves[0]?.sessionId ?? t.primarySessionId
+                    : t.primarySessionId,
                 root: nextRoot,
                 activePaneId:
                   t.activePaneId === paneId ? nextLeaves[0]?.paneId ?? "" : t.activePaneId,
@@ -1455,30 +1540,33 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (!ownerTabId || ownerKind !== "ssh") return;
 
-    const prev = autoReconnectTimers.get(paneId);
-    const attempts = (prev?.attempts ?? 0) + 1;
+    const attempts = (autoReconnectAttempts.get(paneId) ?? 0) + 1;
     if (attempts > 3) {
       autoReconnectTimers.delete(paneId);
+      autoReconnectAttempts.delete(paneId);
       return;
     }
-    if (prev) clearTimeout(prev.timer);
+    clearAutoReconnect(paneId, false);
+    autoReconnectAttempts.set(paneId, attempts);
     const delayMs = 2000 * Math.pow(2, attempts - 1);
     const tabIdCopy = ownerTabId;
     const timer = setTimeout(() => {
+      autoReconnectTimers.delete(paneId);
       const latest = get();
       const stillExists = latest.tabs.some(
         (t) =>
+          t.viewMode !== "xftp" &&
           t.id === tabIdCopy &&
           collectLeafPanes(t.root).some((p) => p.paneId === paneId && p.status === "disconnected")
       );
       if (!stillExists || !latest.settings.autoReconnect) {
-        autoReconnectTimers.delete(paneId);
+        autoReconnectAttempts.delete(paneId);
         return;
       }
       toast.info(`检测到连接断开，正在第 ${attempts}/3 次自动重连...`);
-      void latest.reconnectPane(tabIdCopy, paneId);
+      void latest.reconnectPane(tabIdCopy, paneId, true);
     }, delayMs);
-    autoReconnectTimers.set(paneId, { timer, attempts });
+    autoReconnectTimers.set(paneId, timer);
   },
 
   pushTelemetry: (sessionId, metrics) =>
@@ -1613,9 +1701,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncActiveBackendSessions: async () => {
     try {
       const list = await bridge.listActiveSshSessions();
-      if (list.length === 0) return;
+      const activeIds = new Set(list.map((i) => i.sessionId));
       set((s) => {
         const nextSessions = { ...s.sessions };
+        const tabUsedSids = new Set(
+          s.tabs
+            .filter((t) => t.viewMode !== "xftp")
+            .flatMap((t) => collectLeafPanes(t.root).map((p) => p.sessionId))
+        );
+        for (const [sid, meta] of Object.entries(nextSessions)) {
+          if (meta.kind === "ssh" && !activeIds.has(sid)) {
+            if (tabUsedSids.has(sid)) {
+              nextSessions[sid] = { ...meta, status: "disconnected" };
+            } else {
+              delete nextSessions[sid];
+            }
+          }
+        }
         for (const item of list) {
           const prev = nextSessions[item.sessionId];
           nextSessions[item.sessionId] = {
@@ -1624,7 +1726,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             protocol: "ssh",
             label: prev?.label || item.hostLabel,
             hostLabel: `${item.username}@${item.host}:${item.port}`,
-            hostId: prev?.hostId,
+            hostId: prev?.hostId || item.sourceHostId || undefined,
             colorTag: prev?.colorTag || "#38BDF8",
             homeDir: item.homeDir || prev?.homeDir || "/",
             status: "connected",
@@ -1779,6 +1881,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       settingsOpen: open,
       settingsInitialTab: open ? s.settingsInitialTab : "general",
     })),
+  setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setKeyManagerOpen: (open) => set({ keyManagerOpen: open }),
   setEditorState: (s) => set({ editorState: s }),
   setChmodState: (s) => set({ chmodState: s }),

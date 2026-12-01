@@ -14,7 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tokio::sync::RwLock;
 use uuid::Uuid;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const PORTABLE_CONFIG_DIR_NAME: &str = "config";
 
@@ -47,7 +47,50 @@ fn dir_is_writable_or_creatable(dir: &Path) -> bool {
     }
 }
 
+fn copy_dir_files_if_missing(src_dir: &Path, dst_dir: &Path, restrict_unix: bool) {
+    if !src_dir.is_dir() {
+        return;
+    }
+    if fs::create_dir_all(dst_dir).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    if restrict_unix {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dst_dir, fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    let _ = restrict_unix;
+
+    if let Ok(entries) = fs::read_dir(src_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(fname) = p.file_name() {
+                    let dst_file = dst_dir.join(fname);
+                    if !dst_file.exists() && fs::copy(&p, &dst_file).is_ok() {
+                        #[cfg(unix)]
+                        if restrict_unix {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(&dst_file, fs::Permissions::from_mode(0o600));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn migrate_legacy_configs_if_needed(sources: &[PathBuf], target: &Path) {
+    // Only migrate into an uninitialized target directory so we never mix files
+    // from different legacy vaults or overwrite active configuration.
+    let target_initialized = [".vault.key", "hosts.json", "settings.json"]
+        .iter()
+        .any(|name| target.join(name).is_file());
+    if target_initialized {
+        return;
+    }
+
     let core_files = [
         ".vault.key",
         "hosts.json",
@@ -57,6 +100,9 @@ fn migrate_legacy_configs_if_needed(sources: &[PathBuf], target: &Path) {
         "mcp_audit.jsonl",
     ];
     let norm_target = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+
+    // Pick ONE winning source directory: prefer a directory having both hosts.json & .vault.key.
+    let mut best_src: Option<PathBuf> = None;
     for src in sources {
         if !src.is_dir() {
             continue;
@@ -65,40 +111,41 @@ fn migrate_legacy_configs_if_needed(sources: &[PathBuf], target: &Path) {
         if norm_src == norm_target {
             continue;
         }
-        let has_legacy_state = ["hosts.json", "settings.json", "snippets.json", "known_hosts.json"]
+        let has_hosts_and_key = src.join("hosts.json").is_file() && src.join(".vault.key").is_file();
+        let has_any = ["hosts.json", "settings.json", "snippets.json", "known_hosts.json", ".vault.key"]
             .iter()
             .any(|name| src.join(name).is_file());
-        if !has_legacy_state {
-            continue;
+        if has_hosts_and_key {
+            best_src = Some(src.clone());
+            break;
         }
-        let _ = fs::create_dir_all(target);
-        for file in core_files {
-            let src_file = src.join(file);
-            let dst_file = target.join(file);
-            if src_file.is_file() && !dst_file.exists() {
-                let _ = fs::copy(&src_file, &dst_file);
-            }
+        if has_any && best_src.is_none() {
+            best_src = Some(src.clone());
         }
-        let src_keys = src.join("ssh_keys");
-        if src_keys.is_dir() {
-            let dst_keys = target.join("ssh_keys");
-            if fs::create_dir_all(&dst_keys).is_ok() {
-                if let Ok(entries) = fs::read_dir(&src_keys) {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        if p.is_file() {
-                            if let Some(fname) = p.file_name() {
-                                let dst_key = dst_keys.join(fname);
-                                if !dst_key.exists() {
-                                    let _ = fs::copy(&p, &dst_key);
-                                }
-                            }
-                        }
-                    }
-                }
+    }
+
+    let Some(src) = best_src else {
+        return;
+    };
+
+    if fs::create_dir_all(target).is_err() {
+        return;
+    }
+    for file in core_files {
+        let src_file = src.join(file);
+        let dst_file = target.join(file);
+        if src_file.is_file() && !dst_file.exists() && fs::copy(&src_file, &dst_file).is_ok() {
+            #[cfg(unix)]
+            if matches!(file, ".vault.key" | "hosts.json" | "settings.json" | "known_hosts.json") {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&dst_file, fs::Permissions::from_mode(0o600));
             }
         }
     }
+
+    // keygen.rs stores managed keys in data_dir/keys; also migrate ssh_keys fallback if present.
+    copy_dir_files_if_missing(&src.join("keys"), &target.join("keys"), true);
+    copy_dir_files_if_missing(&src.join("ssh_keys"), &target.join("ssh_keys"), true);
 }
 
 pub fn resolve_data_dir_with(exe_dir: Option<&Path>, fallback_app_data: Option<PathBuf>) -> PathBuf {
@@ -214,12 +261,22 @@ impl StorageManager {
     fn to_public_view(&self, h: &HostConfig) -> HostPublicView {
         let mut view = HostPublicView::from(h);
         if let Some(p) = &view.proxy_url {
-            if let Ok(dec) = self.vault.decrypt(p) {
-                view.proxy_url = if dec.trim().is_empty() {
-                    None
-                } else {
-                    Some(dec)
-                };
+            match self.vault.decrypt(p) {
+                Ok(dec) => {
+                    let dec_zero = Zeroizing::new(dec);
+                    let trimmed = dec_zero.trim();
+                    if trimmed.is_empty() {
+                        view.proxy_url = None;
+                        view.has_proxy_credentials = false;
+                    } else {
+                        view.has_proxy_credentials = proxy_has_credentials(trimmed);
+                        view.proxy_url = redact_proxy_credentials(trimmed);
+                    }
+                }
+                Err(_) => {
+                    view.has_proxy_credentials = true;
+                    view.proxy_url = None;
+                }
             }
         }
         view
@@ -319,7 +376,7 @@ impl StorageManager {
             prev.notes = input.notes.take();
             prev.protocol = input.protocol.clone();
             if let Some(mut proxy) = input.proxy_url.take() {
-                let trimmed = proxy.trim().to_string();
+                let mut trimmed = Zeroizing::new(proxy.trim().to_string());
                 if trimmed.is_empty() {
                     prev.proxy_url = None;
                 } else {
@@ -328,11 +385,12 @@ impl StorageManager {
                         .as_deref()
                         .and_then(|enc| self.vault.decrypt(enc).ok())
                         .and_then(|dec| redact_proxy_credentials(&dec))
-                        .is_some_and(|redacted| redacted == trimmed);
+                        .is_some_and(|redacted| redacted == *trimmed);
                     if !keep_existing {
                         prev.proxy_url = Some(self.vault.encrypt(&trimmed)?);
                     }
                 }
+                trimmed.zeroize();
                 proxy.zeroize();
             }
             prev.startup_command = input
@@ -545,14 +603,15 @@ impl StorageManager {
 
     pub async fn list_known_hosts(&self) -> Vec<KnownHostRecord> {
         let mut guard = self.known_hosts.read().await.clone();
-        guard.sort_by(|a, b| b.trusted_at.cmp(&a.trusted_at));
+        guard.sort_by_key(|a| std::cmp::Reverse(a.trusted_at));
         guard
     }
 
     pub async fn remove_known_host(&self, host: &str, port: u16) -> Result<()> {
+        let needle = normalize_known_host(host);
         let mut guard = self.known_hosts.write().await;
         let before = guard.len();
-        guard.retain(|k| !(k.host == host && k.port == port));
+        guard.retain(|k| !(normalize_known_host(&k.host) == needle && k.port == port));
         if guard.len() != before {
             save_json(&self.data_dir.join("known_hosts.json"), &*guard)?;
         }
@@ -560,10 +619,11 @@ impl StorageManager {
     }
 
     pub async fn find_known_host(&self, host: &str, port: u16) -> Option<KnownHostRecord> {
+        let needle = normalize_known_host(host);
         let guard = self.known_hosts.read().await;
         guard
             .iter()
-            .find(|k| k.host == host && k.port == port)
+            .find(|k| normalize_known_host(&k.host) == needle && k.port == port)
             .cloned()
     }
 
@@ -574,15 +634,19 @@ impl StorageManager {
         algorithm: String,
         fingerprint: String,
     ) -> Result<()> {
+        let normalized = normalize_known_host(&host);
         let mut guard = self.known_hosts.write().await;
         let rec = KnownHostRecord {
-            host: host.clone(),
+            host: normalized.clone(),
             port,
             algorithm,
             fingerprint,
             trusted_at: Utc::now().timestamp(),
         };
-        if let Some(pos) = guard.iter().position(|k| k.host == host && k.port == port) {
+        if let Some(pos) = guard
+            .iter()
+            .position(|k| normalize_known_host(&k.host) == normalized && k.port == port)
+        {
             guard[pos] = rec;
         } else {
             guard.push(rec);
@@ -694,26 +758,62 @@ impl StorageManager {
             }
             if let Some(mut pw) = item.password.take() {
                 if !pw.is_empty() {
-                    item.password = Some(self.vault.encrypt(&pw)?);
+                    if VaultCrypto::is_encrypted(&pw) {
+                        let dec = Zeroizing::new(self.vault.decrypt(&pw).map_err(|_| {
+                            anyhow!(
+                                "cannot import encrypted secret from another vault; export an encrypted .arcshell.json backup bundle instead"
+                            )
+                        })?);
+                        item.password = Some(self.vault.encrypt(&dec)?);
+                    } else {
+                        item.password = Some(self.vault.encrypt(&pw)?);
+                    }
                 }
                 pw.zeroize();
             }
             if let Some(mut pem) = item.private_key_pem.take() {
                 if !pem.is_empty() {
-                    item.private_key_pem = Some(self.vault.encrypt(&pem)?);
+                    if VaultCrypto::is_encrypted(&pem) {
+                        let dec = Zeroizing::new(self.vault.decrypt(&pem).map_err(|_| {
+                            anyhow!(
+                                "cannot import encrypted private key from another vault; export an encrypted .arcshell.json backup bundle instead"
+                            )
+                        })?);
+                        item.private_key_pem = Some(self.vault.encrypt(&dec)?);
+                    } else {
+                        item.private_key_pem = Some(self.vault.encrypt(&pem)?);
+                    }
                 }
                 pem.zeroize();
             }
             if let Some(mut pp) = item.passphrase.take() {
                 if !pp.is_empty() {
-                    item.passphrase = Some(self.vault.encrypt(&pp)?);
+                    if VaultCrypto::is_encrypted(&pp) {
+                        let dec = Zeroizing::new(self.vault.decrypt(&pp).map_err(|_| {
+                            anyhow!(
+                                "cannot import encrypted key passphrase from another vault; export an encrypted .arcshell.json backup bundle instead"
+                            )
+                        })?);
+                        item.passphrase = Some(self.vault.encrypt(&dec)?);
+                    } else {
+                        item.passphrase = Some(self.vault.encrypt(&pp)?);
+                    }
                 }
                 pp.zeroize();
             }
             if let Some(mut proxy) = item.proxy_url.take() {
-                let trimmed = proxy.trim().to_string();
+                let trimmed = Zeroizing::new(proxy.trim().to_string());
                 if !trimmed.is_empty() {
-                    item.proxy_url = Some(self.vault.encrypt(&trimmed)?);
+                    if VaultCrypto::is_encrypted(&trimmed) {
+                        let dec = Zeroizing::new(self.vault.decrypt(&trimmed).map_err(|_| {
+                            anyhow!(
+                                "cannot import encrypted proxy URL from another vault; export an encrypted .arcshell.json backup bundle instead"
+                            )
+                        })?);
+                        item.proxy_url = Some(self.vault.encrypt(&dec)?);
+                    } else {
+                        item.proxy_url = Some(self.vault.encrypt(&trimmed)?);
+                    }
                 }
                 proxy.zeroize();
             }
@@ -746,7 +846,22 @@ impl StorageManager {
             guard.iter().map(|h| (h.id.as_str(), h)).collect();
         let selected: Vec<&HostConfig> = match host_ids {
             Some(ids) if !ids.is_empty() => {
-                let wanted: HashSet<String> = ids.into_iter().collect();
+                let mut wanted: HashSet<String> = ids.into_iter().collect();
+                // Include transitive jump hosts so ProxyJump references resolve cleanly.
+                let mut added = true;
+                while added {
+                    added = false;
+                    let cur: Vec<String> = wanted.iter().cloned().collect();
+                    for wid in cur {
+                        if let Some(h) = id_to_host.get(wid.as_str()) {
+                            if let Some(ref jid) = h.jump_host_id {
+                                if id_to_host.contains_key(jid.as_str()) && wanted.insert(jid.clone()) {
+                                    added = true;
+                                }
+                            }
+                        }
+                    }
+                }
                 guard.iter().filter(|h| wanted.contains(&h.id)).collect()
             }
             _ => guard.iter().collect(),
@@ -757,13 +872,21 @@ impl StorageManager {
             if h.protocol == HostProtocol::Telnet {
                 out.push_str(&format!(
                     "# Skipped Telnet session: {} ({}:{})\n\n",
-                    h.name, h.host, h.port
+                    strip_ctl_newlines(&h.name),
+                    strip_ctl_newlines(&h.host),
+                    h.port
                 ));
                 continue;
             }
             let alias = sanitize_ssh_alias(&h.name, &h.host);
+            let clean_host = strip_ctl_newlines(h.host.trim());
+            let clean_user = strip_ctl_newlines(h.username.trim());
             if include_notes {
-                out.push_str(&format!("# {} [{}]\n", h.name, h.group));
+                out.push_str(&format!(
+                    "# {} [{}]\n",
+                    strip_ctl_newlines(&h.name),
+                    strip_ctl_newlines(&h.group)
+                ));
                 if let Some(notes) = &h.notes {
                     let trimmed = notes.trim();
                     if !trimmed.is_empty() {
@@ -774,17 +897,17 @@ impl StorageManager {
                 }
             }
             out.push_str(&format!("Host {alias}\n"));
-            out.push_str(&format!("    HostName {}\n", h.host));
+            out.push_str(&format!("    HostName {clean_host}\n"));
             if h.port != 22 {
                 out.push_str(&format!("    Port {}\n", h.port));
             }
-            if !h.username.trim().is_empty() {
-                out.push_str(&format!("    User {}\n", h.username.trim()));
+            if !clean_user.is_empty() {
+                out.push_str(&format!("    User {clean_user}\n"));
             }
             if let Some(key_path) = &h.private_key_path {
-                let trimmed = key_path.trim();
+                let trimmed = strip_ctl_newlines(key_path.trim());
                 if !trimmed.is_empty() {
-                    out.push_str(&format!("    IdentityFile {}\n", format_ssh_path(trimmed)));
+                    out.push_str(&format!("    IdentityFile {}\n", format_ssh_path(&trimmed)));
                     out.push_str("    IdentitiesOnly yes\n");
                 }
             }
@@ -798,24 +921,28 @@ impl StorageManager {
                 }
             }
             for t in h.auto_tunnels.iter().filter(|t| t.enabled) {
+                let lhost = strip_ctl_newlines(t.local_host.trim());
+                let rhost = strip_ctl_newlines(t.remote_host.trim());
                 match t.kind {
                     TunnelKind::Local => {
                         out.push_str(&format!(
                             "    LocalForward {}:{} {}:{}\n",
-                            t.local_host, t.local_port, t.remote_host, t.remote_port
+                            lhost, t.local_port, rhost, t.remote_port
                         ));
                     }
                     TunnelKind::Remote => {
+                        let bind = if rhost.is_empty() || rhost == "*" {
+                            t.remote_port.to_string()
+                        } else {
+                            format!("{rhost}:{}", t.remote_port)
+                        };
                         out.push_str(&format!(
                             "    RemoteForward {} {}:{}\n",
-                            t.remote_port, t.local_host, t.local_port
+                            bind, lhost, t.local_port
                         ));
                     }
                     TunnelKind::Dynamic => {
-                        out.push_str(&format!(
-                            "    DynamicForward {}:{}\n",
-                            t.local_host, t.local_port
-                        ));
+                        out.push_str(&format!("    DynamicForward {}:{}\n", lhost, t.local_port));
                     }
                 }
             }
@@ -839,27 +966,31 @@ impl StorageManager {
             AuthType::Password => "Password",
             AuthType::PrivateKey => "Public Key",
         };
-        let desc = h.notes.as_deref().unwrap_or("").replace('\n', " ");
+        let desc = strip_ctl_newlines(h.notes.as_deref().unwrap_or(""));
+        let clean_host = strip_ctl_newlines(h.host.trim());
+        let clean_user = strip_ctl_newlines(h.username.trim());
         let mut ini = String::new();
         ini.push_str("[SessionInfo]\nVersion=7.0\n\n");
         ini.push_str("[CONNECTION]\n");
-        ini.push_str(&format!("Host={}\n", h.host));
+        ini.push_str(&format!("Host={clean_host}\n"));
         ini.push_str(&format!("Port={}\n", h.port));
         ini.push_str(&format!("Protocol={protocol}\n"));
-        ini.push_str(&format!("Description={desc}\n"));
+        ini.push_str(&format!("Description={desc}\n\n"));
+        ini.push_str(&format!("[CONNECTION:{protocol}]\n"));
         ini.push_str(&format!("KeepAliveInterval={}\n\n", h.keepalive_sec));
         ini.push_str("[CONNECTION:AUTHENTICATION]\n");
-        ini.push_str(&format!("UserName={}\n", h.username));
+        ini.push_str(&format!("UserName={clean_user}\n"));
         ini.push_str(&format!("Method={auth_method}\n"));
         if let Some(key_path) = &h.private_key_path {
-            if !key_path.trim().is_empty() {
-                ini.push_str(&format!("UserKey={}\n", key_path.trim()));
+            let clean_key = strip_ctl_newlines(key_path.trim());
+            if !clean_key.is_empty() {
+                ini.push_str(&format!("UserKey={clean_key}\n"));
             }
         }
         ini.push_str("\n[TERMINAL]\n");
         ini.push_str(&format!(
             "Type={}\n",
-            h.term_type.as_deref().unwrap_or("xterm-256color")
+            strip_ctl_newlines(h.term_type.as_deref().unwrap_or("xterm-256color"))
         ));
         Ok(ini)
     }
@@ -870,8 +1001,8 @@ impl StorageManager {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-        let reveal_secrets = opts.include_secrets || passphrase.is_some();
+            .map(|s| Zeroizing::new(s.to_string()));
+        let reveal_secrets = opts.include_secrets;
 
         let hosts = if opts.include_hosts {
             let guard = self.hosts.read().await;
@@ -929,7 +1060,7 @@ impl StorageManager {
         };
 
         let envelope = if let Some(pp) = passphrase {
-            let mut raw = serde_json::to_string(&payload)?;
+            let mut raw = Zeroizing::new(serde_json::to_string(&payload)?);
             let encrypted_payload = encrypt_with_passphrase(&raw, &pp)?;
             raw.zeroize();
             ConfigBundleEnvelope {
@@ -938,7 +1069,7 @@ impl StorageManager {
                 config_version: 1,
                 exported_at: Utc::now().timestamp(),
                 encrypted: true,
-                includes_secrets: true,
+                includes_secrets: reveal_secrets,
                 encrypted_payload: Some(encrypted_payload),
                 payload: None,
             }
@@ -971,9 +1102,12 @@ impl StorageManager {
 
         // Backward compatibility: allow importing a raw hosts.json array directly
         if trimmed.starts_with('[') {
-            let hosts = self.import_hosts_json(trimmed, merge).await?;
+            let raw_items: Vec<HostConfig> = serde_json::from_str(trimmed)
+                .context("invalid hosts JSON: expected an array of Host objects")?;
+            let count = raw_items.len();
+            let _ = self.import_hosts_json(trimmed, merge).await?;
             return Ok(ConfigBundleImportResult {
-                hosts_imported: hosts.len(),
+                hosts_imported: count,
                 snippets_imported: 0,
                 known_hosts_imported: 0,
                 settings_updated: false,
@@ -986,6 +1120,9 @@ impl StorageManager {
         if env.format != BUNDLE_FORMAT_ID {
             return Err(anyhow!("unsupported config bundle format: {}", env.format));
         }
+        if env.version > 1 {
+            return Err(anyhow!("unsupported config bundle version: {}", env.version));
+        }
 
         let payload = if env.encrypted {
             let cipher_str = env
@@ -996,22 +1133,37 @@ impl StorageManager {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!("passphrase required to decrypt backup bundle"))?;
-            let mut plain = decrypt_with_passphrase(cipher_str, pp)?;
-            let parsed: ConfigBundlePayload = serde_json::from_str(&plain)
-                .context("failed parsing decrypted backup bundle payload")?;
-            plain.zeroize();
-            parsed
+            let plain = Zeroizing::new(decrypt_with_passphrase(cipher_str, pp)?);
+            serde_json::from_str::<ConfigBundlePayload>(&plain)
+                .context("failed parsing decrypted backup bundle payload")?
         } else {
             env.payload
                 .ok_or_else(|| anyhow!("bundle is missing payload"))?
         };
 
+        // Pre-validate all sections before mutating any persisted files.
+        if let Some(ref hosts) = payload.hosts {
+            for h in hosts {
+                if h.host.trim().is_empty() {
+                    return Err(anyhow!("each imported host must have a non-empty host address"));
+                }
+            }
+        }
+        if let Some(ref snippets) = payload.snippets {
+            for s in snippets {
+                if s.title.trim().is_empty() || s.command.trim().is_empty() {
+                    return Err(anyhow!(
+                        "each imported snippet must have non-empty title and command"
+                    ));
+                }
+            }
+        }
+
         let mut hosts_imported = 0usize;
         if let Some(hosts) = payload.hosts {
             let count = hosts.len();
-            let mut json = serde_json::to_string(&hosts)?;
+            let json = Zeroizing::new(serde_json::to_string(&hosts)?);
             let _ = self.import_hosts_json(&json, merge).await?;
-            json.zeroize();
             hosts_imported = count;
         }
 
@@ -1028,10 +1180,11 @@ impl StorageManager {
             known_hosts_imported = known_hosts.len();
             let mut guard = self.known_hosts.write().await;
             if merge {
-                for rec in known_hosts {
+                for mut rec in known_hosts {
+                    rec.host = normalize_known_host(&rec.host);
                     if let Some(pos) = guard
                         .iter()
-                        .position(|k| k.host == rec.host && k.port == rec.port)
+                        .position(|k| normalize_known_host(&k.host) == rec.host && k.port == rec.port)
                     {
                         guard[pos] = rec;
                     } else {
@@ -1039,7 +1192,13 @@ impl StorageManager {
                     }
                 }
             } else {
-                *guard = known_hosts;
+                *guard = known_hosts
+                    .into_iter()
+                    .map(|mut rec| {
+                        rec.host = normalize_known_host(&rec.host);
+                        rec
+                    })
+                    .collect();
             }
             save_json(&self.data_dir.join("known_hosts.json"), &*guard)?;
         }
@@ -1099,6 +1258,20 @@ struct ConfigBundleEnvelope {
     encrypted_payload: Option<String>,
     #[serde(default)]
     payload: Option<ConfigBundlePayload>,
+}
+
+fn normalize_known_host(host: &str) -> String {
+    host.trim().to_ascii_lowercase()
+}
+
+fn strip_ctl_newlines(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '\r' | '\n' | '\0')).collect()
+}
+
+fn proxy_has_credentials(raw: &str) -> bool {
+    raw.split_once("://")
+        .map(|(_, rest)| rest.contains('@'))
+        .unwrap_or(false)
 }
 
 fn sanitize_ssh_alias(name: &str, host: &str) -> String {
@@ -1169,15 +1342,19 @@ fn redact_proxy_credentials(raw: &str) -> Option<String> {
 pub fn decode_xsh_bytes(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFF, 0xFE]) {
         let words: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         return String::from_utf16_lossy(&words);
     }
     if bytes.starts_with(&[0xFE, 0xFF]) {
         let words: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
             .collect();
         return String::from_utf16_lossy(&words);
     }
@@ -1185,10 +1362,12 @@ pub fn decode_xsh_bytes(bytes: &[u8]) -> String {
         return String::from_utf8_lossy(&bytes[3..]).to_string();
     }
     // Heuristic for BOM-less UTF-16LE ASCII INI files
-    if bytes.len() >= 4 && bytes.len() % 2 == 0 && bytes[1] == 0 && bytes[3] == 0 {
+    if bytes.len() >= 4 && bytes.len().is_multiple_of(2) && bytes[1] == 0 && bytes[3] == 0 {
         let words: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         return String::from_utf16_lossy(&words);
     }
@@ -1273,14 +1452,13 @@ pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
                 "username" => proxy_user = val,
                 _ => {}
             },
-            "TERMINAL" => match key.as_str() {
-                "type" => term_type = Some(val),
-                _ => {}
-            },
-            "CONNECTION:LOGIN_SCRIPTS" => {
-                if key.starts_with("send") && startup_command.is_none() {
-                    startup_command = Some(val);
+            "TERMINAL" => {
+                if key.as_str() == "type" {
+                    term_type = Some(val);
                 }
+            }
+            "CONNECTION:LOGIN_SCRIPTS" if key.starts_with("send") && startup_command.is_none() => {
+                startup_command = Some(val);
             }
             _ => {}
         }
@@ -1497,8 +1675,14 @@ pub fn list_local_dir(dir_path: Option<&str>) -> Result<(String, Vec<LocalFsEntr
     Ok((clean_root, entries))
 }
 
-fn strip_win_verbatim(p: &str) -> String {
-    p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
+pub fn strip_win_verbatim(p: &str) -> String {
+    if let Some(unc) = p.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(stripped) = p.strip_prefix(r"\\?\") {
+        stripped.to_string()
+    } else {
+        p.to_string()
+    }
 }
 
 pub fn generate_mcp_token() -> String {
@@ -1589,22 +1773,71 @@ pub fn local_rename(old_path: &str, new_path: &str) -> Result<()> {
         .with_context(|| format!("failed renaming '{old_trimmed}' to '{new_trimmed}'"))
 }
 
+fn normalize_lexically(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => out.push(comp),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+        }
+    }
+    out
+}
+
 fn is_protected_local_root(path: &Path) -> bool {
-    let raw = strip_win_verbatim(&path.to_string_lossy());
-    let norm = raw.trim().trim_end_matches(['/', '\\']);
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path));
+    if resolved.parent().is_none() {
+        return true;
+    }
+    let clean = strip_win_verbatim(&resolved.to_string_lossy());
+    let norm = clean.trim().trim_end_matches(['/', '\\']);
     if norm.is_empty() {
         return true;
     }
-    // Windows drive root such as "C:" or "C:\"
+    // Windows drive root such as "C:" or UNC share root "\\server\share"
     if norm.len() == 2 && norm.as_bytes()[0].is_ascii_alphabetic() && norm.as_bytes()[1] == b':' {
+        return true;
+    }
+    if let Some(rest) = norm.strip_prefix(r"\\") {
+        if rest.split('\\').filter(|s| !s.is_empty()).count() <= 2 {
+            return true;
+        }
+    }
+    let protected_exact = [
+        "/bin",
+        "/boot",
+        "/dev",
+        "/etc",
+        "/home",
+        "/lib",
+        "/lib64",
+        "/opt",
+        "/proc",
+        "/root",
+        "/sbin",
+        "/sys",
+        "/tmp",
+        "/usr",
+        "/var",
+        "/System",
+        "/Applications",
+        "/Users",
+        r"C:\Windows",
+        r"C:\Program Files",
+        r"C:\Program Files (x86)",
+        r"C:\Users",
+    ];
+    if protected_exact.iter().any(|p| norm.eq_ignore_ascii_case(p)) {
         return true;
     }
     if let Some(home) = dirs::home_dir() {
         let canonical_home = fs::canonicalize(&home).unwrap_or(home);
-        let canonical_target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if strip_win_verbatim(&canonical_home.to_string_lossy())
-            .eq_ignore_ascii_case(&strip_win_verbatim(&canonical_target.to_string_lossy()))
-        {
+        let home_str = strip_win_verbatim(&canonical_home.to_string_lossy());
+        if home_str.trim_end_matches(['/', '\\']).eq_ignore_ascii_case(norm) {
             return true;
         }
     }
@@ -1671,24 +1904,47 @@ pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8], restrict_permissions
     let tmp_path = parent.join(format!(".{}.{}.tmp", file_name, Uuid::new_v4()));
 
     let write_res = (|| -> Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)
-            .with_context(|| format!("failed creating temp file {}", tmp_path.display()))?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         if restrict_permissions {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
         }
         #[cfg(not(unix))]
         let _ = restrict_permissions;
 
+        let mut file = opts
+            .open(&tmp_path)
+            .with_context(|| format!("failed creating temp file {}", tmp_path.display()))?;
+
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp_path, path)
-            .with_context(|| format!("failed renaming {} -> {}", tmp_path.display(), path.display()))?;
+
+        let mut last_err = None;
+        for attempt in 0..5 {
+            match fs::rename(&tmp_path, path) {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) => {
+                    let retryable = cfg!(target_os = "windows") && attempt < 4;
+                    last_err = Some(e);
+                    if retryable {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(e) = last_err {
+            return Err(e).with_context(|| {
+                format!("failed renaming {} -> {}", tmp_path.display(), path.display())
+            });
+        }
         Ok(())
     })();
 
@@ -1876,10 +2132,8 @@ Host *
             .unwrap();
 
         assert!(view.has_password);
-        assert_eq!(
-            view.proxy_url.as_deref(),
-            Some("socks5://user:pass@127.0.0.1:1080")
-        );
+        assert!(view.has_proxy_credentials);
+        assert_eq!(view.proxy_url.as_deref(), Some("socks5://127.0.0.1:1080"));
         let raw_disk = fs::read_to_string(dir.join("hosts.json")).unwrap();
         assert!(!raw_disk.contains("my_secret_pw"));
         assert!(!raw_disk.contains("socks5://user:pass@127.0.0.1:1080"));
@@ -2393,11 +2647,133 @@ Host *
         assert!(summary.settings_updated);
 
         let dst_hosts = dst_mgr.list_hosts().await;
+        assert_eq!(dst_hosts.len(), 1);
         let dec = dst_mgr.get_host_decrypted(&dst_hosts[0].id).await.unwrap();
         assert_eq!(dec.password.as_deref(), Some("MigrateMe!2026"));
         assert_eq!(dst_mgr.get_settings().await.theme, "obsidian");
 
         let _ = fs::remove_dir_all(src_dir);
         let _ = fs::remove_dir_all(dst_dir);
+    }
+
+    #[tokio::test]
+    async fn redacts_proxy_credentials_rejects_foreign_secret_and_exports_transitive_jump() {
+        let dir = std::env::temp_dir().join(format!("arcshell_sec_v042_{}", Uuid::new_v4()));
+        let mgr = StorageManager::init(dir.clone()).unwrap();
+
+        let jump = mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "BastionGateway".into(),
+                group: "Sec".into(),
+                host: "jump.internal".into(),
+                port: 22,
+                username: "jumpuser".into(),
+                auth_type: AuthType::Password,
+                password: Some("jump-pass".into()),
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: Some("socks5://proxyuser:proxypass@127.0.0.1:1080".into()),
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+
+        assert!(jump.has_proxy_credentials);
+        assert_eq!(jump.proxy_url.as_deref(), Some("socks5://127.0.0.1:1080"));
+        assert!(!jump.proxy_url.as_deref().unwrap().contains("proxypass"));
+
+        let dec_jump = mgr.get_host_decrypted(&jump.id).await.unwrap();
+        assert_eq!(
+            dec_jump.proxy_url.as_deref(),
+            Some("socks5://proxyuser:proxypass@127.0.0.1:1080")
+        );
+
+        let target = mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "InnerDB".into(),
+                group: "Sec".into(),
+                host: "10.0.5.9".into(),
+                port: 22,
+                username: "dbadmin".into(),
+                auth_type: AuthType::Password,
+                password: Some("db-pass".into()),
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: Some(jump.id.clone()),
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+
+        // Exporting only `target.id` must transitively include `jump` (`BastionGateway`)
+        let ssh_cfg = mgr
+            .export_ssh_config(Some(vec![target.id.clone()]), true)
+            .await
+            .unwrap();
+        assert!(ssh_cfg.contains("Host InnerDB"));
+        assert!(ssh_cfg.contains("Host BastionGateway"));
+        assert!(ssh_cfg.contains("ProxyJump BastionGateway"));
+
+        // Reject undecryptable foreign encrypted secret in import_hosts_json
+        let foreign = serde_json::json!([{
+            "id": "foreign-1",
+            "name": "ForeignHost",
+            "group": "Default",
+            "host": "10.1.1.2",
+            "port": 22,
+            "username": "root",
+            "authType": "password",
+            "password": "enc:v1:not-valid-for-this-vault"
+        }]);
+        assert!(mgr
+            .import_hosts_json(&foreign.to_string(), true)
+            .await
+            .is_err());
+
+        // Reject future config bundle version > 1
+        let future_bundle = serde_json::json!({
+            "format": "arcshell.config.bundle",
+            "version": 2,
+            "encrypted": false,
+            "includesSecrets": false,
+            "payload": {}
+        });
+        assert!(mgr
+            .import_config_bundle(&future_bundle.to_string(), None, true)
+            .await
+            .is_err());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn protected_local_root_blocks_os_roots_and_unc_shares() {
+        assert!(is_protected_local_root(Path::new("/")));
+        assert!(is_protected_local_root(Path::new(r"C:\Windows")));
+        assert!(is_protected_local_root(Path::new(r"C:\")));
+        assert!(is_protected_local_root(Path::new(r"\\fileserver\share")));
+        #[cfg(unix)]
+        assert!(is_protected_local_root(Path::new("/etc")));
+        assert!(!is_protected_local_root(Path::new("/var/www/arcshell-user-app")));
     }
 }

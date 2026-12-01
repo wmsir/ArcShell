@@ -210,11 +210,20 @@ function highlightPlainSpan(span: string, compiled: CompiledRule[]): string {
 
 // Match CSI, OSC, DCS/PM/APC, or 2-byte ESC sequences verbatim
 const ANSI_ESCAPE_RE =
-  /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~]|[PX^_][^\x1b]*\x1b\\|[@-Z\\-_])/g;
+  /\x1b(?:\][^\x07]*?(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~]|[PX^_][\s\S]*?\x1b\\|[@-Z\\-_])/g;
 
-const ALT_SCREEN_ENTER_RE = /^\x1b\[\?(?:1049|1047|47)h$/;
-const ALT_SCREEN_EXIT_RE = /^\x1b\[\?(?:1049|1047|47)l$/;
+const DEC_PRIVATE_MODE_RE = /^\x1b\[\?([0-9;]+)([hl])$/;
 const MAX_ANSI_TAIL = 256;
+
+function updateAltScreenFromEscape(seq: string, currentAltScreen: boolean): boolean {
+  const m = DEC_PRIVATE_MODE_RE.exec(seq);
+  if (!m) return currentAltScreen;
+  const codes = m[1].split(";");
+  if (!codes.some((c) => c === "1049" || c === "1047" || c === "47")) {
+    return currentAltScreen;
+  }
+  return m[2] === "h";
+}
 
 /**
  * Splits off an incomplete trailing ANSI ESC/CSI/OSC/DCS sequence (up to 256 chars)
@@ -223,28 +232,45 @@ const MAX_ANSI_TAIL = 256;
 export function extractTrailingIncompleteAnsi(text: string): [string, string] {
   if (!text) return ["", ""];
   const searchFrom = Math.max(0, text.length - MAX_ANSI_TAIL);
-  const lastEsc = text.lastIndexOf("\x1b");
-  if (lastEsc < 0 || lastEsc < searchFrom) {
+  let escIdx = text.lastIndexOf("\x1b");
+  if (escIdx < 0 || escIdx < searchFrom) {
     return [text, ""];
   }
-  const tail = text.slice(lastEsc);
+
+  // Handle ST (\x1b\\) split at chunk boundary closing an earlier OSC/DCS/PM/APC sequence
+  if (escIdx === text.length - 1 && escIdx > 0) {
+    const prevEsc = text.lastIndexOf("\x1b", escIdx - 1);
+    if (prevEsc >= searchFrom) {
+      const between = text.slice(prevEsc, escIdx);
+      const opener = text[prevEsc + 1];
+      if (
+        (opener === "]" && !between.includes("\x07") && !between.includes("\x1b\\")) ||
+        ((opener === "P" || opener === "X" || opener === "^" || opener === "_") &&
+          !between.includes("\x1b\\"))
+      ) {
+        escIdx = prevEsc;
+      }
+    }
+  }
+
+  const tail = text.slice(escIdx);
   if (tail.length === 1) {
-    return [text.slice(0, lastEsc), tail];
+    return [text.slice(0, escIdx), tail];
   }
   const next = tail[1];
   if (next === "[") {
     // Incomplete CSI if it doesn't end with CSI final byte [@-~]
     if (!/^\x1b\[[0-9;?]*[ -/]*[@-~]/.test(tail)) {
-      return [text.slice(0, lastEsc), tail];
+      return [text.slice(0, escIdx), tail];
     }
   } else if (next === "]") {
     // Incomplete OSC until \x07 or \x1b\\
-    if (!/^\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/.test(tail)) {
-      return [text.slice(0, lastEsc), tail];
+    if (!/^\x1b\][^\x07]*?(?:\x07|\x1b\\)/.test(tail)) {
+      return [text.slice(0, escIdx), tail];
     }
   } else if (next === "P" || next === "X" || next === "^" || next === "_") {
-    if (!/^\x1b[PX^_][^\x1b]*\x1b\\/.test(tail)) {
-      return [text.slice(0, lastEsc), tail];
+    if (!/^\x1b[PX^_][\s\S]*?\x1b\\/.test(tail)) {
+      return [text.slice(0, escIdx), tail];
     }
   }
   return [text, ""];
@@ -260,8 +286,7 @@ export function scanAltScreenState(text: string, initialAltScreen: boolean): boo
   ANSI_ESCAPE_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = ANSI_ESCAPE_RE.exec(text)) !== null) {
-    if (ALT_SCREEN_ENTER_RE.test(m[0])) altScreen = true;
-    else if (ALT_SCREEN_EXIT_RE.test(m[0])) altScreen = false;
+    altScreen = updateAltScreenFromEscape(m[0], altScreen);
   }
   return altScreen;
 }
@@ -335,8 +360,7 @@ export function applyAnsiHighlightsStateful(
       const span = text.slice(lastIdx, m.index);
       out += altScreen ? span : highlightPlainSpan(span, compiled);
     }
-    if (ALT_SCREEN_ENTER_RE.test(m[0])) altScreen = true;
-    else if (ALT_SCREEN_EXIT_RE.test(m[0])) altScreen = false;
+    altScreen = updateAltScreenFromEscape(m[0], altScreen);
     out += m[0];
     lastIdx = m.index + m[0].length;
   }

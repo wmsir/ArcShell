@@ -39,6 +39,7 @@ export const SnippetsPanel: React.FC = () => {
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("ALL");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const handleExportJson = async () => {
@@ -248,14 +249,36 @@ export const SnippetsPanel: React.FC = () => {
                   >
                     <Edit3 className="w-3 h-3" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void removeSnippet(s.id)}
-                    className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer"
-                    title="删除片段"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+                  {confirmDeleteId === s.id ? (
+                    <span className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          void removeSnippet(s.id);
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-[var(--sig-crimson)] text-white text-[9.5px] font-semibold cursor-pointer"
+                      >
+                        确认
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] text-[9.5px] cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(s.id)}
+                      className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer"
+                      title="删除片段"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

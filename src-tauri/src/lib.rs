@@ -70,41 +70,56 @@ async fn list_hosts(state: State<'_, AppState>) -> Result<Vec<HostPublicView>, S
 
 #[tauri::command]
 async fn upsert_host(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: HostInput,
 ) -> Result<HostPublicView, String> {
-    state.core.storage.upsert_host(input).await.map_err(map_err)
+    let out = state.core.storage.upsert_host(input).await.map_err(map_err)?;
+    let _ = app.emit("hosts-updated", ());
+    Ok(out)
 }
 
 #[tauri::command]
-async fn delete_host(state: State<'_, AppState>, host_id: String) -> Result<(), String> {
-    state.core.storage.delete_host(&host_id).await.map_err(map_err)
+async fn delete_host(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: String,
+) -> Result<(), String> {
+    state.core.storage.delete_host(&host_id).await.map_err(map_err)?;
+    let _ = app.emit("hosts-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
 async fn import_ssh_config(
+    app: AppHandle,
     state: State<'_, AppState>,
     custom_path: Option<String>,
 ) -> Result<Vec<HostPublicView>, String> {
-    state
+    let out = state
         .core
         .storage
         .import_ssh_config_file(custom_path.map(Into::into))
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    let _ = app.emit("hosts-updated", ());
+    Ok(out)
 }
 
 #[tauri::command]
 async fn import_xshell_sessions(
+    app: AppHandle,
     state: State<'_, AppState>,
     paths: Vec<String>,
 ) -> Result<Vec<HostPublicView>, String> {
-    state
+    let out = state
         .core
         .storage
         .import_xshell_sessions(paths)
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    let _ = app.emit("hosts-updated", ());
+    Ok(out)
 }
 
 #[tauri::command]
@@ -122,16 +137,19 @@ async fn export_hosts_json(
 
 #[tauri::command]
 async fn import_hosts_json(
+    app: AppHandle,
     state: State<'_, AppState>,
     json_str: String,
     merge: Option<bool>,
 ) -> Result<Vec<HostPublicView>, String> {
-    state
+    let out = state
         .core
         .storage
         .import_hosts_json(&json_str, merge.unwrap_or(true))
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    let _ = app.emit("hosts-updated", ());
+    Ok(out)
 }
 
 #[tauri::command]
@@ -265,6 +283,7 @@ async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String>
 
 #[tauri::command]
 async fn save_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
@@ -275,6 +294,7 @@ async fn save_settings(
         .await
         .map_err(map_err)?;
     state.mcp.apply_settings(&saved.mcp).await;
+    let _ = app.emit("settings-updated", ());
     Ok(saved)
 }
 
@@ -304,11 +324,13 @@ async fn connect_host(
     state: State<'_, AppState>,
     host_id: String,
 ) -> Result<ConnectResult, String> {
-    state
+    let out = state
         .core
-        .connect_saved_host(&host_id, Some(make_host_key_cb(app)))
+        .connect_saved_host(&host_id, Some(make_host_key_cb(app.clone())))
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    let _ = app.emit("sessions-updated", ());
+    Ok(out)
 }
 
 #[tauri::command]
@@ -318,20 +340,28 @@ async fn quick_connect(
     req: QuickConnectRequest,
 ) -> Result<ConnectResult, String> {
     let cfg = req.into_host_config();
-    state
+    let out = state
         .core
-        .connect_config(&cfg, Some(make_host_key_cb(app)))
+        .connect_config(&cfg, Some(make_host_key_cb(app.clone())))
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    let _ = app.emit("sessions-updated", ());
+    Ok(out)
 }
 
 #[tauri::command]
-async fn disconnect_session(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+async fn disconnect_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
     state
         .core
         .disconnect_session(&session_id)
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    let _ = app.emit("sessions-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -544,6 +574,9 @@ async fn kill_remote_process(
     session_id: String,
     pid: u32,
 ) -> Result<(), String> {
+    if pid == 0 {
+        return Err("invalid pid 0".to_string());
+    }
     let cmd = format!("kill -15 {pid}");
     let res = state
         .core
@@ -551,8 +584,13 @@ async fn kill_remote_process(
         .exec_command(&session_id, &cmd)
         .await
         .map_err(map_err)?;
-    if res.exit_code != 0 && !res.stderr.trim().is_empty() {
-        return Err(res.stderr);
+    if res.exit_code != 0 {
+        let detail = res.stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("kill -15 {pid} failed with exit code {}", res.exit_code)
+        } else {
+            detail.to_string()
+        });
     }
     Ok(())
 }
@@ -766,14 +804,19 @@ async fn mcp_get_status(state: State<'_, AppState>) -> Result<McpServerStatus, S
 }
 
 #[tauri::command]
-async fn mcp_regenerate_token(state: State<'_, AppState>) -> Result<McpServerStatus, String> {
+async fn mcp_regenerate_token(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<McpServerStatus, String> {
     let saved = state
         .core
         .storage
         .regenerate_mcp_token()
         .await
         .map_err(map_err)?;
-    Ok(state.mcp.apply_settings(&saved.mcp).await)
+    let status = state.mcp.apply_settings(&saved.mcp).await;
+    let _ = app.emit("settings-updated", ());
+    Ok(status)
 }
 
 #[tauri::command]
@@ -792,26 +835,25 @@ async fn mcp_list_tools() -> Result<Vec<serde_json::Value>, String> {
     Ok(McpEngine::tool_definitions())
 }
 
+fn display_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    }
+}
+
 #[tauri::command]
 async fn get_data_dir(state: State<'_, AppState>) -> Result<String, String> {
-    Ok(state
-        .core
-        .storage
-        .data_dir()
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .to_string())
+    Ok(display_path(state.core.storage.data_dir()))
 }
 
 #[tauri::command]
 async fn open_data_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let dir = state
-        .core
-        .storage
-        .data_dir()
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .to_string();
+    let dir = display_path(state.core.storage.data_dir());
     app.opener()
         .open_path(&dir, None::<&str>)
         .map_err(|e| format!("failed opening config directory: {e}"))
@@ -885,25 +927,31 @@ async fn export_ssh_config(
 ) -> Result<String, String> {
     let notes = include_notes.unwrap_or(true);
     if let Some(sid) = session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let active = state.core.ssh.list_active_sessions().await;
-        if let Some(sess) = active.into_iter().find(|s| s.session_id == sid) {
+        if let Some(meta) = state.core.ssh.get_session_export_meta(sid).await {
             let saved_hosts = state.core.storage.list_hosts().await;
-            if let Some(matched) = saved_hosts.iter().find(|h| {
-                h.host == sess.host && h.port == sess.port && h.username == sess.username
-            }) {
+            let matched = meta
+                .source_host_id
+                .as_ref()
+                .and_then(|id| saved_hosts.iter().find(|h| &h.id == id))
+                .or_else(|| {
+                    saved_hosts.iter().find(|h| {
+                        h.host == meta.host && h.port == meta.port && h.username == meta.username
+                    })
+                });
+            if let Some(m) = matched {
                 return state
                     .core
                     .storage
-                    .export_ssh_config(Some(vec![matched.id.clone()]), notes)
+                    .export_ssh_config(Some(vec![m.id.clone()]), notes)
                     .await
                     .map_err(map_err);
             }
             return Ok(render_ssh_config_for_ad_hoc(
-                &sess.host_label,
-                &sess.host,
-                sess.port,
-                &sess.username,
-                None,
+                &meta.host_label,
+                &meta.host,
+                meta.port,
+                &meta.username,
+                meta.private_key_path.as_deref(),
             ));
         }
     }
@@ -940,17 +988,25 @@ async fn export_config_bundle(
 
 #[tauri::command]
 async fn import_config_bundle(
+    app: AppHandle,
     state: State<'_, AppState>,
     raw_json: String,
     passphrase: Option<String>,
     merge: Option<bool>,
 ) -> Result<ConfigBundleImportResult, String> {
-    state
+    let res = state
         .core
         .storage
         .import_config_bundle(&raw_json, passphrase.as_deref(), merge.unwrap_or(true))
         .await
-        .map_err(map_err)
+        .map_err(map_err)?;
+    if res.settings_updated {
+        let settings = state.core.storage.get_settings().await;
+        state.mcp.apply_settings(&settings.mcp).await;
+    }
+    let _ = app.emit("hosts-updated", ());
+    let _ = app.emit("settings-updated", ());
+    Ok(res)
 }
 
 #[tauri::command]

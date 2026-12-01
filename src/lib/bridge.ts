@@ -7,6 +7,7 @@ import {
   readText as readClipboard,
   writeText as copyClipboard,
 } from "@tauri-apps/plugin-clipboard-manager";
+import { openUrl as openerOpenUrl } from "@tauri-apps/plugin-opener";
 import {
   decodeXshBytes,
   demoEngine,
@@ -983,6 +984,37 @@ export const bridge = {
       return listen<string>("xftp-select-session", (e) => cb(e.payload));
     }
     return () => {};
+  },
+
+  async subscribeHostsUpdated(cb: () => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen("hosts-updated", () => cb());
+    }
+    return () => {};
+  },
+
+  async subscribeSettingsUpdated(cb: () => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen("settings-updated", () => cb());
+    }
+    return () => {};
+  },
+
+  async subscribeSessionsUpdated(cb: () => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen("sessions-updated", () => cb());
+    }
+    return () => {};
+  },
+
+  async openUrl(url: string): Promise<void> {
+    const clean = url.trim();
+    if (!/^https?:\/\//i.test(clean)) return;
+    if (isTauriRuntime()) {
+      await openerOpenUrl(clean);
+      return;
+    }
+    window.open(clean, "_blank", "noopener,noreferrer");
   },
 
   async exportSshConfig(opts?: {

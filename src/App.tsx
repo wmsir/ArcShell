@@ -44,16 +44,22 @@ const PasteConfirmModal = lazy(() =>
 const XftpWorkspace = lazy(() =>
   import("./components/XftpWorkspace").then((m) => ({ default: m.XftpWorkspace }))
 );
+const ShortcutsModal = lazy(() =>
+  import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal }))
+);
 
 export const App: React.FC = () => {
   const {
     bootstrap,
     syncActiveBackendSessions,
+    refreshHostsFromBackend,
+    refreshSettingsFromBackend,
     sidebarView,
     sidebarWidth,
     setSidebarWidth,
     setCommandPaletteOpen,
     setSettingsOpen,
+    setShortcutsOpen,
     cycleUiTheme,
     pushTransferEvent,
     markPaneClosed,
@@ -72,6 +78,7 @@ export const App: React.FC = () => {
     hostModalOpen,
     commandPaletteOpen,
     settingsOpen,
+    shortcutsOpen,
     keyManagerOpen,
     pendingMultilinePaste,
     editorState,
@@ -208,12 +215,36 @@ export const App: React.FC = () => {
         pushMcpAudit(entry);
       })
     );
+    register(
+      bridge.subscribeHostsUpdated(() => {
+        void refreshHostsFromBackend();
+      })
+    );
+    register(
+      bridge.subscribeSettingsUpdated(() => {
+        void refreshSettingsFromBackend();
+      })
+    );
+    register(
+      bridge.subscribeSessionsUpdated(() => {
+        void syncActiveBackendSessions();
+      })
+    );
 
     return () => {
       cancelled = true;
       unsubs.forEach((fn) => fn());
     };
-  }, [markPaneClosed, pushTransferEvent, enqueueHostKeyPrompt, upsertTunnelUpdate, pushMcpAudit]);
+  }, [
+    markPaneClosed,
+    pushTransferEvent,
+    enqueueHostKeyPrompt,
+    upsertTunnelUpdate,
+    pushMcpAudit,
+    refreshHostsFromBackend,
+    refreshSettingsFromBackend,
+    syncActiveBackendSessions,
+  ]);
 
   // Global Xshell & App shortcuts
   useEffect(() => {
@@ -222,6 +253,13 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen(true);
+        return;
+      }
+
+      // Ctrl+/ / Cmd+/ -> Shortcuts Cheatsheet
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "/") {
+        e.preventDefault();
+        setShortcutsOpen(!useAppStore.getState().shortcutsOpen);
         return;
       }
 
@@ -314,7 +352,15 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openHostModal, openXftpTab, setActiveTab, setCommandPaletteOpen, togglePaneLock, updateSettings]);
+  }, [
+    openHostModal,
+    openXftpTab,
+    setActiveTab,
+    setCommandPaletteOpen,
+    setShortcutsOpen,
+    togglePaneLock,
+    updateSettings,
+  ]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const isXftpActive = activeTab?.viewMode === "xftp";
@@ -418,10 +464,11 @@ export const App: React.FC = () => {
           </Suspense>
         </main>
 
-        <StatusBar />
+        <StatusBar standalone standaloneSessionId={standaloneSessionId} />
 
         <Suspense fallback={null}>
           {settingsOpen && <SettingsModal />}
+          {shortcutsOpen && <ShortcutsModal />}
           {editorState && <FileEditorModal />}
           {chmodState && <ChmodModal />}
           {hostKeyPrompt && <HostKeyModal />}
@@ -501,6 +548,7 @@ export const App: React.FC = () => {
         {hostModalOpen && <HostModal />}
         {commandPaletteOpen && <CommandPalette />}
         {settingsOpen && <SettingsModal />}
+        {shortcutsOpen && <ShortcutsModal />}
         {keyManagerOpen && <KeyManagerModal />}
         {pendingMultilinePaste && <PasteConfirmModal />}
         {editorState && <FileEditorModal />}

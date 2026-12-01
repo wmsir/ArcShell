@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{watch, Mutex, RwLock};
 use uuid::Uuid;
 
 const TERMINAL_COALESCE_BYTES: usize = 16 * 1024;
@@ -38,9 +38,11 @@ struct TelnetSessionState {
 }
 
 struct TelnetPaneHandle {
+    instance_id: Uuid,
     session_id: String,
     writer: Arc<Mutex<OwnedWriteHalf>>,
     naws_enabled: Arc<AtomicBool>,
+    shutdown_tx: watch::Sender<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,7 +164,10 @@ impl TelnetParser {
                 }
                 _ => replies.extend_from_slice(&[IAC, WONT, opt]),
             },
-            WONT | DONT => {}
+            WONT => {}
+            DONT if opt == OPT_NAWS => {
+                self.naws_enabled = false;
+            }
             _ => {}
         }
     }
@@ -240,11 +245,18 @@ impl TelnetManager {
         {
             connect_via_proxy(proxy_url, &host.host, port).await?
         } else {
-            let addr = format!("{}:{}", host.host, port);
-            let tcp = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(&addr))
-                .await
-                .map_err(|_| anyhow!("Telnet connection timed out to {addr}"))?
-                .with_context(|| format!("failed connecting Telnet to {addr}"))?;
+            let display = if host.host.contains(':') && !host.host.starts_with('[') {
+                format!("[{}]:{}", host.host, port)
+            } else {
+                format!("{}:{}", host.host, port)
+            };
+            let tcp = tokio::time::timeout(
+                Duration::from_secs(15),
+                TcpStream::connect((host.host.as_str(), port)),
+            )
+            .await
+            .map_err(|_| anyhow!("Telnet connection timed out to {display}"))?
+            .with_context(|| format!("failed connecting Telnet to {display}"))?;
             let _ = tcp.set_nodelay(true);
             tcp
         };
@@ -331,14 +343,23 @@ impl TelnetManager {
             let _ = w.write_all(&build_naws_packet(cols_u16, rows_u16)).await;
         }
 
-        self.panes.write().await.insert(
+        let instance_id = Uuid::new_v4();
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let prev = self.panes.write().await.insert(
             pane_id.to_string(),
             TelnetPaneHandle {
+                instance_id,
                 session_id: session.session_id.clone(),
                 writer: writer.clone(),
                 naws_enabled: naws_enabled.clone(),
+                shutdown_tx,
             },
         );
+        if let Some(old) = prev {
+            let _ = old.shutdown_tx.send(true);
+            let mut w = old.writer.lock().await;
+            let _ = w.shutdown().await;
+        }
 
         if let Some(cmd) = session.startup_command.clone() {
             if !cmd.is_empty() && !session.startup_sent.swap(true, Ordering::SeqCst) {
@@ -357,7 +378,9 @@ impl TelnetManager {
         }
 
         let pane_key = pane_id.to_string();
+        let sid_for_close = session.session_id.clone();
         let panes_ref = self.panes.clone();
+        let sessions_ref = self.sessions.clone();
         let term_type = session.term_type.clone();
         tokio::spawn(async move {
             let mut parser = TelnetParser::new(term_type, cols_u16, rows_u16);
@@ -365,10 +388,20 @@ impl TelnetManager {
             let mut pending: Vec<u8> = Vec::with_capacity(TERMINAL_COALESCE_BYTES);
             let mut flush_deadline: Option<tokio::time::Instant> = None;
             let mut close_reason: Option<String> = None;
+            let mut network_ended = false;
 
             loop {
                 tokio::select! {
                     biased;
+                    _ = async {
+                        while !*shutdown_rx.borrow() {
+                            if shutdown_rx.changed().await.is_err() {
+                                break;
+                            }
+                        }
+                    } => {
+                        break;
+                    }
                     _ = async {
                         if let Some(deadline) = flush_deadline {
                             tokio::time::sleep_until(deadline).await;
@@ -383,16 +416,18 @@ impl TelnetManager {
                     }
                     read_res = reader.read(&mut read_buf) => {
                         match read_res {
-                            Ok(0) => break,
+                            Ok(0) => {
+                                network_ended = true;
+                                break;
+                            }
                             Ok(n) => {
                                 let (clean, replies) = parser.feed(&read_buf[..n]);
-                                if parser.naws_enabled {
-                                    naws_enabled.store(true, Ordering::Relaxed);
-                                }
+                                naws_enabled.store(parser.naws_enabled, Ordering::Relaxed);
                                 if !replies.is_empty() {
                                     let mut w = writer.lock().await;
                                     if w.write_all(&replies).await.is_err() {
                                         close_reason = Some("Telnet write failed".to_string());
+                                        network_ended = true;
                                         break;
                                     }
                                 }
@@ -411,6 +446,7 @@ impl TelnetManager {
                             }
                             Err(e) => {
                                 close_reason = Some(format!("Telnet connection error: {e}"));
+                                network_ended = true;
                                 break;
                             }
                         }
@@ -421,7 +457,15 @@ impl TelnetManager {
             if !pending.is_empty() {
                 on_data(pane_key.clone(), pending);
             }
-            panes_ref.write().await.remove(&pane_key);
+            {
+                let mut guard = panes_ref.write().await;
+                if guard.get(&pane_key).is_some_and(|p| p.instance_id == instance_id) {
+                    guard.remove(&pane_key);
+                }
+            }
+            if network_ended {
+                sessions_ref.write().await.remove(&sid_for_close);
+            }
             on_close(pane_key, close_reason);
         });
 
@@ -471,6 +515,7 @@ impl TelnetManager {
     pub async fn close_shell(&self, pane_id: &str) -> Result<()> {
         let removed = self.panes.write().await.remove(pane_id);
         if let Some(pane) = removed {
+            let _ = pane.shutdown_tx.send(true);
             let mut w = pane.writer.lock().await;
             let _ = w.shutdown().await;
         }

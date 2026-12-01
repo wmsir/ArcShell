@@ -34,6 +34,7 @@ export interface HostPublicView {
   lastConnectedAt: number | null;
   protocol?: HostProtocol;
   proxyUrl?: string | null;
+  hasProxyCredentials?: boolean;
   startupCommand?: string | null;
   termType?: string | null;
   autoTunnels?: SavedTunnelSpec[];
@@ -410,6 +411,7 @@ export interface PendingMultilinePaste {
 
 export interface ActiveSessionSummary {
   sessionId: string;
+  sourceHostId?: string | null;
   hostLabel: string;
   host: string;
   port: number;

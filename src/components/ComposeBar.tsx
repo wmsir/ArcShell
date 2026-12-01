@@ -34,9 +34,10 @@ export const ComposeBar: React.FC = () => {
   const popoverRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const totalSessions = tabs.length;
+  const totalSessions = tabs.filter((t) => t.viewMode !== "xftp").length;
   const activeTab = tabs.find((t) => t.id === activeTabId);
-  const activeTabPanes = activeTab ? collectLeafPanes(activeTab.root).length : 0;
+  const activeTabPanes =
+    activeTab && activeTab.viewMode !== "xftp" ? collectLeafPanes(activeTab.root).length : 0;
 
   useEffect(() => {
     if (!histOpen) return;
@@ -98,6 +99,7 @@ export const ComposeBar: React.FC = () => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void handleSend();

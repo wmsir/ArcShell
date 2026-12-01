@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 
 const MAX_HTTP_HEADER_BYTES: usize = 32 * 1024;
@@ -50,6 +50,7 @@ struct RunningHttpServer {
     port: u16,
     url: String,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    conn_shutdown_tx: watch::Sender<bool>,
     task: JoinHandle<()>,
     runtime_file: PathBuf,
 }
@@ -58,6 +59,7 @@ pub struct McpServerController {
     pub engine: Arc<McpEngine>,
     running: Arc<Mutex<Option<RunningHttpServer>>>,
     last_error: Arc<Mutex<Option<String>>>,
+    lifecycle: Arc<Mutex<()>>,
 }
 
 impl McpServerController {
@@ -66,11 +68,13 @@ impl McpServerController {
             engine,
             running: Arc::new(Mutex::new(None)),
             last_error: Arc::new(Mutex::new(None)),
+            lifecycle: Arc::new(Mutex::new(())),
         }
     }
 
     pub async fn apply_settings(&self, settings: &McpSettings) -> McpServerStatus {
-        self.stop().await;
+        let _guard = self.lifecycle.lock().await;
+        self.stop_inner().await;
 
         if !settings.enabled {
             *self.last_error.lock().await = None;
@@ -140,6 +144,7 @@ impl McpServerController {
         }
 
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+        let (conn_shutdown_tx, conn_shutdown_rx) = watch::channel(false);
         let engine_ref = self.engine.clone();
         let token_ref = token.clone();
 
@@ -154,8 +159,19 @@ impl McpServerController {
                             Ok((stream, _peer)) => {
                                 let eng = engine_ref.clone();
                                 let expected_tok = token_ref.clone();
+                                let mut rx = conn_shutdown_rx.clone();
                                 tokio::spawn(async move {
-                                    let _ = handle_http_connection(stream, eng, &expected_tok).await;
+                                    tokio::select! {
+                                        biased;
+                                        _ = async {
+                                            while !*rx.borrow() {
+                                                if rx.changed().await.is_err() {
+                                                    break;
+                                                }
+                                            }
+                                        } => {}
+                                        _ = handle_http_connection(stream, eng, &expected_tok) => {}
+                                    }
                                 });
                             }
                             Err(_) => {
@@ -171,6 +187,7 @@ impl McpServerController {
             port: actual_port,
             url: url.clone(),
             shutdown_tx: Some(shutdown_tx),
+            conn_shutdown_tx,
             task,
             runtime_file,
         });
@@ -180,12 +197,23 @@ impl McpServerController {
     }
 
     pub async fn stop(&self) {
+        let _guard = self.lifecycle.lock().await;
+        self.stop_inner().await;
+    }
+
+    async fn stop_inner(&self) {
         let taken = self.running.lock().await.take();
         if let Some(mut srv) = taken {
+            let _ = srv.conn_shutdown_tx.send(true);
             if let Some(tx) = srv.shutdown_tx.take() {
                 let _ = tx.send(());
             }
-            let _ = tokio::time::timeout(Duration::from_secs(2), srv.task).await;
+            if tokio::time::timeout(Duration::from_secs(2), &mut srv.task)
+                .await
+                .is_err()
+            {
+                srv.task.abort();
+            }
             let _ = fs::remove_file(&srv.runtime_file);
         }
     }
@@ -213,7 +241,12 @@ impl McpServerController {
             } else {
                 settings.bind_host.trim()
             };
-            (format!("http://{h}:{}/mcp", settings.port), settings.port)
+            let display = if h.contains(':') && !h.starts_with('[') {
+                format!("[{h}]")
+            } else {
+                h.to_string()
+            };
+            (format!("http://{display}:{}/mcp", settings.port), settings.port)
         });
         McpServerStatus {
             enabled: settings.enabled,
@@ -449,11 +482,13 @@ mod tests {
         let engine = Arc::new(McpEngine::new(core.clone(), None, None, None));
         let ctrl = McpServerController::new(engine);
 
-        let mut cfg = McpSettings::default();
-        cfg.enabled = true;
-        cfg.bind_host = "0.0.0.0".into();
-        cfg.port = 0;
-        cfg.auth_token = "tok-123".into();
+        let mut cfg = McpSettings {
+            enabled: true,
+            bind_host: "0.0.0.0".into(),
+            port: 0,
+            auth_token: "tok-123".into(),
+            ..Default::default()
+        };
         let rejected = ctrl.apply_settings(&cfg).await;
         assert!(!rejected.running);
         assert!(rejected.last_error.unwrap().contains("non-loopback"));

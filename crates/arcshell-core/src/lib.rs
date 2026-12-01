@@ -166,6 +166,7 @@ impl ArcShellCore {
         if self.telnet.has_session(session_id).await {
             return self.telnet.disconnect_session(session_id).await;
         }
+        self.sftp.cancel_session_transfers(session_id).await;
         self.clear_telemetry_state(session_id).await;
         self.tunnels.stop_session_tunnels(session_id).await;
         self.ssh.disconnect_session(session_id).await

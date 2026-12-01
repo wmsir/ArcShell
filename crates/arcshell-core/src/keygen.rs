@@ -1,6 +1,6 @@
 use crate::models::{GenerateKeyRequest, SshKeyInfo};
 use crate::ssh::SshManager;
-use crate::storage::write_atomic_bytes;
+use crate::storage::{strip_win_verbatim, write_atomic_bytes};
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rand::RngCore as _;
@@ -50,10 +50,6 @@ fn ensure_secure_dir(dir: &Path) -> Result<()> {
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
     }
     Ok(())
-}
-
-fn strip_win_verbatim(p: &str) -> String {
-    p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
 }
 
 fn pub_path_for(priv_path: &Path) -> PathBuf {

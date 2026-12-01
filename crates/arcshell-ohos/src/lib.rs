@@ -414,10 +414,22 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
             "kill_remote_process" => {
                 let sid = args["sessionId"].as_str().unwrap_or("");
                 let pid = args["pid"].as_u64().unwrap_or(0);
-                core.ssh
+                if pid == 0 {
+                    return Err("invalid pid 0".to_string());
+                }
+                let res = core
+                    .ssh
                     .exec_command(sid, &format!("kill -15 {pid}"))
                     .await
                     .map_err(|e| e.to_string())?;
+                if res.exit_code != 0 {
+                    let detail = res.stderr.trim();
+                    return Err(if detail.is_empty() {
+                        format!("kill -15 {pid} failed with exit code {}", res.exit_code)
+                    } else {
+                        detail.to_string()
+                    });
+                }
                 Ok(Value::Null)
             }
             "sftp_list_dir" => {
@@ -563,25 +575,33 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                 let session_id = args["sessionId"].as_str().map(str::trim).filter(|s| !s.is_empty());
                 let include_notes = args["includeNotes"].as_bool().unwrap_or(true);
                 if let Some(sid) = session_id {
-                    let active = core.ssh.list_active_sessions().await;
-                    if let Some(sess) = active.into_iter().find(|s| s.session_id == sid) {
+                    if let Some(meta) = core.ssh.get_session_export_meta(sid).await {
                         let saved = core.storage.list_hosts().await;
-                        if let Some(matched) = saved.iter().find(|h| {
-                            h.host == sess.host && h.port == sess.port && h.username == sess.username
-                        }) {
+                        let matched = meta
+                            .source_host_id
+                            .as_ref()
+                            .and_then(|id| saved.iter().find(|h| &h.id == id))
+                            .or_else(|| {
+                                saved.iter().find(|h| {
+                                    h.host == meta.host
+                                        && h.port == meta.port
+                                        && h.username == meta.username
+                                })
+                            });
+                        if let Some(m) = matched {
                             let cfg = core
                                 .storage
-                                .export_ssh_config(Some(vec![matched.id.clone()]), include_notes)
+                                .export_ssh_config(Some(vec![m.id.clone()]), include_notes)
                                 .await
                                 .map_err(|e| e.to_string())?;
                             return Ok(json!(cfg));
                         }
                         return Ok(json!(render_ssh_config_for_ad_hoc(
-                            &sess.host_label,
-                            &sess.host,
-                            sess.port,
-                            &sess.username,
-                            None,
+                            &meta.host_label,
+                            &meta.host,
+                            meta.port,
+                            &meta.username,
+                            meta.private_key_path.as_deref(),
                         )));
                     }
                 }
@@ -627,10 +647,15 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
             "mcp_list_tools" => Ok(json!(McpEngine::tool_definitions())),
             "mcp_get_status" => {
                 let settings = core.storage.get_settings().await.mcp;
+                let host = if settings.bind_host.contains(':') && !settings.bind_host.starts_with('[') {
+                    format!("[{}]", settings.bind_host)
+                } else {
+                    settings.bind_host.clone()
+                };
                 Ok(json!({
                     "enabled": settings.enabled,
                     "running": false,
-                    "url": format!("http://{}:{}/mcp", settings.bind_host, settings.port),
+                    "url": format!("http://{}:{}/mcp", host, settings.port),
                     "bindHost": settings.bind_host,
                     "port": settings.port,
                     "authToken": settings.auth_token,
@@ -650,10 +675,15 @@ pub fn invoke_command(cmd: String, payload_json: String) -> String {
                     .await
                     .map_err(|e| e.to_string())?;
                 let mcp = saved.mcp;
+                let host = if mcp.bind_host.contains(':') && !mcp.bind_host.starts_with('[') {
+                    format!("[{}]", mcp.bind_host)
+                } else {
+                    mcp.bind_host.clone()
+                };
                 Ok(json!({
                     "enabled": mcp.enabled,
                     "running": false,
-                    "url": format!("http://{}:{}/mcp", mcp.bind_host, mcp.port),
+                    "url": format!("http://{}:{}/mcp", host, mcp.port),
                     "bindHost": mcp.bind_host,
                     "port": mcp.port,
                     "authToken": mcp.auth_token,

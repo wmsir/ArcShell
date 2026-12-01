@@ -89,7 +89,6 @@ export const SettingsModal: React.FC = () => {
   useEffect(() => {
     if (!settingsOpen) return;
     setActiveTab(settingsInitialTab || "general");
-    setPortDraft(String(mcpCfg.port || 17890));
     void loadKnownHosts();
     void refreshMcpState();
     void bridge
@@ -100,7 +99,12 @@ export const SettingsModal: React.FC = () => {
       .mcpListTools()
       .then((list) => setToolsList(list))
       .catch(() => {});
-  }, [settingsOpen, settingsInitialTab, loadKnownHosts, refreshMcpState, mcpCfg.port]);
+  }, [settingsOpen, settingsInitialTab, loadKnownHosts, refreshMcpState]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    setPortDraft(String(mcpCfg.port || 17890));
+  }, [settingsOpen, mcpCfg.port]);
 
   useEffect(() => {
     if (!selectedXshHostId && hosts.length > 0) {
@@ -348,7 +352,11 @@ export const SettingsModal: React.FC = () => {
                     min={10}
                     max={24}
                     value={settings.fontSize}
-                    onChange={(e) => void updateSettings({ fontSize: Number(e.target.value) || 13 })}
+                    onChange={(e) => {
+                      const raw = Number(e.target.value);
+                      if (!Number.isFinite(raw)) return;
+                      void updateSettings({ fontSize: Math.min(24, Math.max(10, Math.round(raw))) });
+                    }}
                     className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
                   />
                 </div>
@@ -380,9 +388,13 @@ export const SettingsModal: React.FC = () => {
                     max={10000}
                     step={500}
                     value={settings.telemetryIntervalMs}
-                    onChange={(e) =>
-                      void updateSettings({ telemetryIntervalMs: Number(e.target.value) || 2000 })
-                    }
+                    onChange={(e) => {
+                      const raw = Number(e.target.value);
+                      if (!Number.isFinite(raw)) return;
+                      void updateSettings({
+                        telemetryIntervalMs: Math.min(10000, Math.max(1000, Math.round(raw))),
+                      });
+                    }}
                     className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
                   />
                 </div>
@@ -800,80 +812,80 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const run = async () => {
-                        if (sshExportScope === "active") {
-                          const activeSsh = Object.values(sessions).filter(
-                            (s) => s.kind === "ssh" && s.status === "connected"
-                          );
-                          if (activeSsh.length === 0) {
-                            const fallback = await exportSshConfig({ includeNotes: true });
-                            setSshExportPreview(fallback);
-                            toast.info("当前无活跃真实 SSH 会话，已回退展示全部已保存主机配置");
-                            return;
-                          }
-                          const chunks = await Promise.all(
-                            activeSsh.map((s) =>
-                              exportSshConfig({ sessionId: s.sessionId, includeNotes: true })
-                            )
-                          );
-                          setSshExportPreview(chunks.join("\n"));
-                        } else {
-                          const txt = await exportSshConfig({ includeNotes: true });
-                          setSshExportPreview(txt);
+                  {(() => {
+                    const buildSshExportText = async (): Promise<string> => {
+                      if (sshExportScope === "active") {
+                        const activeSsh = Object.values(sessions).filter(
+                          (s) => s.kind === "ssh" && s.status === "connected"
+                        );
+                        if (activeSsh.length === 0) {
+                          toast.info("当前无活跃真实 SSH 会话，已回退展示全部已保存主机配置");
+                          return exportSshConfig({ includeNotes: true });
                         }
-                      };
-                      void run().catch((err) => toast.error(`生成 SSH 配置失败: ${String(err)}`));
-                    }}
-                    className="h-7 px-2.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>生成 / 刷新预览</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const run = async () => {
-                        const txt =
-                          sshExportPreview || (await exportSshConfig({ includeNotes: true }));
-                        setSshExportPreview(txt);
-                        await bridge.copyText(txt);
-                        toast.success("已复制 OpenSSH 配置到剪贴板");
-                      };
-                      void run().catch((err) => toast.error(`复制失败: ${String(err)}`));
-                    }}
-                    className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>复制配置</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const run = async () => {
-                        const txt =
-                          sshExportPreview || (await exportSshConfig({ includeNotes: true }));
-                        setSshExportPreview(txt);
-                        const defaultName = "ssh_config";
-                        if (isTauriRuntime()) {
-                          const path = await bridge.pickSaveFile(defaultName);
-                          if (!path) return;
-                          await bridge.saveTextToPath(path, txt);
-                          toast.success(`已导出 OpenSSH 配置 → ${path}`);
-                        } else {
-                          await bridge.saveTextToPath(defaultName, txt);
-                          toast.success("已导出 ssh_config 文件");
-                        }
-                      };
-                      void run().catch((err) => toast.error(`保存失败: ${String(err)}`));
-                    }}
-                    className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <Download className="w-3 h-3 text-[var(--sig-emerald)]" />
-                    <span>保存为文件</span>
-                  </button>
+                        const chunks = await Promise.all(
+                          activeSsh.map((s) =>
+                            exportSshConfig({ sessionId: s.sessionId, includeNotes: true })
+                          )
+                        );
+                        return chunks.join("\n");
+                      }
+                      return exportSshConfig({ includeNotes: true });
+                    };
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void buildSshExportText()
+                              .then((txt) => setSshExportPreview(txt))
+                              .catch((err) => toast.error(`生成 SSH 配置失败: ${String(err)}`));
+                          }}
+                          className="h-7 px-2.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>生成 / 刷新预览</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void (async () => {
+                              const txt = await buildSshExportText();
+                              setSshExportPreview(txt);
+                              await bridge.copyText(txt);
+                              toast.success("已复制 OpenSSH 配置到剪贴板");
+                            })().catch((err) => toast.error(`复制失败: ${String(err)}`));
+                          }}
+                          className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>复制配置</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void (async () => {
+                              const txt = await buildSshExportText();
+                              setSshExportPreview(txt);
+                              const defaultName = "ssh_config";
+                              if (isTauriRuntime()) {
+                                const path = await bridge.pickSaveFile(defaultName);
+                                if (!path) return;
+                                await bridge.saveTextToPath(path, txt);
+                                toast.success(`已导出 OpenSSH 配置 → ${path}`);
+                              } else {
+                                await bridge.saveTextToPath(defaultName, txt);
+                                toast.success("已导出 ssh_config 文件");
+                              }
+                            })().catch((err) => toast.error(`保存失败: ${String(err)}`));
+                          }}
+                          className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <Download className="w-3 h-3 text-[var(--sig-emerald)]" />
+                          <span>保存为文件</span>
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {sshExportPreview && (
@@ -1041,7 +1053,7 @@ export const SettingsModal: React.FC = () => {
                       };
                       void run().catch((err) => toast.error(`导出备份失败: ${String(err)}`));
                     }}
-                    className="h-7 px-3 rounded-[5px] bg-[var(--sig-emerald)] text-[#06101B] font-semibold text-[11.5px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    className="h-7 px-3 rounded-[5px] bg-[var(--sig-emerald)] text-white font-semibold text-[11.5px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>导出全量配置备份</span>

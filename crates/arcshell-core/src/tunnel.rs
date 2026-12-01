@@ -86,7 +86,7 @@ impl TunnelManager {
         for entry in entries {
             out.push(entry.snapshot().await);
         }
-        out.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        out.sort_by_key(|a| a.created_at);
         out
     }
 
@@ -209,19 +209,19 @@ impl TunnelManager {
                                                 .await;
                                                 match hs {
                                                     Ok(Ok((target_host, target_port))) => {
-                                                        let channel_res = {
-                                                            let guard = conn_session.handle.lock().await;
-                                                            guard
-                                                                .channel_open_direct_tcpip(
-                                                                    &target_host,
-                                                                    target_port as u32,
-                                                                    &peer_addr.ip().to_string(),
-                                                                    peer_addr.port() as u32,
-                                                                )
-                                                                .await
-                                                        };
+                                                        let channel_res = tokio::time::timeout(
+                                                            Duration::from_secs(15),
+                                                            conn_session.handle.channel_open_direct_tcpip(
+                                                                &target_host,
+                                                                target_port as u32,
+                                                                &peer_addr.ip().to_string(),
+                                                                peer_addr.port() as u32,
+                                                            ),
+                                                        )
+                                                        .await;
                                                         match channel_res {
-                                                            Ok(channel) => {
+                                                            Ok(Ok(channel)) => {
+                                                                *conn_entry.error.write().await = None;
                                                                 let reply = [0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0];
                                                                 if tcp_stream.write_all(&reply).await.is_ok() {
                                                                     relay_bidirectional(
@@ -233,12 +233,20 @@ impl TunnelManager {
                                                                     .await;
                                                                 }
                                                             }
-                                                            Err(e) => {
+                                                            Ok(Err(e)) => {
                                                                 let _ = tcp_stream
                                                                     .write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
                                                                     .await;
                                                                 *conn_entry.error.write().await = Some(format!(
                                                                     "SOCKS5 direct-tcpip failed to {target_host}:{target_port}: {e}"
+                                                                ));
+                                                            }
+                                                            Err(_) => {
+                                                                let _ = tcp_stream
+                                                                    .write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                                                                    .await;
+                                                                *conn_entry.error.write().await = Some(format!(
+                                                                    "SOCKS5 direct-tcpip timed out to {target_host}:{target_port}"
                                                                 ));
                                                             }
                                                         }
@@ -253,19 +261,19 @@ impl TunnelManager {
                                                     }
                                                 }
                                             } else {
-                                                let channel_res = {
-                                                    let guard = conn_session.handle.lock().await;
-                                                    guard
-                                                        .channel_open_direct_tcpip(
-                                                            &conn_entry.remote_host,
-                                                            conn_entry.remote_port.load(Ordering::Relaxed) as u32,
-                                                            &peer_addr.ip().to_string(),
-                                                            peer_addr.port() as u32,
-                                                        )
-                                                        .await
-                                                };
+                                                let channel_res = tokio::time::timeout(
+                                                    Duration::from_secs(15),
+                                                    conn_session.handle.channel_open_direct_tcpip(
+                                                        &conn_entry.remote_host,
+                                                        conn_entry.remote_port.load(Ordering::Relaxed) as u32,
+                                                        &peer_addr.ip().to_string(),
+                                                        peer_addr.port() as u32,
+                                                    ),
+                                                )
+                                                .await;
                                                 match channel_res {
-                                                    Ok(channel) => {
+                                                    Ok(Ok(channel)) => {
+                                                        *conn_entry.error.write().await = None;
                                                         relay_bidirectional(
                                                             tcp_stream,
                                                             channel.into_stream(),
@@ -274,9 +282,16 @@ impl TunnelManager {
                                                         )
                                                         .await;
                                                     }
-                                                    Err(e) => {
+                                                    Ok(Err(e)) => {
                                                         *conn_entry.error.write().await = Some(format!(
                                                             "direct-tcpip failed to {}:{}: {e}",
+                                                            conn_entry.remote_host,
+                                                            conn_entry.remote_port.load(Ordering::Relaxed)
+                                                        ));
+                                                    }
+                                                    Err(_) => {
+                                                        *conn_entry.error.write().await = Some(format!(
+                                                            "direct-tcpip timed out to {}:{}",
                                                             conn_entry.remote_host,
                                                             conn_entry.remote_port.load(Ordering::Relaxed)
                                                         ));
@@ -322,13 +337,17 @@ impl TunnelManager {
                         conn_entry.active_connections.fetch_add(1, Ordering::Relaxed);
                         conn_entry.emit().await;
 
-                        match TcpStream::connect((
-                            conn_entry.local_host.as_str(),
-                            conn_entry.local_port,
-                        ))
+                        match tokio::time::timeout(
+                            Duration::from_secs(15),
+                            TcpStream::connect((
+                                conn_entry.local_host.as_str(),
+                                conn_entry.local_port,
+                            )),
+                        )
                         .await
                         {
-                            Ok(tcp_stream) => {
+                            Ok(Ok(tcp_stream)) => {
+                                *conn_entry.error.write().await = None;
                                 let _ = tcp_stream.set_nodelay(true);
                                 relay_bidirectional(
                                     tcp_stream,
@@ -338,9 +357,15 @@ impl TunnelManager {
                                 )
                                 .await;
                             }
-                            Err(e) => {
+                            Ok(Err(e)) => {
                                 *conn_entry.error.write().await = Some(format!(
                                     "remote forward target {}:{} unreachable: {e}",
+                                    conn_entry.local_host, conn_entry.local_port
+                                ));
+                            }
+                            Err(_) => {
+                                *conn_entry.error.write().await = Some(format!(
+                                    "remote forward target {}:{} timed out",
                                     conn_entry.local_host, conn_entry.local_port
                                 ));
                             }
@@ -365,12 +390,20 @@ impl TunnelManager {
                     );
                 }
 
-                let fwd_res = {
-                    let guard = session.handle.lock().await;
-                    guard
-                        .tcpip_forward(&validated.remote_host, validated.remote_port as u32)
-                        .await
-                };
+                let fwd_res = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    session
+                        .handle
+                        .tcpip_forward(&validated.remote_host, validated.remote_port as u32),
+                )
+                .await
+                .map_err(|_| {
+                    anyhow!(
+                        "remote tcpip-forward timed out on {}:{}",
+                        validated.remote_host,
+                        validated.remote_port
+                    )
+                })?;
 
                 match fwd_res {
                     Ok(assigned_port) => {
@@ -439,10 +472,13 @@ impl TunnelManager {
                     .write()
                     .await
                     .remove(&(entry.remote_host.clone(), actual_port));
-                let handle = session.handle.lock().await;
-                let _ = handle
-                    .cancel_tcpip_forward(&entry.remote_host, actual_port as u32)
-                    .await;
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    session
+                        .handle
+                        .cancel_tcpip_forward(&entry.remote_host, actual_port as u32),
+                )
+                .await;
             }
         }
         *entry.status.write().await = TunnelStatus::Stopped;
@@ -471,10 +507,13 @@ impl TunnelManager {
                         .write()
                         .await
                         .remove(&(entry.remote_host.clone(), actual_port));
-                    let handle = session.handle.lock().await;
-                    let _ = handle
-                        .cancel_tcpip_forward(&entry.remote_host, actual_port as u32)
-                        .await;
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        session
+                            .handle
+                            .cancel_tcpip_forward(&entry.remote_host, actual_port as u32),
+                    )
+                    .await;
                 }
             }
             *entry.status.write().await = TunnelStatus::Stopped;
@@ -579,7 +618,7 @@ async fn relay_bidirectional<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (mut tcp_r, mut tcp_w) = tokio::io::split(tcp_stream);
+    let (mut tcp_r, mut tcp_w) = tcp_stream.into_split();
     let (mut ssh_r, mut ssh_w) = tokio::io::split(ssh_stream);
     let mut tx_shutdown = shutdown_rx.clone();
     let mut rx_shutdown = shutdown_rx.clone();
@@ -600,7 +639,15 @@ async fn relay_bidirectional<S>(
                     match res {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if ssh_w.write_all(&buf[..n]).await.is_err() {
+                            let write_ok = tokio::select! {
+                                biased;
+                                changed = tx_shutdown.changed() => {
+                                    let _ = changed;
+                                    false
+                                }
+                                w = ssh_w.write_all(&buf[..n]) => w.is_ok(),
+                            };
+                            if !write_ok {
                                 break;
                             }
                             entry_tx.bytes_tx.fetch_add(n as u64, Ordering::Relaxed);
@@ -632,7 +679,15 @@ async fn relay_bidirectional<S>(
                     match res {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if tcp_w.write_all(&buf[..n]).await.is_err() {
+                            let write_ok = tokio::select! {
+                                biased;
+                                changed = rx_shutdown.changed() => {
+                                    let _ = changed;
+                                    false
+                                }
+                                w = tcp_w.write_all(&buf[..n]) => w.is_ok(),
+                            };
+                            if !write_ok {
                                 break;
                             }
                             entry_rx.bytes_rx.fetch_add(n as u64, Ordering::Relaxed);

@@ -290,15 +290,30 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     parentOrOld: string;
     value: string;
   } | null>(null);
+  const [deleteConfirmEntry, setDeleteConfirmEntry] = useState<SftpEntry | null>(null);
 
   const treeContainerRef = useRef<HTMLDivElement>(null);
+
+  const expandHomeTilde = useCallback(
+    (rawPath: string): string => {
+      const trimmed = rawPath.trim() || "/";
+      const home = activeSession?.homeDir;
+      if (!home || home === "~") return trimmed;
+      const cleanHome = home.endsWith("/") && home !== "/" ? home.slice(0, -1) : home;
+      if (trimmed === "~") return cleanHome;
+      if (trimmed.startsWith("~/")) return `${cleanHome}${trimmed.slice(1)}`;
+      return trimmed;
+    },
+    [activeSession?.homeDir]
+  );
 
   const fetchDir = useCallback(
     async (targetPath: string, setAsRoot = false) => {
       if (!canSftp || !sessionId) return;
-      setLoadingDirs((prev) => ({ ...prev, [targetPath]: true }));
+      const expanded = expandHomeTilde(targetPath);
+      setLoadingDirs((prev) => ({ ...prev, [expanded]: true }));
       try {
-        const res = await bridge.sftpListDir(sessionKind, sessionId, targetPath);
+        const res = await bridge.sftpListDir(sessionKind, sessionId, expanded);
         setEntriesByDir((prev) => ({ ...prev, [res.path]: res.entries }));
         if (setAsRoot) {
           setRootPath(res.path);
@@ -308,10 +323,10 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
       } catch (err) {
         toast.error(`SFTP 读取失败: ${String(err)}`);
       } finally {
-        setLoadingDirs((prev) => ({ ...prev, [targetPath]: false }));
+        setLoadingDirs((prev) => ({ ...prev, [expanded]: false }));
       }
     },
-    [canSftp, sessionId, sessionKind]
+    [canSftp, sessionId, sessionKind, expandHomeTilde]
   );
 
   // Initialize when session changes
@@ -335,8 +350,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
   const targetCwd = sessionId ? sftpTargetPathBySession[sessionId] : undefined;
   useEffect(() => {
     if (!settings.autoFollowCwd || !canSftp || !sessionId || !targetCwd) return;
-    const normalized =
-      targetCwd === "~" ? activeSession?.homeDir || "~" : targetCwd;
+    const normalized = expandHomeTilde(targetCwd);
     if (!normalized || normalized === rootPath) return;
     const timer = setTimeout(() => {
       void fetchDir(normalized, true);
@@ -347,7 +361,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     canSftp,
     sessionId,
     targetCwd,
-    activeSession?.homeDir,
+    expandHomeTilde,
     rootPath,
     fetchDir,
   ]);
@@ -392,7 +406,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           setNativeDropping(false);
           setDropHoverDir(null);
         } else if (ev.type === "drop") {
-          const target = hitTestDir(ev.x, ev.y) || rootPath;
+          const target = hitTestDir(ev.x, ev.y);
           setNativeDropping(false);
           setDropHoverDir(null);
           if (ev.paths.length > 0 && target) {
@@ -518,13 +532,33 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     toast.success(`已在终端执行 cd ${dirPath}`);
   };
 
+  const runArchiveExec = async (cmd: string, label: string, refreshDir: string) => {
+    if (!sessionId) return;
+    if (sessionKind === "demo") {
+      await sendCommandToActive(cmd, true, false);
+      toast.success(`演示模式已执行：${label}`);
+      setTimeout(() => void fetchDir(refreshDir, false), 350);
+      return;
+    }
+    const toastId = toast.loading(`正在远程执行：${label}...`);
+    try {
+      const res = await bridge.execRemoteCommand(sessionId, cmd);
+      if (res.exitCode !== 0) {
+        toast.error(`执行失败 (exit ${res.exitCode}): ${res.stderr || res.stdout}`, { id: toastId });
+      } else {
+        toast.success(`已完成：${label}`, { id: toastId });
+        await fetchDir(refreshDir, false);
+      }
+    } catch (err) {
+      toast.error(`执行异常: ${String(err)}`, { id: toastId });
+    }
+  };
+
   const handleCompressTarGz = async (entry: SftpEntry) => {
     const parent = parentPosix(entry.path);
     const outArchive = joinPosix(parent, `${entry.name}.tar.gz`);
     const cmd = `tar -czf ${quotePosix(outArchive)} -C ${quotePosix(parent)} ${quotePosix(entry.name)}`;
-    await sendCommandToActive(cmd, true, false);
-    toast.success(`已下发打包指令 → ${entry.name}.tar.gz`);
-    setTimeout(() => void fetchDir(parent, false), 350);
+    await runArchiveExec(cmd, `打包 ${entry.name}.tar.gz`, parent);
   };
 
   const handleExtractArchive = async (entry: SftpEntry) => {
@@ -541,9 +575,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
       toast.error("仅支持解压 .tar.gz / .tgz / .tar / .zip 归档");
       return;
     }
-    await sendCommandToActive(cmd, true, false);
-    toast.success(`已下发解压指令: ${entry.name}`);
-    setTimeout(() => void fetchDir(parent, false), 350);
+    await runArchiveExec(cmd, `解压 ${entry.name}`, parent);
   };
 
   const normalizedFilter = nameFilter.trim().toLowerCase();
@@ -701,7 +733,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void fetchDir(pathInput || "/", true);
+            void fetchDir(expandHomeTilde(pathInput || "/"), true);
           }}
           className="flex items-center gap-1 min-w-0"
         >
@@ -1172,16 +1204,57 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           <div className="my-1 h-px bg-[var(--border-hairline)]" />
           <button
             type="button"
-            onClick={async () => {
-              await bridge.sftpDelete(sessionKind, sessionId, ctxMenu.entry.path, ctxMenu.entry.isDir);
-              toast.success(`已删除 ${ctxMenu.entry.name}`);
-              await fetchDir(parentPosix(ctxMenu.entry.path), false);
-            }}
+            onClick={() => setDeleteConfirmEntry(ctxMenu.entry)}
             className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer text-left"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>删除</span>
           </button>
+        </div>
+      )}
+
+      {deleteConfirmEntry && (
+        <div
+          onClick={() => setDeleteConfirmEntry(null)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[360px] rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-4 space-y-3"
+          >
+            <div className="text-[13px] font-semibold text-[var(--sig-crimson)]">
+              确认删除远程{deleteConfirmEntry.isDir ? "目录" : "文件"}？
+            </div>
+            <div className="text-[11.5px] font-mono-code text-[var(--text-primary)] break-all bg-[var(--bg-elevated)] p-2 rounded border border-[var(--border-hairline)]">
+              {deleteConfirmEntry.path}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmEntry(null)}
+                className="h-7 px-3 rounded-[5px] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-secondary)] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = deleteConfirmEntry;
+                  setDeleteConfirmEntry(null);
+                  try {
+                    await bridge.sftpDelete(sessionKind, sessionId, target.path, target.isDir);
+                    toast.success(`已删除 ${target.name}`);
+                    await fetchDir(parentPosix(target.path), false);
+                  } catch (err) {
+                    toast.error(`删除失败: ${String(err)}`);
+                  }
+                }}
+                className="h-7 px-3 rounded-[5px] bg-[var(--sig-crimson)] text-white text-[11.5px] font-semibold cursor-pointer"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

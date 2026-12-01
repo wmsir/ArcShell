@@ -45,7 +45,9 @@ export const TunnelsPanel: React.FC = () => {
       ? sessions[activeTab.primarySessionId]
       : undefined;
 
-  const [selectedSessionId, setSelectedSessionId] = useState<string>("");
+  const [selectedSessionId, setSelectedSessionId] = useState<string>(
+    () => activeRemoteSession?.sessionId ?? remoteSessions[0]?.sessionId ?? ""
+  );
   const [kind, setKind] = useState<TunnelKind>("local");
   const [name, setName] = useState("");
   const [localHost, setLocalHost] = useState("127.0.0.1");
@@ -57,13 +59,17 @@ export const TunnelsPanel: React.FC = () => {
   useEffect(() => {
     if (activeRemoteSession?.sessionId) {
       setSelectedSessionId(activeRemoteSession.sessionId);
-    } else if (
+    }
+  }, [activeRemoteSession?.sessionId]);
+
+  useEffect(() => {
+    if (
       remoteSessions.length > 0 &&
       !remoteSessions.some((s) => s.sessionId === selectedSessionId)
     ) {
       setSelectedSessionId(remoteSessions[0].sessionId);
     }
-  }, [activeRemoteSession?.sessionId, remoteSessions, selectedSessionId]);
+  }, [remoteSessions, selectedSessionId]);
 
   useEffect(() => {
     void refreshTunnels(null);

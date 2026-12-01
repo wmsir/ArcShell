@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
+use uuid::Uuid;
 
 pub type LocalDataCallback = Arc<dyn Fn(String, Vec<u8>) + Send + Sync>;
 pub type LocalCloseCallback = Arc<dyn Fn(String, Option<String>) + Send + Sync>;
@@ -13,6 +14,7 @@ const TERMINAL_COALESCE_BYTES: usize = 16 * 1024;
 const TERMINAL_COALESCE_MS: u64 = 12;
 
 struct LocalPaneHandle {
+    instance_id: Uuid,
     master: StdMutex<Box<dyn MasterPty + Send>>,
     writer: StdMutex<Box<dyn Write + Send>>,
     killer: StdMutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -30,6 +32,24 @@ pub struct LocalShellManager {
     panes: Arc<Mutex<HashMap<String, Arc<LocalPaneHandle>>>>,
 }
 
+impl Default for LocalShellManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_shell() -> &'static str {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            if dir.join("pwsh.exe").is_file() {
+                return "pwsh.exe";
+            }
+        }
+    }
+    "powershell.exe"
+}
+
 impl LocalShellManager {
     pub fn new() -> Self {
         Self {
@@ -45,46 +65,67 @@ impl LocalShellManager {
         on_data: LocalDataCallback,
         on_close: LocalCloseCallback,
     ) -> Result<()> {
-        let pty_system = native_pty_system();
-        let pair = pty_system.openpty(PtySize {
-            rows: rows.max(5),
-            cols: cols.max(20),
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
+        let instance_id = Uuid::new_v4();
+        let (handle, mut reader, mut child) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let pty_system = native_pty_system();
+            let pair = pty_system.openpty(PtySize {
+                rows: rows.max(5),
+                cols: cols.max(20),
+                pixel_width: 0,
+                pixel_height: 0,
+            })?;
 
-        #[cfg(target_os = "windows")]
-        let mut cmd = {
-            let mut c = CommandBuilder::new("powershell.exe");
-            c.arg("-NoLogo");
-            c
-        };
+            #[cfg(target_os = "windows")]
+            let mut cmd = {
+                let mut c = CommandBuilder::new(resolve_windows_shell());
+                c.arg("-NoLogo");
+                c.env("TERM", "xterm-256color");
+                c
+            };
 
-        #[cfg(not(target_os = "windows"))]
-        let mut cmd = {
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-            let mut c = CommandBuilder::new(shell);
-            c.env("TERM", "xterm-256color");
-            c
-        };
+            #[cfg(not(target_os = "windows"))]
+            let mut cmd = {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+                let mut c = CommandBuilder::new(shell);
+                c.env("TERM", "xterm-256color");
+                c
+            };
 
-        if let Some(home) = dirs::home_dir() {
-            cmd.cwd(home);
+            if let Some(home) = dirs::home_dir() {
+                cmd.cwd(home);
+            }
+
+            let child = pair.slave.spawn_command(cmd)?;
+            drop(pair.slave);
+            let killer = child.clone_killer();
+
+            let reader = pair.master.try_clone_reader()?;
+            let writer = pair.master.take_writer()?;
+
+            let handle = Arc::new(LocalPaneHandle {
+                instance_id,
+                master: StdMutex::new(pair.master),
+                writer: StdMutex::new(writer),
+                killer: StdMutex::new(killer),
+            });
+            Ok((handle, reader, child))
+        })
+        .await
+        .map_err(|e| anyhow!("local shell spawn task failed: {e}"))??;
+
+        let previous = self
+            .panes
+            .lock()
+            .await
+            .insert(pane_id.to_string(), handle);
+        if let Some(prev) = previous {
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(mut k) = prev.killer.lock() {
+                    let _ = k.kill();
+                }
+            })
+            .await;
         }
-
-        let mut child = pair.slave.spawn_command(cmd)?;
-        drop(pair.slave);
-        let killer = child.clone_killer();
-
-        let mut reader = pair.master.try_clone_reader()?;
-        let writer = pair.master.take_writer()?;
-
-        let handle = Arc::new(LocalPaneHandle {
-            master: StdMutex::new(pair.master),
-            writer: StdMutex::new(writer),
-            killer: StdMutex::new(killer),
-        });
-        self.panes.lock().await.insert(pane_id.to_string(), handle);
 
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(512);
         let pid = pane_id.to_string();
@@ -131,7 +172,12 @@ impl LocalShellManager {
             if !pending.is_empty() {
                 on_data(pid.clone(), pending);
             }
-            panes_ref.lock().await.remove(&pid);
+            {
+                let mut guard = panes_ref.lock().await;
+                if guard.get(&pid).is_some_and(|h| h.instance_id == instance_id) {
+                    guard.remove(&pid);
+                }
+            }
             on_close(pid, None);
         });
 
@@ -183,14 +229,17 @@ impl LocalShellManager {
             guard.get(pane_id).cloned()
         };
         if let Some(handle) = handle {
-            if let Ok(m) = handle.master.lock() {
-                let _ = m.resize(PtySize {
-                    rows: rows.max(5),
-                    cols: cols.max(20),
-                    pixel_width: 0,
-                    pixel_height: 0,
-                });
-            }
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(m) = handle.master.lock() {
+                    let _ = m.resize(PtySize {
+                        rows: rows.max(5),
+                        cols: cols.max(20),
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    });
+                }
+            })
+            .await;
         }
         Ok(())
     }
@@ -198,9 +247,12 @@ impl LocalShellManager {
     pub async fn close_shell(&self, pane_id: &str) -> Result<()> {
         let removed = self.panes.lock().await.remove(pane_id);
         if let Some(handle) = removed {
-            if let Ok(mut k) = handle.killer.lock() {
-                let _ = k.kill();
-            }
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(mut k) = handle.killer.lock() {
+                    let _ = k.kill();
+                }
+            })
+            .await;
         }
         Ok(())
     }

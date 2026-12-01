@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ChevronDown,
@@ -112,22 +112,24 @@ export const TelemetryPanel: React.FC = () => {
 
   const [procFilter, setProcFilter] = useState("");
   const [rightTab, setRightTab] = useState<"processes" | "ports">("processes");
-  const inFlightRef = useRef(false);
+  const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
 
   useEffect(() => {
+    setConfirmKillPid(null);
     if (!isRemote || !sessionId || !isConnected) return;
     let alive = true;
+    let inFlight = false;
 
     const poll = async () => {
-      if (!alive || document.hidden || inFlightRef.current) return;
-      inFlightRef.current = true;
+      if (!alive || document.hidden || inFlight) return;
+      inFlight = true;
       try {
         const m = await bridge.pollMetrics(kind, sessionId);
         if (alive) pushTelemetry(sessionId, m);
       } catch {
         // silent transient telemetry failure
       } finally {
-        inFlightRef.current = false;
+        inFlight = false;
       }
     };
 
@@ -145,7 +147,6 @@ export const TelemetryPanel: React.FC = () => {
 
     return () => {
       alive = false;
-      inFlightRef.current = false;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -192,18 +193,18 @@ export const TelemetryPanel: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <Cpu className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <Cpu className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span className="text-[var(--text-secondary)]">CPU</span>
             <span className="font-mono-code font-semibold text-[var(--text-primary)]">
               {metrics ? `${metrics.cpuPercent.toFixed(1)}%` : "--"}
             </span>
             <span className="hidden xl:inline-flex">
-              <Sparkline values={cpuSeries} max={100} color="#38BDF8" width={48} height={14} />
+              <Sparkline values={cpuSeries} max={100} color="var(--accent)" width={48} height={14} />
             </span>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <MemoryStick className="w-3.5 h-3.5 text-[#A78BFA]" />
+            <MemoryStick className="w-3.5 h-3.5 text-[var(--sig-violet)]" />
             <span className="text-[var(--text-secondary)]">RAM</span>
             <span className="font-mono-code text-[var(--text-primary)]">
               {metrics ? `${memPct}%` : "--"}
@@ -214,14 +215,14 @@ export const TelemetryPanel: React.FC = () => {
           </div>
 
           <div className="hidden lg:flex items-center gap-1 shrink-0">
-            <HardDrive className="w-3.5 h-3.5 text-[#F59E0B]" />
+            <HardDrive className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
             <span className="font-mono-code text-[var(--text-primary)]">
               {rootDisk ? `${rootDisk.usePercent.toFixed(0)}%` : "--"}
             </span>
           </div>
 
           <div className="hidden md:flex items-center gap-1.5 shrink-0">
-            <Network className="w-3.5 h-3.5 text-[#10B981]" />
+            <Network className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
             <span className="font-mono-code text-[var(--sig-emerald)]">
               ↓{metrics ? formatSpeed(metrics.netRxBps) : "--"}
             </span>
@@ -255,6 +256,12 @@ export const TelemetryPanel: React.FC = () => {
       </div>
 
       {/* Expandable Full Server Load Dashboard */}
+      {telemetryExpanded && !metrics && (
+        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-void)]/75 px-3 py-3 text-[11.5px] text-[var(--text-secondary)] flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
+          <span>正在采集服务器实时负载与进程指标...</span>
+        </div>
+      )}
       {telemetryExpanded && metrics && (
         <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-void)]/75">
           {/* Quick Diagnostic Bar */}
@@ -282,7 +289,7 @@ export const TelemetryPanel: React.FC = () => {
                 type="button"
                 onClick={() => {
                   void sendCommandToScope(
-                    "curl -I -s --max-time 5 https://api.arcshell.io || ping -c 2 1.1.1.1",
+                    "getent hosts example.com || nslookup example.com; ping -c 2 -W 3 1.1.1.1 || ping -c 2 -W 3 223.5.5.5",
                     "pane",
                     true
                   );
@@ -317,7 +324,7 @@ export const TelemetryPanel: React.FC = () => {
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-[11px] text-[var(--text-secondary)]">CPU 实时负载</div>
-                <div className="text-[18px] font-semibold font-mono-code text-[#38BDF8]">
+                <div className="text-[18px] font-semibold font-mono-code text-[var(--accent)]">
                   {metrics.cpuPercent.toFixed(1)}%
                 </div>
               </div>
@@ -326,7 +333,7 @@ export const TelemetryPanel: React.FC = () => {
                 <div className="truncate max-w-[140px]">{metrics.cpuModel || metrics.arch}</div>
               </div>
             </div>
-            <AreaChart seriesA={cpuSeries} colorA="#38BDF8" max={100} />
+            <AreaChart seriesA={cpuSeries} colorA="var(--accent)" max={100} />
             {metrics.cpuCores.length > 0 && (
               <div className="grid grid-cols-4 gap-1">
                 {metrics.cpuCores.slice(0, 8).map((val, idx) => (
@@ -337,7 +344,7 @@ export const TelemetryPanel: React.FC = () => {
                     </div>
                     <div className="h-1 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                       <div
-                        className="h-full bg-[#38BDF8]"
+                        className="h-full bg-[var(--accent)]"
                         style={{ width: `${Math.min(100, val)}%` }}
                       />
                     </div>
@@ -355,8 +362,8 @@ export const TelemetryPanel: React.FC = () => {
                   网络吞吐 (TCP {metrics.tcpEstablished} conn)
                 </div>
                 <div className="flex items-center gap-3 text-[13px] font-mono-code font-semibold mt-0.5">
-                  <span className="text-[#10B981]">↓ {formatSpeed(metrics.netRxBps)}</span>
-                  <span className="text-[#A78BFA]">↑ {formatSpeed(metrics.netTxBps)}</span>
+                  <span className="text-[var(--sig-emerald)]">↓ {formatSpeed(metrics.netRxBps)}</span>
+                  <span className="text-[var(--sig-violet)]">↑ {formatSpeed(metrics.netTxBps)}</span>
                 </div>
               </div>
               <div className="text-right text-[10.5px] font-mono-code text-[var(--text-muted)]">
@@ -365,7 +372,7 @@ export const TelemetryPanel: React.FC = () => {
               </div>
             </div>
 
-            <AreaChart seriesA={rxSeries} seriesB={txSeries} colorA="#10B981" colorB="#A78BFA" />
+            <AreaChart seriesA={rxSeries} seriesB={txSeries} colorA="var(--sig-emerald)" colorB="var(--sig-violet)" />
 
             {/* Memory & Swap Bars */}
             <div className="space-y-1.5 pt-1 border-t border-[var(--border-hairline)]">
@@ -377,7 +384,7 @@ export const TelemetryPanel: React.FC = () => {
               </div>
               <div className="h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                 <div
-                  className="h-full bg-[#A78BFA]"
+                  className="h-full bg-[var(--sig-violet)]"
                   style={{ width: `${Math.min(100, memPct)}%` }}
                 />
               </div>
@@ -478,7 +485,7 @@ export const TelemetryPanel: React.FC = () => {
                         <tr key={`${lp.protocol}-${lp.localAddr}-${lp.port}-${idx}`} className="hover:bg-[var(--bg-hover)]">
                           <td className="py-1 text-[var(--text-muted)] uppercase">{lp.protocol}</td>
                           <td className="py-1 text-[var(--text-secondary)] truncate max-w-[90px]">{lp.localAddr}</td>
-                          <td className="py-1 text-[#38BDF8] font-semibold">{lp.port}</td>
+                          <td className="py-1 text-[var(--accent)] font-semibold">{lp.port}</td>
                           <td className="py-1 text-[var(--sig-emerald)] truncate max-w-[90px]">{lp.process}</td>
                           <td className="py-1 text-right text-[var(--text-muted)]">{lp.pid ?? "-"}</td>
                         </tr>
@@ -508,20 +515,42 @@ export const TelemetryPanel: React.FC = () => {
                       .map((p) => (
                         <tr key={p.pid} className="hover:bg-[var(--bg-hover)]">
                           <td className="py-1 text-[var(--text-muted)]">{p.pid}</td>
-                          <td className="py-1 text-[#38BDF8]">{p.cpuPercent.toFixed(1)}</td>
-                          <td className="py-1 text-[#A78BFA]">{p.memPercent.toFixed(1)}</td>
+                          <td className="py-1 text-[var(--accent)]">{p.cpuPercent.toFixed(1)}</td>
+                          <td className="py-1 text-[var(--sig-violet)]">{p.memPercent.toFixed(1)}</td>
                           <td className="py-1 text-[var(--text-primary)] truncate max-w-[110px]">
                             {p.command}
                           </td>
                           <td className="py-1 text-right">
-                            <button
-                              type="button"
-                              onClick={() => void handleKill(p.pid, p.command)}
-                              className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/20 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
-                              title={`结束进程 ${p.pid}`}
-                            >
-                              <Skull className="w-3 h-3" />
-                            </button>
+                            {confirmKillPid === p.pid ? (
+                              <span className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmKillPid(null);
+                                    void handleKill(p.pid, p.command);
+                                  }}
+                                  className="px-1 rounded bg-[var(--sig-crimson)] text-white text-[9.5px] font-semibold cursor-pointer"
+                                >
+                                  确认
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmKillPid(null)}
+                                  className="px-1 rounded border border-[var(--border-hairline)] text-[var(--text-muted)] text-[9.5px] cursor-pointer"
+                                >
+                                  取消
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmKillPid(p.pid)}
+                                className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/20 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
+                                title={`结束进程 ${p.pid}`}
+                              >
+                                <Skull className="w-3 h-3" />
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}

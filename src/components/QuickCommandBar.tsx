@@ -106,10 +106,10 @@ export const QuickCommandBar: React.FC = () => {
             onClick={() => setScope("all")}
             className={`px-1.5 h-5 cursor-pointer ${
               scope === "all"
-                ? "bg-[var(--sig-amber)] text-[var(--accent-fg)] font-semibold"
+                ? "bg-[var(--sig-amber)] text-white font-semibold"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
-            title={`全部会话 (${tabs.length})`}
+            title={`全部终端会话 (${tabs.filter((t) => t.viewMode !== "xftp").length})`}
           >
             全部
           </button>

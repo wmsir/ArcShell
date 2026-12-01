@@ -283,7 +283,11 @@ pub fn parse_telemetry_output(
             continue;
         }
         let fs = cols[0];
-        if fs == "tmpfs" || fs == "devtmpfs" || fs == "udev" || fs == "overlay" && cols[5].contains("/docker/") {
+        if fs == "tmpfs"
+            || fs == "devtmpfs"
+            || fs == "udev"
+            || (fs == "overlay" && cols[5].contains("/docker/"))
+        {
             continue;
         }
         let total_kb = cols[1].parse::<u64>().unwrap_or(0);

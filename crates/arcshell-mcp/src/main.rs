@@ -104,7 +104,9 @@ async fn post_jsonrpc_http(
     token: &str,
     body_bytes: &[u8],
 ) -> Result<Option<Vec<u8>>> {
-    let mut stream = TcpStream::connect(host_port).await?;
+    let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(host_port))
+        .await
+        .map_err(|_| anyhow!("timed out connecting to ArcShell MCP server at {host_port}"))??;
     let auth_line = if token.is_empty() {
         String::new()
     } else {
@@ -114,12 +116,34 @@ async fn post_jsonrpc_http(
         "POST {path} HTTP/1.1\r\nHost: {host_port}\r\n{auth_line}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body_bytes.len()
     );
-    stream.write_all(header.as_bytes()).await?;
-    stream.write_all(body_bytes).await?;
-    stream.flush().await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(body_bytes).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| anyhow!("timed out writing JSON-RPC request to ArcShell MCP server"))??;
 
+    const MAX_MCP_HTTP_RESP_BYTES: usize = 32 * 1024 * 1024;
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await?;
+    tokio::time::timeout(Duration::from_secs(180), async {
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = stream.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            if raw.len() + n > MAX_MCP_HTTP_RESP_BYTES {
+                return Err(anyhow!(
+                    "MCP HTTP response exceeded limit of {MAX_MCP_HTTP_RESP_BYTES} bytes"
+                ));
+            }
+            raw.extend_from_slice(&buf[..n]);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| anyhow!("timed out reading JSON-RPC response from ArcShell MCP server"))??;
     let sep = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")

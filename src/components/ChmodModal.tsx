@@ -12,12 +12,25 @@ export const ChmodModal: React.FC = () => {
     if (chmodState) setOctal(chmodState.octal || "644");
   }, [chmodState]);
 
+  useEffect(() => {
+    if (!chmodState) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setChmodState(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chmodState, setChmodState]);
+
   if (!chmodState) return null;
 
   const bits = parseInt(octal || "0", 8) || 0;
   const toggleBit = (mask: number) => {
     const next = bits ^ mask;
-    setOctal((next & 0o777).toString(8).padStart(3, "0"));
+    const special = (next & 0o7000) !== 0 || octal.length === 4;
+    setOctal((next & 0o7777).toString(8).padStart(special ? 4 : 3, "0"));
   };
 
   const handleApply = async (e: React.FormEvent) => {
@@ -39,7 +52,12 @@ export const ChmodModal: React.FC = () => {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setChmodState(null);
+      }}
+      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+    >
       <form
         onSubmit={handleApply}
         className="w-full max-w-[380px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[10px] shadow-2xl overflow-hidden"

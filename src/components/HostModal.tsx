@@ -34,8 +34,21 @@ export const HostModal: React.FC = () => {
   const [autoTunnels, setAutoTunnels] = useState<SavedTunnelSpec[]>([]);
   const [colorTag, setColorTag] = useState("#38BDF8");
   const [keepaliveSec, setKeepaliveSec] = useState(15);
+  const [tagsInput, setTagsInput] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!hostModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeHostModal();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hostModalOpen, closeHostModal]);
 
   useEffect(() => {
     if (!hostModalOpen) return;
@@ -57,7 +70,10 @@ export const HostModal: React.FC = () => {
       setTermType(editingHost.termType || "xterm-256color");
       setAutoTunnels(editingHost.autoTunnels ?? []);
       setColorTag(editingHost.colorTag || "#38BDF8");
-      setKeepaliveSec(editingHost.keepaliveSec || 15);
+      setKeepaliveSec(
+        typeof editingHost.keepaliveSec === "number" ? editingHost.keepaliveSec : 15
+      );
+      setTagsInput((editingHost.tags ?? []).join(", "));
       setNotes(editingHost.notes ?? "");
     } else {
       setName("");
@@ -78,6 +94,7 @@ export const HostModal: React.FC = () => {
       setAutoTunnels([]);
       setColorTag("#38BDF8");
       setKeepaliveSec(15);
+      setTagsInput("");
       setNotes("");
     }
   }, [hostModalOpen, editingHost]);
@@ -117,6 +134,10 @@ export const HostModal: React.FC = () => {
     const effectiveUser = username.trim() || "root";
     setSaving(true);
     try {
+      const tags = tagsInput
+        .split(/[,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       await saveHost({
         id: editingHost?.id,
         name: name.trim() || `${effectiveUser}@${host.trim()}`,
@@ -131,7 +152,9 @@ export const HostModal: React.FC = () => {
         passphrase: passphrase || undefined,
         jumpHostId: jumpHostId || undefined,
         colorTag,
-        keepaliveSec: Number(keepaliveSec) || 15,
+        tags,
+        keepaliveSec:
+          Number.isFinite(keepaliveSec) && keepaliveSec >= 0 ? Math.min(300, keepaliveSec) : 15,
         notes: notes.trim() || undefined,
         protocol,
         proxyUrl: proxyUrl.trim(),
@@ -145,7 +168,12 @@ export const HostModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) closeHostModal();
+      }}
+      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+    >
       <div className="w-full max-w-[600px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[10px] shadow-2xl overflow-hidden">
         <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between bg-[var(--bg-elevated)]">
           <div className="flex items-center gap-2">
@@ -463,7 +491,15 @@ export const HostModal: React.FC = () => {
                 min={0}
                 max={300}
                 value={keepaliveSec}
-                onChange={(e) => setKeepaliveSec(Number(e.target.value))}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "") {
+                    setKeepaliveSec(0);
+                    return;
+                  }
+                  const n = Number(val);
+                  if (Number.isFinite(n)) setKeepaliveSec(Math.max(0, Math.min(300, Math.round(n))));
+                }}
                 className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code tabular-nums text-[var(--text-primary)]"
               />
             </div>
@@ -478,12 +514,41 @@ export const HostModal: React.FC = () => {
                     type="button"
                     onClick={() => setColorTag(c)}
                     className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${
-                      colorTag === c ? "scale-115 ring-2 ring-white/80" : "opacity-75 hover:opacity-100"
+                      colorTag === c
+                        ? "scale-115 ring-2 ring-offset-2 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)]"
+                        : "opacity-75 hover:opacity-100"
                     }`}
                     style={{ backgroundColor: c }}
                   />
                 ))}
               </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-12 gap-2.5">
+            <div className="col-span-5">
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                标签 (逗号分隔，支持搜索过滤)
+              </label>
+              <input
+                type="text"
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+                placeholder="例如: prod, gpu, k8s"
+                className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] text-[var(--text-primary)]"
+              />
+            </div>
+            <div className="col-span-7">
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                备注信息 (Notes)
+              </label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="机房位置 / 用途说明 / 责任人..."
+                className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] text-[var(--text-primary)]"
+              />
             </div>
           </div>
 

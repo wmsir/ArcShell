@@ -196,8 +196,10 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
   const [compareMode, setCompareMode] = useState(false);
 
   // Local explorer state
-  const [localHistory, setLocalHistory] = useState<string[]>([]);
-  const [localHistIdx, setLocalHistIdx] = useState(-1);
+  const [localHist, setLocalHist] = useState<{ items: string[]; idx: number }>({
+    items: [],
+    idx: -1,
+  });
   const [localFilter, setLocalFilter] = useState("");
   const [localEditPath, setLocalEditPath] = useState(false);
   const [localPathDraft, setLocalPathDraft] = useState("");
@@ -224,8 +226,10 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
   const [remotePath, setRemotePath] = useState("/");
   const [remoteEntries, setRemoteEntries] = useState<SftpEntry[]>([]);
   const [remoteLoading, setRemoteLoading] = useState(false);
-  const [remoteHistory, setRemoteHistory] = useState<string[]>([]);
-  const [remoteHistIdx, setRemoteHistIdx] = useState(-1);
+  const [remoteHist, setRemoteHist] = useState<{ items: string[]; idx: number }>({
+    items: [],
+    idx: -1,
+  });
   const [remoteFilter, setRemoteFilter] = useState("");
   const [remoteEditPath, setRemoteEditPath] = useState(false);
   const [remotePathDraft, setRemotePathDraft] = useState("/");
@@ -266,13 +270,9 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
   useEffect(() => {
     if (!localDirPath) return;
     setLocalPathDraft(localDirPath);
-    setLocalHistory((prev) => {
-      if (prev.length === 0) {
-        setLocalHistIdx(0);
-        return [localDirPath];
-      }
-      return prev;
-    });
+    setLocalHist((prev) =>
+      prev.items.length === 0 ? { items: [localDirPath], idx: 0 } : prev
+    );
   }, [localDirPath]);
 
   const navigateLocal = useCallback(
@@ -283,12 +283,11 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       setLocalSelectedPaths([]);
       setLocalAnchorIdx(null);
       if (recordHist && nextDir && nextDir !== prevDir) {
-        setLocalHistory((prev) => {
-          const sliced = prev.slice(0, localHistIdx + 1);
-          if (sliced[sliced.length - 1] === nextDir) return sliced;
+        setLocalHist((prev) => {
+          const sliced = prev.items.slice(0, prev.idx + 1);
+          if (sliced[sliced.length - 1] === nextDir) return prev;
           const updated = [...sliced, nextDir];
-          setLocalHistIdx(updated.length - 1);
-          return updated;
+          return { items: updated, idx: updated.length - 1 };
         });
       }
 
@@ -309,7 +308,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [loadLocalDir, localHistIdx, syncBrowse, sessionId, remoteEntries]
+    [loadLocalDir, syncBrowse, sessionId, remoteEntries]
   );
 
   const fetchRemote = useCallback(
@@ -325,16 +324,14 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
         setRemoteSelectedPaths([]);
         setRemoteAnchorIdx(null);
         if (recordHist) {
-          setRemoteHistory((prev) => {
-            if (prev.length === 0) {
-              setRemoteHistIdx(0);
-              return [res.path];
+          setRemoteHist((prev) => {
+            if (prev.items.length === 0) {
+              return { items: [res.path], idx: 0 };
             }
-            const sliced = prev.slice(0, remoteHistIdx + 1);
-            if (sliced[sliced.length - 1] === res.path) return sliced;
+            const sliced = prev.items.slice(0, prev.idx + 1);
+            if (sliced[sliced.length - 1] === res.path) return prev;
             const updated = [...sliced, res.path];
-            setRemoteHistIdx(updated.length - 1);
-            return updated;
+            return { items: updated, idx: updated.length - 1 };
           });
         }
         pushXftpLog({ op: "LIST", detail: res.path, ok: true });
@@ -363,14 +360,13 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessionId, sessionKind, remoteHistIdx, syncBrowse, localEntries]
+    [sessionId, sessionKind, syncBrowse, localEntries]
   );
 
   // Initial load on session switch
   useEffect(() => {
     if (!sessionId) return;
-    setRemoteHistory([]);
-    setRemoteHistIdx(-1);
+    setRemoteHist({ items: [], idx: -1 });
     void fetchRemote(activeSession?.homeDir || ".", true, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
@@ -383,14 +379,21 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sftpRefreshTick]);
 
-  // Refresh local dir when a download finishes
-  const lastCompletedDownloadCount = useRef(0);
+  // Refresh local dir when any new download finishes (survives clearCompletedTransfers)
+  const seenCompletedDownloadsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    const doneDl = transfers.filter(
-      (t) => t.direction === "download" && t.status === "completed"
-    ).length;
-    if (doneDl > lastCompletedDownloadCount.current) {
-      lastCompletedDownloadCount.current = doneDl;
+    let hasNewCompleted = false;
+    for (const tx of transfers) {
+      if (
+        tx.direction === "download" &&
+        tx.status === "completed" &&
+        !seenCompletedDownloadsRef.current.has(tx.taskId)
+      ) {
+        seenCompletedDownloadsRef.current.add(tx.taskId);
+        hasNewCompleted = true;
+      }
+    }
+    if (hasNewCompleted) {
       void loadLocalDir(localDirRef.current || undefined);
     }
   }, [transfers, loadLocalDir]);
@@ -423,9 +426,17 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     let active = true;
 
     const resolveDropDir = (x: number, y: number): string | null => {
-      const el = document.elementFromPoint(x, y) as HTMLElement | null;
-      const host = el?.closest<HTMLElement>("[data-xftp-remote-drop-dir]");
-      return host?.dataset.xftpRemoteDropDir ?? null;
+      const dpr = window.devicePixelRatio || 1;
+      const coords: Array<[number, number]> =
+        dpr > 1 ? [[x, y], [x / dpr, y / dpr]] : [[x, y]];
+      for (const [cx, cy] of coords) {
+        const el = document.elementFromPoint(cx, cy) as HTMLElement | null;
+        const host = el?.closest<HTMLElement>("[data-xftp-remote-drop-dir]");
+        if (host?.dataset.xftpRemoteDropDir) {
+          return host.dataset.xftpRemoteDropDir;
+        }
+      }
+      return null;
     };
 
     void bridge
@@ -882,8 +893,23 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     window.addEventListener("pointerup", onUp);
   };
 
+  const isEditableTarget = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    return Boolean(
+      el.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+    );
+  };
+
   // Keyboard shortcuts inside local/remote tables
   const handleLocalKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      if (localPrompt) setLocalPrompt(null);
+      if (localDeleteTargets) setLocalDeleteTargets(null);
+      if (localCtxMenu) setLocalCtxMenu(null);
+      return;
+    }
+    if (isEditableTarget(e.target)) return;
     if (e.key === "F5") {
       e.preventDefault();
       void loadLocalDir(localDirPath);
@@ -908,6 +934,13 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
   };
 
   const handleRemoteKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      if (remotePrompt) setRemotePrompt(null);
+      if (remoteDeleteTargets) setRemoteDeleteTargets(null);
+      if (remoteCtxMenu) setRemoteCtxMenu(null);
+      return;
+    }
+    if (isEditableTarget(e.target)) return;
     if (e.key === "F5") {
       e.preventDefault();
       void fetchRemote(remotePath, false, false);
@@ -1265,11 +1298,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
               <div className="flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
-                  disabled={localHistIdx <= 0}
+                  disabled={localHist.idx <= 0}
                   onClick={() => {
-                    const idx = localHistIdx - 1;
-                    setLocalHistIdx(idx);
-                    void navigateLocal(localHistory[idx], false, false);
+                    const idx = localHist.idx - 1;
+                    if (idx < 0 || !localHist.items[idx]) return;
+                    setLocalHist((prev) => ({ ...prev, idx }));
+                    void navigateLocal(localHist.items[idx], false, false);
                   }}
                   className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 text-[var(--text-secondary)] cursor-pointer"
                   title="后退"
@@ -1278,11 +1312,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={localHistIdx < 0 || localHistIdx >= localHistory.length - 1}
+                  disabled={localHist.idx < 0 || localHist.idx >= localHist.items.length - 1}
                   onClick={() => {
-                    const idx = localHistIdx + 1;
-                    setLocalHistIdx(idx);
-                    void navigateLocal(localHistory[idx], false, false);
+                    const idx = localHist.idx + 1;
+                    if (!localHist.items[idx]) return;
+                    setLocalHist((prev) => ({ ...prev, idx }));
+                    void navigateLocal(localHist.items[idx], false, false);
                   }}
                   className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 text-[var(--text-secondary)] cursor-pointer"
                   title="前进"
@@ -1701,11 +1736,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
-                      disabled={remoteHistIdx <= 0}
+                      disabled={remoteHist.idx <= 0}
                       onClick={() => {
-                        const idx = remoteHistIdx - 1;
-                        setRemoteHistIdx(idx);
-                        void fetchRemote(remoteHistory[idx], false, false);
+                        const idx = remoteHist.idx - 1;
+                        if (idx < 0 || !remoteHist.items[idx]) return;
+                        setRemoteHist((prev) => ({ ...prev, idx }));
+                        void fetchRemote(remoteHist.items[idx], false, false);
                       }}
                       className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 text-[var(--text-secondary)] cursor-pointer"
                       title="后退"
@@ -1714,11 +1750,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={remoteHistIdx < 0 || remoteHistIdx >= remoteHistory.length - 1}
+                      disabled={remoteHist.idx < 0 || remoteHist.idx >= remoteHist.items.length - 1}
                       onClick={() => {
-                        const idx = remoteHistIdx + 1;
-                        setRemoteHistIdx(idx);
-                        void fetchRemote(remoteHistory[idx], false, false);
+                        const idx = remoteHist.idx + 1;
+                        if (!remoteHist.items[idx]) return;
+                        setRemoteHist((prev) => ({ ...prev, idx }));
+                        void fetchRemote(remoteHist.items[idx], false, false);
                       }}
                       className="p-1 rounded hover:bg-[var(--bg-hover)] disabled:opacity-35 text-[var(--text-secondary)] cursor-pointer"
                       title="前进"
@@ -2261,8 +2298,14 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                         ? 100
                         : 0;
                     const active = tx.status === "running" || tx.status === "queued";
+                    const retrySid = tx.sessionId || sessionId;
+                    const retryKind = sessions[retrySid]?.kind ?? sessionKind;
                     return (
-                      <tr key={tx.taskId} className="hover:bg-[var(--bg-hover)]/45">
+                      <tr
+                        key={tx.taskId}
+                        title={tx.error || undefined}
+                        className="hover:bg-[var(--bg-hover)]/45"
+                      >
                         <td className="px-2.5 py-1 font-medium">
                           {tx.direction === "upload" ? (
                             <span className="inline-flex items-center gap-1 text-[var(--accent)]">
@@ -2278,9 +2321,15 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                           {tx.fileName}
                         </td>
                         <td className="px-2 py-1 font-mono-code text-[var(--text-muted)] truncate max-w-0">
-                          {tx.direction === "upload"
-                            ? `${tx.localPath} → ${tx.remotePath}`
-                            : `${tx.remotePath} → ${tx.localPath}`}
+                          {tx.status === "failed" && tx.error ? (
+                            <span className="text-[var(--sig-crimson)]" title={tx.error}>
+                              失败: {tx.error}
+                            </span>
+                          ) : tx.direction === "upload" ? (
+                            `${tx.localPath} → ${tx.remotePath}`
+                          ) : (
+                            `${tx.remotePath} → ${tx.localPath}`
+                          )}
                         </td>
                         <td className="px-2 py-1">
                           <div className="flex items-center gap-1.5">
@@ -2316,22 +2365,27 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                             >
                               <XCircle className="w-3 h-3" /> 取消
                             </button>
-                          ) : tx.status === "failed" && sessionId ? (
+                          ) : tx.status === "failed" && retrySid ? (
                             <button
                               type="button"
                               onClick={() => {
                                 if (tx.direction === "upload") {
-                                  void uploadPathsTo([tx.localPath], parentPosix(tx.remotePath));
+                                  void bridge
+                                    .sftpUpload(retryKind, retrySid, [tx.localPath], parentPosix(tx.remotePath))
+                                    .catch((err) => toast.error(`重试上传失败: ${String(err)}`));
                                 } else {
-                                  void bridge.sftpDownload(
-                                    sessionKind,
-                                    sessionId,
-                                    tx.remotePath,
-                                    parentLocalPath(tx.localPath) || localDirPath,
-                                    false
-                                  );
+                                  void bridge
+                                    .sftpDownload(
+                                      retryKind,
+                                      retrySid,
+                                      tx.remotePath,
+                                      parentLocalPath(tx.localPath) || localDirPath,
+                                      false
+                                    )
+                                    .catch((err) => toast.error(`重试下载失败: ${String(err)}`));
                                 }
                               }}
+                              title={tx.error ? `重试 (${tx.error})` : "重试传输"}
                               className="text-[var(--accent)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                             >
                               <RotateCw className="w-3 h-3" /> 重试

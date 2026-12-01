@@ -1,17 +1,12 @@
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthType {
+    #[default]
     Password,
     PrivateKey,
-}
-
-impl Default for AuthType {
-    fn default() -> Self {
-        Self::Password
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -154,6 +149,8 @@ pub struct HostPublicView {
     pub notes: Option<String>,
     pub protocol: HostProtocol,
     pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub has_proxy_credentials: bool,
     pub startup_command: Option<String>,
     pub term_type: Option<String>,
     pub auto_tunnels: Vec<SavedTunnelSpec>,
@@ -182,6 +179,7 @@ impl From<&HostConfig> for HostPublicView {
             notes: h.notes.clone(),
             protocol: h.protocol.clone(),
             proxy_url: h.proxy_url.clone(),
+            has_proxy_credentials: false,
             startup_command: h.startup_command.clone(),
             term_type: h.term_type.clone(),
             auto_tunnels: h.auto_tunnels.clone(),
@@ -386,6 +384,8 @@ pub struct ActiveSessionSummary {
     pub port: u16,
     pub username: String,
     pub home_dir: String,
+    #[serde(default)]
+    pub source_host_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

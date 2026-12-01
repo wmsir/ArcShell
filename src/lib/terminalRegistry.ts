@@ -24,6 +24,7 @@ export interface TermRecord {
   highlightDecoder: TextDecoder;
   altScreen: boolean;
   pendingAnsiTail: string;
+  auditPendingTail: string;
 }
 
 export const termRegistry = new Map<string, TermRecord>();
@@ -93,7 +94,10 @@ export function writeToPaneTerminal(
   }
 
   if (rec.recording) {
-    const decoded = stripAnsi(rec.decoder.decode(u8, { stream: true }));
+    const decodedRaw = rec.auditPendingTail + rec.decoder.decode(u8, { stream: true });
+    const [completeAudit, nextAuditTail] = extractTrailingIncompleteAnsi(decodedRaw);
+    rec.auditPendingTail = nextAuditTail;
+    const decoded = stripAnsi(completeAudit);
     if (decoded) {
       rec.auditChunks.push(decoded);
       rec.auditBytes += decoded.length;
@@ -110,6 +114,7 @@ export function resetPaneParserState(paneId: string): void {
   if (!rec) return;
   rec.altScreen = false;
   rec.pendingAnsiTail = "";
+  rec.auditPendingTail = "";
   rec.highlightDecoder = new TextDecoder("utf-8", { fatal: false });
 }
 
@@ -118,16 +123,20 @@ export function setPaneRecording(paneId: string, enabled: boolean): void {
   if (!rec) return;
   if (enabled && !rec.recording) {
     rec.decoder = new TextDecoder("utf-8", { fatal: false });
+    rec.auditPendingTail = "";
     const stamp = new Date().toISOString();
     const header = `\n=== ArcShell Session Audit Started: ${stamp} ===\n`;
     rec.auditChunks.push(header);
     rec.auditBytes += header.length;
   } else if (!enabled && rec.recording) {
-    const tail = rec.decoder.decode();
+    const tail = rec.auditPendingTail + rec.decoder.decode();
+    rec.auditPendingTail = "";
     if (tail) {
       const cleanTail = stripAnsi(tail);
-      rec.auditChunks.push(cleanTail);
-      rec.auditBytes += cleanTail.length;
+      if (cleanTail) {
+        rec.auditChunks.push(cleanTail);
+        rec.auditBytes += cleanTail.length;
+      }
     }
     const stamp = new Date().toISOString();
     const footer = `\n=== ArcShell Session Audit Paused: ${stamp} ===\n`;
