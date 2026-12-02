@@ -9,9 +9,13 @@ struct XftpPage {
   }
 
   build() {
-    ArcShellWebContainer({
-      launchMode: 'xftp',
-      clientId: 'xftp'
-    })
+    Column() {
+      ArcShellWebContainer({
+        launchMode: 'xftp',
+        clientId: 'xftp'
+      })
+    }
+    .width('100%')
+    .height('100%')
   }
 }

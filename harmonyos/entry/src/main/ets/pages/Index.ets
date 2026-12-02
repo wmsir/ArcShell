@@ -9,9 +9,13 @@ struct Index {
   }
 
   build() {
-    ArcShellWebContainer({
-      launchMode: 'main',
-      clientId: 'main'
-    })
+    Column() {
+      ArcShellWebContainer({
+        launchMode: 'main',
+        clientId: 'main'
+      })
+    }
+    .width('100%')
+    .height('100%')
   }
 }
