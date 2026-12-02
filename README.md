@@ -1,11 +1,18 @@
 # ArcShell
 
 **高颜值跨平台 SSH / Telnet 终端、SFTP 传输面板与服务器实时负载监控工作台**  
-Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js**, targeting **Windows / macOS / Linux / HarmonyOS PC (鸿蒙 PC)**.
+Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js**, targeting **Windows / macOS / Linux / HarmonyOS (鸿蒙 PC · 平板 · 手机)**.
 
 ---
 
-## 核心特性 / Key Features (v0.4.2)
+## 核心特性 / Key Features (v0.4.3)
+
+- **完整 HarmonyOS 鸿蒙全端原生深度适配 (v0.4.3)**
+  - **真异步无阻塞 `bridge_runtime`**：Rust 后端任务全部在 Tokio 线程池异步执行并通过独立客户端队列回推，彻底消除首次 SSH 主机指纹校验 (`TOFU`) 弹窗死锁与高速终端输出 (`cat` 大文件) 对控制事件/UI 线程的阻塞。
+  - **全端响应与触控扩展键盘**：针对鸿蒙 `2in1` / `tablet` / `phone` 适配系统安全目录与自由窗口主题同步 (`setWindowSystemBarProperties`)；窄屏设备自动切换滑出式侧栏抽屉、手势返回逐层退出及横滑触控扩展键盘 (`ESC` / `TAB` / 粘滞 `CTRL`/`ALT` / `^C` / `^D` / `^Z` / 方向键 / 粘贴)，并自动隐藏无关桌面窗口按钮。
+  - **鸿蒙系统能力闭环**：接入 `DocumentViewPicker` 与沙箱暂存机制（支持 Xftp 导入上传 / 导出到系统文件、私钥与 `.xsh` 选择、配置与日志导出、`onShowFileSelector`）、`pasteboard` 剪贴板读写、`startAbility` 外链跳转与 `XftpAbility` 独立 Xftp 窗口（单窗口设备自动平滑回退标签页）。
+
+- **企业级安全、并发与稳定性深度加固 (v0.4.2)**
 
 - **企业级安全、并发与稳定性深度加固 (v0.4.2)**
   - **加密与密钥库加固**：修复首次初始化密钥库竞态、异常 UTF-8 路径下的敏感内存清零、`known_hosts` 域名大小写归一化、`export_ssh_config` 跳板机传递导出、本地磁盘受保护根目录/符号链接防护及 Windows 保留设备名/ADS 过滤；代理凭证严格脱敏并支持独立密文/明文配置包迁移。
@@ -61,7 +68,7 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 | **Windows** | `x86_64`, `aarch64` | NSIS 安装包 (`-setup.exe`), `.msi`, 便携版 `.exe` |
 | **macOS** | `aarch64` (Apple Silicon), `x86_64` (Intel) | `.dmg`, `.app.tar.gz` |
 | **Linux** | `x86_64`, `aarch64` | `.deb`, `.rpm`, `.AppImage` |
-| **HarmonyOS PC (鸿蒙 PC)** | `aarch64` (`2in1`) | `.hap` (ArkTS + ArkWeb + `libarcshell_ohos.so` N-API Rust 核心) |
+| **HarmonyOS (鸿蒙 PC / 平板 / 手机)** | `aarch64` (`2in1` / `tablet` / `default`) | `.hap` (ArkTS + ArkWeb + `libarcshell_ohos.so` N-API Rust 核心) |
 
 ---
 
@@ -82,11 +89,11 @@ npm run tauri dev
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-local.ps1
 ```
-编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe`、`arcshell-mcp.exe` 与 NSIS 安装包 `ArcShell_0.4.2_x64-setup.exe`）。
+编译产物自动输出至 `release-local/` 目录（含 `ArcShell.exe`、`arcshell-mcp.exe` 与 NSIS 安装包 `ArcShell_0.4.3_x64-setup.exe`）。
 
 ### 4. GitHub Actions 自动多平台编译发布
-推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 全平台包、`arcshell-mcp` CLI 可执行文件与鸿蒙 PC (`.hap`) 编译并发布到 GitHub Releases：
+推送语义化标签即可自动触发 Windows (x64/ARM64)、macOS (Apple Silicon/Intel)、Linux (x64/ARM64) 全平台包、`arcshell-mcp` CLI 可执行文件与鸿蒙全端 (`.hap`) 编译并发布到 GitHub Releases：
 ```bash
-git tag v0.4.2
-git push origin v0.4.2
+git tag v0.4.3
+git push origin v0.4.3
 ```

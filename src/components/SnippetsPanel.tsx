@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge, isTauriRuntime } from "../lib/bridge";
+import { bridge } from "../lib/bridge";
 import { applyTemplateVariables, extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { Snippet } from "../types";
@@ -46,17 +46,10 @@ export const SnippetsPanel: React.FC = () => {
     try {
       const jsonStr = await exportSnippetsJson();
       const defaultName = `arcshell-snippets-${new Date().toISOString().slice(0, 10)}.json`;
-      if (isTauriRuntime()) {
-        const picked = await bridge.pickSaveFile(defaultName, [
-          { name: "JSON", extensions: ["json"] },
-        ]);
-        if (!picked) return;
-        await bridge.saveTextToPath(picked, jsonStr);
-        toast.success(`已导出命令片段 → ${picked}`);
-      } else {
-        await bridge.saveTextToPath(defaultName, jsonStr);
-        toast.success(`已导出命令片段 ${defaultName}`);
-      }
+      const saved = await bridge.saveTextWithPicker(defaultName, jsonStr, [
+        { name: "JSON", extensions: ["json"] },
+      ]);
+      if (saved) toast.success(`已导出命令片段 → ${saved}`);
     } catch (err) {
       toast.error(`导出失败: ${String(err)}`);
     }

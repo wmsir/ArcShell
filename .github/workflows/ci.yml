@@ -45,3 +45,71 @@ jobs:
 
       - name: Run Rust Workspace Tests
         run: cargo test --workspace
+
+  harmonyos-build:
+    name: HarmonyOS (arm64 HAP)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Build Web Frontend into HarmonyOS rawfile
+        run: |
+          npm ci
+          npm run build
+          mkdir -p harmonyos/entry/src/main/resources/rawfile/web
+          cp -r dist/* harmonyos/entry/src/main/resources/rawfile/web/
+
+      - name: Setup HarmonyOS NEXT CLI & SDK
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: "6.1.1.280"
+          cache: true
+
+      - name: Setup Rust (OHOS target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Cache Cargo (OHOS)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/arcshell-ohos
+
+      - name: Compile Rust N-API Core (libarcshell_ohos.so)
+        run: |
+          WRAPPER_DIR="$PWD/.ohos-cc"
+          mkdir -p "$WRAPPER_DIR"
+          cat > "$WRAPPER_DIR/ohos-clang" <<EOF
+          #!/usr/bin/env bash
+          exec "$OHOS_NDK_HOME/native/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$OHOS_NDK_HOME/native/sysroot" "\$@"
+          EOF
+          chmod +x "$WRAPPER_DIR/ohos-clang"
+
+          export CC_aarch64_unknown_linux_ohos="$WRAPPER_DIR/ohos-clang"
+          export CXX_aarch64_unknown_linux_ohos="$OHOS_NDK_HOME/native/llvm/bin/clang++"
+          export AR_aarch64_unknown_linux_ohos="$OHOS_NDK_HOME/native/llvm/bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$WRAPPER_DIR/ohos-clang"
+
+          cargo build --manifest-path crates/arcshell-ohos/Cargo.toml --target-dir crates/arcshell-ohos/target --release --target aarch64-unknown-linux-ohos
+
+          mkdir -p harmonyos/entry/libs/arm64-v8a
+          cp crates/arcshell-ohos/target/aarch64-unknown-linux-ohos/release/libarcshell_ohos.so \
+             harmonyos/entry/libs/arm64-v8a/libarcshell_ohos.so
+
+      - name: Build HarmonyOS HAP Package
+        run: |
+          cd harmonyos
+          ohpm install --all || true
+          hvigorw --no-daemon assembleHap --mode module -p product=default

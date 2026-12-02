@@ -23,7 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge, isTauriRuntime } from "../lib/bridge";
+import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 import type { HostPublicView } from "../types";
 
@@ -144,7 +144,7 @@ export const HostSidebar: React.FC = () => {
   };
 
   const handleImportXshClick = async () => {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       const paths = await bridge.pickXshFiles();
       if (paths && paths.length > 0) {
         await importXshellSessions(paths);
@@ -158,17 +158,10 @@ export const HostSidebar: React.FC = () => {
     try {
       const jsonStr = await exportHostsJson(false);
       const defaultName = `arcshell-hosts-${new Date().toISOString().slice(0, 10)}.json`;
-      if (isTauriRuntime()) {
-        const picked = await bridge.pickSaveFile(defaultName, [
-          { name: "JSON", extensions: ["json"] },
-        ]);
-        if (!picked) return;
-        await bridge.saveTextToPath(picked, jsonStr);
-        toast.success(`已导出主机配置 → ${picked}`);
-      } else {
-        await bridge.saveTextToPath(defaultName, jsonStr);
-        toast.success(`已导出主机配置 ${defaultName}`);
-      }
+      const saved = await bridge.saveTextWithPicker(defaultName, jsonStr, [
+        { name: "JSON", extensions: ["json"] },
+      ]);
+      if (saved) toast.success(`已导出主机配置 → ${saved}`);
     } catch (err) {
       toast.error(`导出主机失败: ${String(err)}`);
     }
@@ -470,14 +463,25 @@ export const HostSidebar: React.FC = () => {
           <Sparkles className="w-3 h-3" />
           <span>演示服务器</span>
         </button>
-        <button
-          type="button"
-          onClick={openLocalSession}
-          className="h-7 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
-        >
-          <Terminal className="w-3 h-3" />
-          <span>本地终端</span>
-        </button>
+        {isOhosRuntime() ? (
+          <button
+            type="button"
+            onClick={() => openXftpTab()}
+            className="h-7 px-2 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] hover:brightness-110 text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <ArrowLeftRight className="w-3 h-3" />
+            <span>Xftp 传输</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={openLocalSession}
+            className="h-7 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <Terminal className="w-3 h-3" />
+            <span>本地终端</span>
+          </button>
+        )}
       </div>
 
       {/* Host Item Context Menu */}
@@ -551,17 +555,10 @@ export const HostSidebar: React.FC = () => {
               void exportXshellXsh(target.id)
                 .then(async (xsh) => {
                   const defaultName = `${target.name || target.host}.xsh`;
-                  if (isTauriRuntime()) {
-                    const p = await bridge.pickSaveFile(defaultName, [
-                      { name: "Xshell Session", extensions: ["xsh"] },
-                    ]);
-                    if (!p) return;
-                    await bridge.saveTextToPath(p, xsh);
-                    toast.success(`已导出 .xsh → ${p}`);
-                  } else {
-                    await bridge.saveTextToPath(defaultName, xsh);
-                    toast.success(`已导出 ${defaultName}`);
-                  }
+                  const saved = await bridge.saveTextWithPicker(defaultName, xsh, [
+                    { name: "Xshell Session", extensions: ["xsh"] },
+                  ]);
+                  if (saved) toast.success(`已导出 .xsh → ${saved}`);
                 })
                 .catch((err) => toast.error(`导出 .xsh 失败: ${String(err)}`));
             }}

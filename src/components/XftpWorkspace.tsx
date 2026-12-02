@@ -38,7 +38,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge, isTauriRuntime } from "../lib/bridge";
+import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import {
   formatBytes,
   formatDateShort,
@@ -1296,6 +1296,24 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
               </div>
 
               <div className="flex items-center gap-0.5 shrink-0">
+                {isOhosRuntime() && (
+                  <button
+                    type="button"
+                    disabled={!sessionId}
+                    onClick={() => {
+                      void bridge.pickLocalFiles(false).then((paths) => {
+                        if (paths && paths.length > 0) {
+                          void uploadPathsTo(paths, remotePath);
+                        }
+                      });
+                    }}
+                    className="h-6 px-1.5 rounded bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent)] disabled:opacity-40 text-[10.5px] font-medium flex items-center gap-1 cursor-pointer shrink-0 mr-1"
+                    title="从鸿蒙系统文件选择器挑选文件直接上传到当前远程目录"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>导入上传</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={localHist.idx <= 0}
@@ -2488,6 +2506,24 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                 <Copy className="w-3.5 h-3.5" />
                 <span>复制本地路径</span>
               </button>
+              {isOhosRuntime() && !localCtxMenu.entry.isDir && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const entry = localCtxMenu.entry!;
+                    void bridge
+                      .exportLocalFileToSystem(entry.path, entry.name)
+                      .then((saved) => {
+                        if (saved) toast.success(`已导出到系统文件 → ${saved}`);
+                      })
+                      .catch((err) => toast.error(`导出失败: ${String(err)}`));
+                  }}
+                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--sig-emerald)] cursor-pointer text-left"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>导出到系统文件</span>
+                </button>
+              )}
               <div className="my-1 h-px bg-[var(--border-hairline)]" />
               <button
                 type="button"

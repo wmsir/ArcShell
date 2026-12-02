@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag (optional for manual run)"
         required: false
-        default: "v0.4.2"
+        default: "v0.4.3"
 
 permissions:
   contents: write
@@ -141,7 +141,7 @@ jobs:
           path: upload-bundle/*
 
   build-harmonyos-pc:
-    name: HarmonyOS PC (arm64 HAP)
+    name: HarmonyOS (arm64 HAP - PC/Tablet/Phone)
     runs-on: ubuntu-latest
 
     steps:
@@ -214,7 +214,7 @@ jobs:
       - name: Collect HarmonyOS HAP Artifact
         run: |
           mkdir -p upload-ohos
-          find harmonyos/entry/build -type f -name "*.hap" -exec cp -v {} upload-ohos/ArcShell-harmonyos-pc-arm64-unsigned.hap \;
+          find harmonyos/entry/build -type f -name "*.hap" -exec cp -v {} upload-ohos/ArcShell-harmonyos-arm64-unsigned.hap \;
           ls -lh upload-ohos/
 
       - name: Upload HarmonyOS Artifact

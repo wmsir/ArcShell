@@ -45,12 +45,39 @@ import type {
   TunnelInfo,
 } from "../types";
 
+export interface OhosPlatformInfo {
+  platform: "harmonyos";
+  deviceType: string;
+  launchMode: "main" | "xftp" | string;
+  initialSession: string;
+  clientId: string;
+  dataDir: string;
+  downloadDir: string;
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
+    __ARCSHELL_HANDLE_BACK__?: () => boolean;
     __ARCSHELL_OHOS__?: {
-      invokeCommand: (cmd: string, payloadJson: string) => Promise<string>;
+      startCommand?: (requestId: string, cmd: string, payloadJson: string) => string;
+      invokeCommand: (cmd: string, payloadJson: string) => Promise<string> | string;
       pollEvents: () => string;
+      getPlatformInfo?: () => string;
+      setWindowTheme?: (theme: string) => void;
+      copyText?: (text: string) => boolean;
+      startReadClipboard?: (requestId: string) => string;
+      openUrl?: (url: string) => boolean;
+      openXftpWindow?: (sessionId: string) => boolean;
+      closeWindow?: () => void;
+      setCanConsumeBack?: (canConsume: boolean) => void;
+      startPickFiles?: (requestId: string, optionsJson: string) => string;
+      startPickSaveText?: (requestId: string, defaultName: string, content: string) => string;
+      startExportLocalFile?: (
+        requestId: string,
+        sourcePath: string,
+        defaultName: string
+      ) => string;
     };
   }
 }
@@ -63,12 +90,177 @@ export function isOhosRuntime(): boolean {
   return typeof window !== "undefined" && Boolean(window.__ARCSHELL_OHOS__);
 }
 
+export function isNativeRuntime(): boolean {
+  return isTauriRuntime() || isOhosRuntime();
+}
+
+export function getOhosPlatformInfo(): OhosPlatformInfo | null {
+  if (!isOhosRuntime() || !window.__ARCSHELL_OHOS__?.getPlatformInfo) {
+    return null;
+  }
+  try {
+    const raw = window.__ARCSHELL_OHOS__.getPlatformInfo();
+    if (!raw) return null;
+    return JSON.parse(raw) as OhosPlatformInfo;
+  } catch {
+    return null;
+  }
+}
+
+export function isOhosTouchDevice(): boolean {
+  const info = getOhosPlatformInfo();
+  if (!info) return false;
+  return info.deviceType === "default" || info.deviceType === "tablet" || info.deviceType === "phone";
+}
+
+interface PendingOhosRequest {
+  resolve: (data: unknown) => void;
+  reject: (err: Error) => void;
+}
+
+const ohosPendingCommands = new Map<string, PendingOhosRequest>();
+const ohosPendingDialogs = new Map<string, PendingOhosRequest>();
+let ohosReqSeq = 0;
+
+function nextOhosReqId(prefix: string): string {
+  ohosReqSeq += 1;
+  return `${prefix}-${Date.now().toString(36)}-${ohosReqSeq}`;
+}
+
+function drainOhosEvents(): void {
+  const raw = window.__ARCSHELL_OHOS__?.pollEvents();
+  if (!raw || raw === "[]") return;
+  try {
+    const events = JSON.parse(raw) as Array<{ type: string; payload: unknown }>;
+    for (const ev of events) {
+      if (ev.type === "cmd-result") {
+        const p = (ev.payload || {}) as {
+          id?: string;
+          ok?: boolean;
+          data?: unknown;
+          error?: string;
+        };
+        if (p.id && ohosPendingCommands.has(p.id)) {
+          const pending = ohosPendingCommands.get(p.id)!;
+          ohosPendingCommands.delete(p.id);
+          if (p.ok) {
+            pending.resolve(p.data);
+          } else {
+            pending.reject(new Error(p.error || "OHOS command failed"));
+          }
+          maybeStopOhosPump();
+        }
+        continue;
+      }
+      if (ev.type === "ohos-dialog-result") {
+        const p = (ev.payload || {}) as {
+          id?: string;
+          ok?: boolean;
+          error?: string;
+        };
+        if (p.id && ohosPendingDialogs.has(p.id)) {
+          const pending = ohosPendingDialogs.get(p.id)!;
+          ohosPendingDialogs.delete(p.id);
+          if (p.ok) {
+            pending.resolve(p);
+          } else {
+            pending.reject(new Error(p.error || "OHOS dialog failed"));
+          }
+          maybeStopOhosPump();
+        }
+        continue;
+      }
+      ohosEventSubscribers.get(ev.type)?.forEach((fn) => fn(ev.payload));
+    }
+  } catch {
+    // ignore malformed poll payload
+  }
+}
+
+function countOhosEventSubscribers(): number {
+  let total = 0;
+  ohosEventSubscribers.forEach((s) => {
+    total += s.size;
+  });
+  return total;
+}
+
+function ensureOhosPump(): void {
+  if (!ohosPollTimer && isOhosRuntime()) {
+    ohosPollTimer = setInterval(drainOhosEvents, 16);
+  }
+}
+
+function maybeStopOhosPump(): void {
+  if (
+    ohosPollTimer &&
+    ohosPendingCommands.size === 0 &&
+    ohosPendingDialogs.size === 0 &&
+    countOhosEventSubscribers() === 0
+  ) {
+    clearInterval(ohosPollTimer);
+    ohosPollTimer = null;
+  }
+}
+
+function runOhosDialog<T>(starter: (reqId: string) => string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const reqId = nextOhosReqId("dlg");
+    ohosPendingDialogs.set(reqId, {
+      resolve: resolve as (data: unknown) => void,
+      reject,
+    });
+    ensureOhosPump();
+    try {
+      const ackRaw = starter(reqId);
+      if (ackRaw) {
+        const ack = JSON.parse(ackRaw) as { ok?: boolean; error?: string };
+        if (ack.ok === false) {
+          ohosPendingDialogs.delete(reqId);
+          maybeStopOhosPump();
+          reject(new Error(ack.error || "OHOS dialog invocation failed"));
+        }
+      }
+    } catch (err) {
+      ohosPendingDialogs.delete(reqId);
+      maybeStopOhosPump();
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+}
+
 async function callBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   if (isTauriRuntime()) {
     return invoke<T>(cmd, args);
   }
   if (isOhosRuntime() && window.__ARCSHELL_OHOS__) {
-    const resStr = await window.__ARCSHELL_OHOS__.invokeCommand(cmd, JSON.stringify(args));
+    const ohos = window.__ARCSHELL_OHOS__;
+    if (typeof ohos.startCommand === "function") {
+      return new Promise<T>((resolve, reject) => {
+        const reqId = nextOhosReqId("cmd");
+        ohosPendingCommands.set(reqId, {
+          resolve: resolve as (data: unknown) => void,
+          reject,
+        });
+        ensureOhosPump();
+        try {
+          const ackRaw = ohos.startCommand!(reqId, cmd, JSON.stringify(args));
+          if (ackRaw) {
+            const ack = JSON.parse(ackRaw) as { ok?: boolean; error?: string };
+            if (ack.ok === false) {
+              ohosPendingCommands.delete(reqId);
+              maybeStopOhosPump();
+              reject(new Error(ack.error || `OHOS command rejected: ${cmd}`));
+            }
+          }
+        } catch (err) {
+          ohosPendingCommands.delete(reqId);
+          maybeStopOhosPump();
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+    }
+    const resStr = await ohos.invokeCommand(cmd, JSON.stringify(args));
     const parsed = JSON.parse(resStr) as { ok: boolean; data?: T; error?: string };
     if (!parsed.ok) throw new Error(parsed.error || `OHOS command failed: ${cmd}`);
     return parsed.data as T;
@@ -160,34 +352,11 @@ function subscribeOhosEvent<T>(eventType: string, cb: (payload: T) => void): () 
   }
   const wrapped = cb as (payload: unknown) => void;
   set.add(wrapped);
-
-  if (!ohosPollTimer && isOhosRuntime()) {
-    ohosPollTimer = setInterval(() => {
-      const raw = window.__ARCSHELL_OHOS__?.pollEvents();
-      if (!raw) return;
-      try {
-        const events = JSON.parse(raw) as Array<{ type: string; payload: unknown }>;
-        for (const ev of events) {
-          ohosEventSubscribers.get(ev.type)?.forEach((fn) => fn(ev.payload));
-        }
-      } catch {
-        // ignore malformed poll payload
-      }
-    }, 16);
-  }
+  ensureOhosPump();
 
   return () => {
     set?.delete(wrapped);
-    if (ohosPollTimer) {
-      let total = 0;
-      ohosEventSubscribers.forEach((s) => {
-        total += s.size;
-      });
-      if (total === 0) {
-        clearInterval(ohosPollTimer);
-        ohosPollTimer = null;
-      }
-    }
+    maybeStopOhosPump();
   };
 }
 
@@ -262,6 +431,15 @@ export const bridge = {
       });
       if (!selected) return null;
       return Array.isArray(selected) ? selected : [selected];
+    }
+    if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.startPickFiles) {
+      const res = await runOhosDialog<{ paths?: string[] }>((reqId) =>
+        window.__ARCSHELL_OHOS__!.startPickFiles!(
+          reqId,
+          JSON.stringify({ multiple: true, directory: false, extensions: ["xsh"] })
+        )
+      );
+      return res.paths && res.paths.length > 0 ? res.paths : null;
     }
     return null;
   },
@@ -882,6 +1060,15 @@ export const bridge = {
       if (!selected) return null;
       return Array.isArray(selected) ? selected : [selected];
     }
+    if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.startPickFiles) {
+      const res = await runOhosDialog<{ paths?: string[] }>((reqId) =>
+        window.__ARCSHELL_OHOS__!.startPickFiles!(
+          reqId,
+          JSON.stringify({ multiple: !directory, directory })
+        )
+      );
+      return res.paths && res.paths.length > 0 ? res.paths : null;
+    }
     return null;
   },
 
@@ -890,12 +1077,26 @@ export const bridge = {
       const selected = await openDialog({ multiple: false, directory: false });
       return typeof selected === "string" ? selected : null;
     }
+    if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.startPickFiles) {
+      const res = await runOhosDialog<{ paths?: string[] }>((reqId) =>
+        window.__ARCSHELL_OHOS__!.startPickFiles!(
+          reqId,
+          JSON.stringify({ multiple: false, directory: false })
+        )
+      );
+      return res.paths && res.paths.length > 0 ? res.paths[0] : null;
+    }
     return null;
   },
 
   async copyText(text: string): Promise<void> {
     if (isTauriRuntime()) {
       await copyClipboard(text);
+    } else if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.copyText) {
+      const ok = window.__ARCSHELL_OHOS__.copyText(text);
+      if (!ok) {
+        await navigator.clipboard?.writeText(text);
+      }
     } else {
       await navigator.clipboard?.writeText(text);
     }
@@ -904,6 +1105,16 @@ export const bridge = {
   async readText(): Promise<string> {
     if (isTauriRuntime()) {
       return (await readClipboard()) ?? "";
+    }
+    if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.startReadClipboard) {
+      try {
+        const res = await runOhosDialog<{ text?: string }>((reqId) =>
+          window.__ARCSHELL_OHOS__!.startReadClipboard!(reqId)
+        );
+        return res.text ?? "";
+      } catch {
+        return (await navigator.clipboard?.readText()) ?? "";
+      }
     }
     return (await navigator.clipboard?.readText()) ?? "";
   },
@@ -919,9 +1130,43 @@ export const bridge = {
     return null;
   },
 
-  async saveTextToPath(path: string, content: string): Promise<void> {
+  async saveTextWithPicker(
+    defaultName: string,
+    content: string,
+    filters?: Array<{ name: string; extensions: string[] }>
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const picked = await bridge.pickSaveFile(defaultName, filters);
+      if (!picked) return null;
+      await bridge.saveTextToPath(picked, content);
+      return picked;
+    }
+    if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.startPickSaveText) {
+      const res = await runOhosDialog<{ path?: string | null }>((reqId) =>
+        window.__ARCSHELL_OHOS__!.startPickSaveText!(reqId, defaultName, content)
+      );
+      return res.path ?? null;
+    }
+    const saved = await bridge.saveTextToPath(defaultName, content);
+    return typeof saved === "string" && saved ? saved : defaultName;
+  },
+
+  async exportLocalFileToSystem(
+    sourcePath: string,
+    defaultName: string
+  ): Promise<string | null> {
+    if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.startExportLocalFile) {
+      const res = await runOhosDialog<{ path?: string | null }>((reqId) =>
+        window.__ARCSHELL_OHOS__!.startExportLocalFile!(reqId, sourcePath, defaultName)
+      );
+      return res.path ?? null;
+    }
+    return null;
+  },
+
+  async saveTextToPath(path: string, content: string): Promise<string | void> {
     if (isTauriRuntime() || isOhosRuntime()) {
-      return callBackend<void>("save_text_to_path", { path, content });
+      return callBackend<string | void>("save_text_to_path", { path, content });
     }
     const filename = path.split(/[/\\]/).pop() || "export.txt";
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
@@ -933,6 +1178,7 @@ export const bridge = {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return filename;
   },
 
   // Window controls
@@ -943,7 +1189,21 @@ export const bridge = {
     if (isTauriRuntime()) await getCurrentWindow().toggleMaximize();
   },
   async closeWindow(): Promise<void> {
-    if (isTauriRuntime()) await getCurrentWindow().close();
+    if (isTauriRuntime()) {
+      await getCurrentWindow().close();
+    } else if (isOhosRuntime()) {
+      window.__ARCSHELL_OHOS__?.closeWindow?.();
+    }
+  },
+  setWindowTheme(theme: string): void {
+    if (isOhosRuntime()) {
+      window.__ARCSHELL_OHOS__?.setWindowTheme?.(theme);
+    }
+  },
+  setCanConsumeBack(canConsume: boolean): void {
+    if (isOhosRuntime()) {
+      window.__ARCSHELL_OHOS__?.setCanConsumeBack?.(canConsume);
+    }
   },
 
   async getDataDir(): Promise<string> {
@@ -971,6 +1231,10 @@ export const bridge = {
     if (isTauriRuntime()) {
       return callBackend<string>("open_xftp_window", { sessionId: sessionId ?? null });
     }
+    if (isOhosRuntime()) {
+      const launched = window.__ARCSHELL_OHOS__?.openXftpWindow?.(sessionId ?? "") ?? false;
+      return launched ? "xftp-ohos" : "fallback-tab";
+    }
     const url = new URL(window.location.href);
     url.searchParams.set("mode", "xftp");
     if (sessionId) url.searchParams.set("session", sessionId);
@@ -983,12 +1247,20 @@ export const bridge = {
     if (isTauriRuntime()) {
       return listen<string>("xftp-select-session", (e) => cb(e.payload));
     }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent<string>("xftp-select-session", (payload) => {
+        cb(typeof payload === "string" ? payload : "");
+      });
+    }
     return () => {};
   },
 
   async subscribeHostsUpdated(cb: () => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) {
       return listen("hosts-updated", () => cb());
+    }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent("hosts-updated", () => cb());
     }
     return () => {};
   },
@@ -997,12 +1269,18 @@ export const bridge = {
     if (isTauriRuntime()) {
       return listen("settings-updated", () => cb());
     }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent("settings-updated", () => cb());
+    }
     return () => {};
   },
 
   async subscribeSessionsUpdated(cb: () => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) {
       return listen("sessions-updated", () => cb());
+    }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent("sessions-updated", () => cb());
     }
     return () => {};
   },
@@ -1012,6 +1290,10 @@ export const bridge = {
     if (!/^https?:\/\//i.test(clean)) return;
     if (isTauriRuntime()) {
       await openerOpenUrl(clean);
+      return;
+    }
+    if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.openUrl) {
+      window.__ARCSHELL_OHOS__.openUrl(clean);
       return;
     }
     window.open(clean, "_blank", "noopener,noreferrer");
@@ -1288,6 +1570,13 @@ export const bridge = {
       return () => {
         offWeb();
         offTauri();
+      };
+    }
+    if (isOhosRuntime()) {
+      const offOhos = subscribeOhosEvent<McpAuditEntry>("mcp-audit", cb);
+      return () => {
+        offWeb();
+        offOhos();
       };
     }
     return offWeb;

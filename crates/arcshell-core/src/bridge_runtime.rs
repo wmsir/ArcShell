@@ -1,0 +1,1367 @@
+use crate::mcp::{McpAuditCallback, McpEngine};
+use crate::mcp_http::McpServerController;
+use crate::models::{
+    AppSettings, ConfigBundleExportOptions, CreateTunnelRequest, GenerateKeyRequest, HostInput,
+    QuickConnectRequest, Snippet,
+};
+use crate::sftp::ProgressCallback;
+use crate::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
+use crate::storage::{
+    list_local_dir_with_fallback, list_local_roots_with_extra, local_create_dir, local_delete,
+    local_rename, render_ssh_config_for_ad_hoc, resolve_data_dir, save_text_atomic,
+    strip_win_verbatim,
+};
+use crate::tunnel::TunnelUpdateCallback;
+use crate::ArcShellCore;
+use anyhow::Result;
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use tokio::runtime::Runtime;
+
+const MAX_CONTROL_QUEUE: usize = 4096;
+const MAX_TERMINAL_CHUNKS: usize = 512;
+const MAX_COALESCED_CHUNK_BYTES: usize = 65_536;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeEvent {
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub payload: Value,
+}
+
+#[derive(Default)]
+pub struct ClientQueue {
+    pub control: VecDeque<BridgeEvent>,
+    pub terminal_chunks: VecDeque<(String, Vec<u8>)>,
+}
+
+impl ClientQueue {
+    pub fn push_control(&mut self, event: BridgeEvent) {
+        if self.control.len() >= MAX_CONTROL_QUEUE {
+            self.control.pop_front();
+        }
+        self.control.push_back(event);
+    }
+
+    pub fn push_terminal_data(&mut self, pane_id: &str, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        if let Some((last_pane, last_bytes)) = self.terminal_chunks.back_mut() {
+            if last_pane == pane_id && last_bytes.len() + data.len() <= MAX_COALESCED_CHUNK_BYTES {
+                last_bytes.extend_from_slice(data);
+                return;
+            }
+        }
+        if self.terminal_chunks.len() >= MAX_TERMINAL_CHUNKS {
+            self.terminal_chunks.pop_front();
+        }
+        self.terminal_chunks
+            .push_back((pane_id.to_string(), data.to_vec()));
+    }
+
+    pub fn drain_events(&mut self) -> Vec<BridgeEvent> {
+        let mut out = Vec::with_capacity(self.control.len() + self.terminal_chunks.len());
+        while let Some(ev) = self.control.pop_front() {
+            out.push(ev);
+        }
+        while let Some((pane_id, bytes)) = self.terminal_chunks.pop_front() {
+            out.push(BridgeEvent {
+                event_type: "terminal-data".to_string(),
+                payload: json!({
+                    "paneId": pane_id,
+                    "dataB64": B64.encode(&bytes),
+                }),
+            });
+        }
+        out
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenShellArgs {
+    session_id: String,
+    pane_id: String,
+    cols: u32,
+    rows: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteShellArgs {
+    pane_id: String,
+    data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResizeShellArgs {
+    pane_id: String,
+    cols: u32,
+    rows: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SftpUploadArgs {
+    session_id: String,
+    local_paths: Vec<String>,
+    remote_dir: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SftpDownloadArgs {
+    session_id: String,
+    remote_path: String,
+    local_dir: String,
+    is_dir: bool,
+}
+
+pub struct BridgeRuntime {
+    pub rt: Runtime,
+    pub core: Arc<ArcShellCore>,
+    pub mcp: Arc<McpServerController>,
+    pub data_dir: PathBuf,
+    pub download_dir: PathBuf,
+    pub exports_dir: PathBuf,
+    pub cache_dir: PathBuf,
+    clients: Arc<StdMutex<HashMap<String, ClientQueue>>>,
+    pane_owners: Arc<StdMutex<HashMap<String, String>>>,
+}
+
+static GLOBAL_BRIDGE_RUNTIME: OnceLock<std::result::Result<BridgeRuntime, String>> = OnceLock::new();
+
+fn push_control_to_clients(
+    clients: &Arc<StdMutex<HashMap<String, ClientQueue>>>,
+    target_client: Option<&str>,
+    event_type: &str,
+    payload: Value,
+) {
+    let ev = BridgeEvent {
+        event_type: event_type.to_string(),
+        payload,
+    };
+    if let Ok(mut map) = clients.lock() {
+        if let Some(cid) = target_client {
+            if let Some(q) = map.get_mut(cid) {
+                q.push_control(ev);
+            } else if let Some(main_q) = map.get_mut("main") {
+                main_q.push_control(ev);
+            } else {
+                let mut q = ClientQueue::default();
+                q.push_control(ev);
+                map.insert("main".to_string(), q);
+            }
+        } else {
+            if map.is_empty() {
+                map.insert("main".to_string(), ClientQueue::default());
+            }
+            for q in map.values_mut() {
+                q.push_control(ev.clone());
+            }
+        }
+    }
+}
+
+fn push_terminal_to_owner(
+    clients: &Arc<StdMutex<HashMap<String, ClientQueue>>>,
+    pane_owners: &Arc<StdMutex<HashMap<String, String>>>,
+    pane_id: &str,
+    data: &[u8],
+) {
+    let owner = pane_owners
+        .lock()
+        .ok()
+        .and_then(|owners| owners.get(pane_id).cloned());
+    if let Ok(mut map) = clients.lock() {
+        if let Some(cid) = owner {
+            if let Some(q) = map.get_mut(&cid) {
+                q.push_terminal_data(pane_id, data);
+                return;
+            }
+        }
+        if map.is_empty() {
+            map.insert("main".to_string(), ClientQueue::default());
+        }
+        for q in map.values_mut() {
+            q.push_terminal_data(pane_id, data);
+        }
+    }
+}
+
+fn sanitize_export_filename(raw: &str) -> String {
+    let fname = Path::new(raw)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .unwrap_or("");
+    let cleaned: String = fname
+        .chars()
+        .map(|c| {
+            if c == '\0' || c == '/' || c == '\\' {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "export.txt".to_string()
+    } else {
+        cleaned
+    }
+}
+
+impl BridgeRuntime {
+    pub fn new(data_dir: PathBuf, download_dir: PathBuf, cache_dir: PathBuf) -> Result<Self> {
+        let rt = Runtime::new()?;
+        let _ = fs::create_dir_all(&data_dir);
+        let _ = fs::create_dir_all(&download_dir);
+        let exports_dir = data_dir.join("exports");
+        let _ = fs::create_dir_all(&exports_dir);
+        let _ = fs::create_dir_all(&cache_dir);
+
+        let core = Arc::new(ArcShellCore::new(data_dir.clone())?);
+        let clients: Arc<StdMutex<HashMap<String, ClientQueue>>> =
+            Arc::new(StdMutex::new(HashMap::new()));
+        if let Ok(mut map) = clients.lock() {
+            map.insert("main".to_string(), ClientQueue::default());
+        }
+        let pane_owners: Arc<StdMutex<HashMap<String, String>>> =
+            Arc::new(StdMutex::new(HashMap::new()));
+
+        let c_hk = clients.clone();
+        let mcp_hk: HostKeyPromptCallback = Arc::new(move |evt| {
+            push_control_to_clients(&c_hk, None, "host-key-verify", json!(evt));
+        });
+        let c_tx = clients.clone();
+        let mcp_tx: ProgressCallback = Arc::new(move |evt| {
+            push_control_to_clients(&c_tx, None, "transfer-progress", json!(evt));
+        });
+        let c_audit = clients.clone();
+        let mcp_audit: McpAuditCallback = Arc::new(move |entry| {
+            push_control_to_clients(&c_audit, None, "mcp-audit", json!(entry));
+        });
+
+        let mcp_engine = Arc::new(McpEngine::new(
+            core.clone(),
+            Some(mcp_hk),
+            Some(mcp_tx),
+            Some(mcp_audit),
+        ));
+        let mcp = Arc::new(McpServerController::new(mcp_engine));
+
+        let mcp_boot = mcp.clone();
+        let core_boot = core.clone();
+        rt.spawn(async move {
+            let settings = core_boot.storage.get_settings().await;
+            if settings.mcp.enabled {
+                mcp_boot.apply_settings(&settings.mcp).await;
+            }
+        });
+
+        Ok(Self {
+            rt,
+            core,
+            mcp,
+            data_dir,
+            download_dir,
+            exports_dir,
+            cache_dir,
+            clients,
+            pane_owners,
+        })
+    }
+
+    pub fn register_client(&self, client_id: &str) {
+        let cid = if client_id.trim().is_empty() {
+            "main"
+        } else {
+            client_id.trim()
+        };
+        if let Ok(mut map) = self.clients.lock() {
+            map.entry(cid.to_string()).or_default();
+        }
+    }
+
+    pub fn unregister_client(&self, client_id: &str) {
+        let cid = client_id.trim();
+        if cid.is_empty() {
+            return;
+        }
+        if cid != "main" {
+            if let Ok(mut map) = self.clients.lock() {
+                map.remove(cid);
+            }
+        }
+        if let Ok(mut owners) = self.pane_owners.lock() {
+            owners.retain(|_, owner| owner != cid);
+        }
+    }
+
+    pub fn emit_event(&self, target_client: Option<&str>, event_type: &str, payload: Value) {
+        push_control_to_clients(&self.clients, target_client, event_type, payload);
+    }
+
+    pub fn poll_events_for(&self, client_id: &str) -> String {
+        let cid = if client_id.trim().is_empty() {
+            "main"
+        } else {
+            client_id.trim()
+        };
+        let drained = if let Ok(mut map) = self.clients.lock() {
+            map.get_mut(cid)
+                .map(ClientQueue::drain_events)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        serde_json::to_string(&drained).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    pub fn start_command(&self, client_id: &str, request_id: &str, cmd: &str, payload_json: &str) {
+        let cid = if client_id.trim().is_empty() {
+            "main".to_string()
+        } else {
+            client_id.trim().to_string()
+        };
+        self.register_client(&cid);
+
+        let req_id = request_id.to_string();
+        let cmd_owned = cmd.to_string();
+        let args: Value = serde_json::from_str(payload_json).unwrap_or(Value::Null);
+        let core = self.core.clone();
+        let mcp = self.mcp.clone();
+        let data_dir = self.data_dir.clone();
+        let download_dir = self.download_dir.clone();
+        let exports_dir = self.exports_dir.clone();
+        let clients = self.clients.clone();
+        let pane_owners = self.pane_owners.clone();
+        let cid_for_dispatch = cid.clone();
+
+        self.rt.spawn(async move {
+            let res = dispatch_command(
+                core,
+                mcp,
+                data_dir,
+                download_dir,
+                exports_dir,
+                clients.clone(),
+                pane_owners,
+                &cid_for_dispatch,
+                &cmd_owned,
+                args,
+            )
+            .await;
+
+            let payload = match res {
+                Ok(data) => json!({ "id": req_id, "ok": true, "data": data }),
+                Err(error) => json!({ "id": req_id, "ok": false, "error": error }),
+            };
+            push_control_to_clients(&clients, Some(&cid), "cmd-result", payload);
+        });
+    }
+
+    pub fn invoke_command_sync(&self, client_id: &str, cmd: &str, payload_json: &str) -> String {
+        let cid = if client_id.trim().is_empty() {
+            "main".to_string()
+        } else {
+            client_id.trim().to_string()
+        };
+        self.register_client(&cid);
+        let args: Value = serde_json::from_str(payload_json).unwrap_or(Value::Null);
+        let core = self.core.clone();
+        let mcp = self.mcp.clone();
+        let data_dir = self.data_dir.clone();
+        let download_dir = self.download_dir.clone();
+        let exports_dir = self.exports_dir.clone();
+        let clients = self.clients.clone();
+        let pane_owners = self.pane_owners.clone();
+
+        let res = self.rt.block_on(dispatch_command(
+            core,
+            mcp,
+            data_dir,
+            download_dir,
+            exports_dir,
+            clients,
+            pane_owners,
+            &cid,
+            cmd,
+            args,
+        ));
+        match res {
+            Ok(data) => json!({ "ok": true, "data": data }).to_string(),
+            Err(error) => json!({ "ok": false, "error": error }).to_string(),
+        }
+    }
+}
+
+pub fn init_global_runtime(
+    data_dir: Option<String>,
+    download_dir: Option<String>,
+    cache_dir: Option<String>,
+) -> std::result::Result<(), String> {
+    let res = GLOBAL_BRIDGE_RUNTIME.get_or_init(|| {
+        let clean_data = data_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let resolved_data = match clean_data {
+            Some(p) => p,
+            None => {
+                let fallback = dirs::data_local_dir()
+                    .unwrap_or_else(|| PathBuf::from("/data/storage/el2/base/haps/entry/files"))
+                    .join("ArcShell");
+                resolve_data_dir(Some(fallback))
+            }
+        };
+        let resolved_download = download_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| resolved_data.join("downloads"));
+        let resolved_cache = cache_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| resolved_data.join("cache"));
+
+        BridgeRuntime::new(resolved_data, resolved_download, resolved_cache)
+            .map_err(|e| format!("failed init bridge runtime: {e}"))
+    });
+    match res {
+        Ok(_) => Ok(()),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+pub fn get_global_runtime() -> std::result::Result<&'static BridgeRuntime, String> {
+    init_global_runtime(None, None, None)?;
+    match GLOBAL_BRIDGE_RUNTIME.get() {
+        Some(Ok(rt)) => Ok(rt),
+        Some(Err(e)) => Err(e.clone()),
+        None => Err("bridge runtime unavailable".to_string()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_command(
+    core: Arc<ArcShellCore>,
+    mcp: Arc<McpServerController>,
+    data_dir: PathBuf,
+    download_dir: PathBuf,
+    exports_dir: PathBuf,
+    clients: Arc<StdMutex<HashMap<String, ClientQueue>>>,
+    pane_owners: Arc<StdMutex<HashMap<String, String>>>,
+    client_id: &str,
+    cmd: &str,
+    args: Value,
+) -> std::result::Result<Value, String> {
+    match cmd {
+        "list_hosts" => Ok(json!(core.storage.list_hosts().await)),
+        "upsert_host" => {
+            let input: HostInput =
+                serde_json::from_value(args["input"].clone()).map_err(|e| e.to_string())?;
+            let saved = core
+                .storage
+                .upsert_host(input)
+                .await
+                .map_err(|e| e.to_string())?;
+            push_control_to_clients(&clients, None, "hosts-updated", Value::Null);
+            Ok(json!(saved))
+        }
+        "delete_host" => {
+            let id = args["hostId"].as_str().unwrap_or("");
+            core.storage
+                .delete_host(id)
+                .await
+                .map_err(|e| e.to_string())?;
+            push_control_to_clients(&clients, None, "hosts-updated", Value::Null);
+            Ok(Value::Null)
+        }
+        "import_ssh_config" => {
+            let custom_path = args["customPath"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let list = core
+                .storage
+                .import_ssh_config_file(custom_path)
+                .await
+                .map_err(|e| e.to_string())?;
+            push_control_to_clients(&clients, None, "hosts-updated", Value::Null);
+            Ok(json!(list))
+        }
+        "import_xshell_sessions" => {
+            let paths: Vec<String> =
+                serde_json::from_value(args["paths"].clone()).map_err(|e| e.to_string())?;
+            let list = core
+                .storage
+                .import_xshell_sessions(paths)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "hosts-updated", Value::Null);
+            Ok(json!(list))
+        }
+        "export_hosts_json" => {
+            let include_secrets = args["includeSecrets"].as_bool().unwrap_or(false);
+            let json = core
+                .storage
+                .export_hosts_json(include_secrets)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(json))
+        }
+        "import_hosts_json" => {
+            let json_str = args["jsonStr"].as_str().unwrap_or("");
+            let merge = args["merge"].as_bool().unwrap_or(true);
+            let list = core
+                .storage
+                .import_hosts_json(json_str, merge)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "hosts-updated", Value::Null);
+            Ok(json!(list))
+        }
+        "list_ssh_keys" => {
+            let c = core.clone();
+            let keys = tokio::task::spawn_blocking(move || c.list_ssh_keys())
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(keys))
+        }
+        "generate_ssh_key" => {
+            let req: GenerateKeyRequest =
+                serde_json::from_value(args["req"].clone()).map_err(|e| e.to_string())?;
+            let c = core.clone();
+            let key = tokio::task::spawn_blocking(move || c.generate_ssh_key(req))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(key))
+        }
+        "delete_ssh_key" => {
+            let path = args["path"].as_str().unwrap_or("").to_string();
+            let c = core.clone();
+            tokio::task::spawn_blocking(move || c.delete_ssh_key(&path))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Value::Null)
+        }
+        "deploy_ssh_key" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let pubkey = args["publicKey"].as_str().unwrap_or("");
+            core.deploy_ssh_key(sid, pubkey)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Value::Null)
+        }
+        "list_snippets" => Ok(json!(core.storage.list_snippets().await)),
+        "upsert_snippet" => {
+            let snippet: Snippet =
+                serde_json::from_value(args["snippet"].clone()).map_err(|e| e.to_string())?;
+            let saved = core
+                .storage
+                .upsert_snippet(snippet)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(saved))
+        }
+        "delete_snippet" => {
+            let id = args["snippetId"].as_str().unwrap_or("");
+            core.storage
+                .delete_snippet(id)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "export_snippets_json" => {
+            let json = core
+                .storage
+                .export_snippets_json()
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(json))
+        }
+        "import_snippets_json" => {
+            let json_str = args["jsonStr"].as_str().unwrap_or("");
+            let merge = args["merge"].as_bool().unwrap_or(true);
+            let list = core
+                .storage
+                .import_snippets_json(json_str, merge)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(list))
+        }
+        "list_known_hosts" => Ok(json!(core.storage.list_known_hosts().await)),
+        "remove_known_host" => {
+            let host = args["host"].as_str().unwrap_or("");
+            let port = args["port"].as_u64().unwrap_or(22) as u16;
+            core.storage
+                .remove_known_host(host, port)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "save_text_to_path" => {
+            let raw_path = args["path"].as_str().unwrap_or("").trim().to_string();
+            let content = args["content"].as_str().unwrap_or("").to_string();
+            if raw_path.is_empty() {
+                return Err("target path cannot be empty".to_string());
+            }
+            let target_pb = {
+                let candidate = PathBuf::from(&raw_path);
+                if candidate.is_absolute() {
+                    candidate
+                } else {
+                    exports_dir.join(sanitize_export_filename(&raw_path))
+                }
+            };
+            let target_display = strip_win_verbatim(&target_pb.to_string_lossy());
+            tokio::task::spawn_blocking(move || save_text_atomic(&target_pb, &content))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            Ok(json!(target_display))
+        }
+        "get_settings" => Ok(json!(core.storage.get_settings().await)),
+        "save_settings" => {
+            let s: AppSettings =
+                serde_json::from_value(args["settings"].clone()).map_err(|e| e.to_string())?;
+            let saved = core
+                .storage
+                .save_settings(s)
+                .await
+                .map_err(|e| e.to_string())?;
+            mcp.apply_settings(&saved.mcp).await;
+            push_control_to_clients(&clients, None, "settings-updated", Value::Null);
+            Ok(json!(saved))
+        }
+        "resolve_host_key_prompt" => {
+            let pid = args["promptId"].as_str().unwrap_or("");
+            let trust = args["trust"].as_bool().unwrap_or(false);
+            core.ssh.resolve_host_key_prompt(pid, trust).await;
+            Ok(Value::Null)
+        }
+        "connect_host" => {
+            let host_id = args["hostId"].as_str().unwrap_or("");
+            let c_ref = clients.clone();
+            let target = client_id.to_string();
+            let cb: HostKeyPromptCallback = Arc::new(move |evt| {
+                push_control_to_clients(&c_ref, Some(&target), "host-key-verify", json!(evt));
+            });
+            let res = core
+                .connect_saved_host(host_id, Some(cb))
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "sessions-updated", Value::Null);
+            Ok(json!(res))
+        }
+        "quick_connect" => {
+            let req: QuickConnectRequest =
+                serde_json::from_value(args["req"].clone()).map_err(|e| e.to_string())?;
+            let cfg = req.into_host_config();
+            let c_ref = clients.clone();
+            let target = client_id.to_string();
+            let cb: HostKeyPromptCallback = Arc::new(move |evt| {
+                push_control_to_clients(&c_ref, Some(&target), "host-key-verify", json!(evt));
+            });
+            let res = core
+                .connect_config(&cfg, Some(cb))
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "sessions-updated", Value::Null);
+            Ok(json!(res))
+        }
+        "disconnect_session" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            core.disconnect_session(sid)
+                .await
+                .map_err(|e| e.to_string())?;
+            push_control_to_clients(&clients, None, "sessions-updated", Value::Null);
+            Ok(Value::Null)
+        }
+        "list_tunnels" => {
+            let sid = args["sessionId"].as_str();
+            Ok(json!(core.tunnels.list_tunnels(sid).await))
+        }
+        "create_tunnel" => {
+            let req: CreateTunnelRequest =
+                serde_json::from_value(args["req"].clone()).map_err(|e| e.to_string())?;
+            let c_ref = clients.clone();
+            let cb: TunnelUpdateCallback = Arc::new(move |info| {
+                push_control_to_clients(&c_ref, None, "tunnel-update", json!(info));
+            });
+            let info = core
+                .tunnels
+                .create_tunnel(req, Some(cb))
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(info))
+        }
+        "stop_tunnel" => {
+            let tid = args["tunnelId"].as_str().unwrap_or("");
+            core.tunnels
+                .stop_tunnel(tid)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "open_shell_pane" => {
+            let p: OpenShellArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            if let Ok(mut owners) = pane_owners.lock() {
+                owners.insert(p.pane_id.clone(), client_id.to_string());
+            }
+            let c_data = clients.clone();
+            let po_data = pane_owners.clone();
+            let on_data: TerminalDataCallback = Arc::new(move |pane_id, data| {
+                push_terminal_to_owner(&c_data, &po_data, &pane_id, &data);
+            });
+            let c_close = clients.clone();
+            let po_close = pane_owners.clone();
+            let on_close: TerminalCloseCallback = Arc::new(move |pane_id, reason| {
+                let owner = po_close
+                    .lock()
+                    .ok()
+                    .and_then(|mut owners| owners.remove(&pane_id));
+                push_control_to_clients(
+                    &c_close,
+                    owner.as_deref(),
+                    "terminal-closed",
+                    json!({ "paneId": pane_id, "reason": reason }),
+                );
+            });
+            if let Err(e) = core
+                .open_shell(
+                    &p.session_id,
+                    &p.pane_id,
+                    p.cols,
+                    p.rows,
+                    on_data,
+                    on_close,
+                )
+                .await
+            {
+                if let Ok(mut owners) = pane_owners.lock() {
+                    owners.remove(&p.pane_id);
+                }
+                return Err(e.to_string());
+            }
+            Ok(Value::Null)
+        }
+        "write_shell_pane" => {
+            let p: WriteShellArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            core.write_shell(&p.pane_id, p.data.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "resize_shell_pane" => {
+            let p: ResizeShellArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            core.resize_shell(&p.pane_id, p.cols, p.rows)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "close_shell_pane" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            if let Ok(mut owners) = pane_owners.lock() {
+                owners.remove(pid);
+            }
+            core.close_shell(pid).await.map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "open_local_pane" | "write_local_pane" | "resize_local_pane" | "close_local_pane" => {
+            Err("鸿蒙应用沙箱受系统安全策略限制，暂不支持直接拉起本机系统 Shell；请使用 SSH / Telnet 连接远程服务器或启动 Demo 演示服务器。".to_string())
+        }
+        "exec_remote_command" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let command = args["command"].as_str().unwrap_or("");
+            let res = core
+                .ssh
+                .exec_command(sid, command)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(res))
+        }
+        "poll_server_metrics" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let m = core.poll_telemetry(sid).await.map_err(|e| e.to_string())?;
+            Ok(json!(m))
+        }
+        "kill_remote_process" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let pid = args["pid"].as_u64().unwrap_or(0);
+            if pid == 0 {
+                return Err("invalid pid 0".to_string());
+            }
+            let res = core
+                .ssh
+                .exec_command(sid, &format!("kill -15 {pid}"))
+                .await
+                .map_err(|e| e.to_string())?;
+            if res.exit_code != 0 {
+                let detail = res.stderr.trim();
+                return Err(if detail.is_empty() {
+                    format!("kill -15 {pid} failed with exit code {}", res.exit_code)
+                } else {
+                    detail.to_string()
+                });
+            }
+            Ok(Value::Null)
+        }
+        "sftp_list_dir" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let path = args["path"].as_str().unwrap_or(".");
+            let (resolved, entries) = core
+                .sftp
+                .list_dir(sid, path)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "path": resolved, "entries": entries }))
+        }
+        "sftp_mkdir" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let path = args["path"].as_str().unwrap_or("");
+            core.sftp
+                .create_dir(sid, path)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "sftp_create_file" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let path = args["path"].as_str().unwrap_or("");
+            core.sftp
+                .create_empty_file(sid, path)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "sftp_rename" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let old_path = args["oldPath"].as_str().unwrap_or("");
+            let new_path = args["newPath"].as_str().unwrap_or("");
+            core.sftp
+                .rename(sid, old_path, new_path)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "sftp_chmod" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let path = args["path"].as_str().unwrap_or("");
+            let mode = args["mode"].as_str().unwrap_or("644");
+            core.sftp
+                .chmod(sid, path, mode)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "sftp_delete" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let path = args["path"].as_str().unwrap_or("");
+            let is_dir = args["isDir"].as_bool().unwrap_or(false);
+            core.sftp
+                .delete_entry(sid, path, is_dir)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "sftp_read_text" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let path = args["path"].as_str().unwrap_or("");
+            let content = core
+                .sftp
+                .read_text_file(sid, path)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(content))
+        }
+        "sftp_write_text" => {
+            let sid = args["sessionId"].as_str().unwrap_or("");
+            let path = args["path"].as_str().unwrap_or("");
+            let content = args["content"].as_str().unwrap_or("");
+            core.sftp
+                .write_text_file(sid, path, content)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "sftp_upload" => {
+            let p: SftpUploadArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let c_ref = clients.clone();
+            let cb: ProgressCallback = Arc::new(move |evt| {
+                push_control_to_clients(&c_ref, None, "transfer-progress", json!(evt));
+            });
+            let ids = core
+                .sftp
+                .upload_paths(&p.session_id, p.local_paths, &p.remote_dir, cb)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(ids))
+        }
+        "sftp_download" => {
+            let p: SftpDownloadArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let c_ref = clients.clone();
+            let cb: ProgressCallback = Arc::new(move |evt| {
+                push_control_to_clients(&c_ref, None, "transfer-progress", json!(evt));
+            });
+            let ids = core
+                .sftp
+                .download_entry(&p.session_id, &p.remote_path, &p.local_dir, p.is_dir, cb)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(ids))
+        }
+        "sftp_cancel_transfer" => {
+            let tid = args["taskId"].as_str().unwrap_or("");
+            core.sftp.cancel_transfer(tid).await;
+            Ok(Value::Null)
+        }
+        "local_list_dir" => {
+            let path = args["path"].as_str().map(str::to_string);
+            let fb = download_dir.clone();
+            let (resolved, entries) = tokio::task::spawn_blocking(move || {
+                list_local_dir_with_fallback(path.as_deref(), Some(&fb))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            Ok(json!({ "path": resolved, "entries": entries }))
+        }
+        "local_list_roots" => {
+            let extra = vec![
+                ("应用下载 (Downloads)".to_string(), download_dir, "downloads".to_string()),
+                ("导出目录 (Exports)".to_string(), exports_dir, "folder".to_string()),
+                ("配置目录 (Config)".to_string(), data_dir, "folder".to_string()),
+                (
+                    "系统下载 (Download)".to_string(),
+                    PathBuf::from("/storage/Users/currentUser/Download"),
+                    "downloads".to_string(),
+                ),
+                (
+                    "系统文档 (Documents)".to_string(),
+                    PathBuf::from("/storage/Users/currentUser/Documents"),
+                    "home".to_string(),
+                ),
+                (
+                    "系统桌面 (Desktop)".to_string(),
+                    PathBuf::from("/storage/Users/currentUser/Desktop"),
+                    "desktop".to_string(),
+                ),
+            ];
+            let roots = tokio::task::spawn_blocking(move || list_local_roots_with_extra(&extra))
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(roots))
+        }
+        "local_mkdir" => {
+            let path = args["path"].as_str().unwrap_or("").to_string();
+            tokio::task::spawn_blocking(move || local_create_dir(&path))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "local_rename" => {
+            let old_path = args["oldPath"].as_str().unwrap_or("").to_string();
+            let new_path = args["newPath"].as_str().unwrap_or("").to_string();
+            tokio::task::spawn_blocking(move || local_rename(&old_path, &new_path))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "local_delete" => {
+            let path = args["path"].as_str().unwrap_or("").to_string();
+            let is_dir = args["isDir"].as_bool().unwrap_or(false);
+            tokio::task::spawn_blocking(move || local_delete(&path, is_dir))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "get_data_dir" => Ok(json!(strip_win_verbatim(&core.storage.data_dir().to_string_lossy()))),
+        "list_active_ssh_sessions" => Ok(json!(core.ssh.list_active_sessions().await)),
+        "export_ssh_config" => {
+            let host_ids: Option<Vec<String>> = args
+                .get("hostIds")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let session_id = args["sessionId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let include_notes = args["includeNotes"].as_bool().unwrap_or(true);
+            if let Some(sid) = session_id {
+                if let Some(meta) = core.ssh.get_session_export_meta(sid).await {
+                    let saved = core.storage.list_hosts().await;
+                    let matched = meta
+                        .source_host_id
+                        .as_ref()
+                        .and_then(|id| saved.iter().find(|h| &h.id == id))
+                        .or_else(|| {
+                            saved.iter().find(|h| {
+                                h.host == meta.host
+                                    && h.port == meta.port
+                                    && h.username == meta.username
+                            })
+                        });
+                    if let Some(m) = matched {
+                        let cfg = core
+                            .storage
+                            .export_ssh_config(Some(vec![m.id.clone()]), include_notes)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        return Ok(json!(cfg));
+                    }
+                    return Ok(json!(render_ssh_config_for_ad_hoc(
+                        &meta.host_label,
+                        &meta.host,
+                        meta.port,
+                        &meta.username,
+                        meta.private_key_path.as_deref(),
+                    )));
+                }
+            }
+            let cfg = core
+                .storage
+                .export_ssh_config(host_ids, include_notes)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(cfg))
+        }
+        "export_xshell_xsh" => {
+            let host_id = args["hostId"].as_str().unwrap_or("");
+            let xsh = core
+                .storage
+                .export_xshell_xsh(host_id)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(xsh))
+        }
+        "export_config_bundle" => {
+            let opts: ConfigBundleExportOptions = args
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let bundle = core
+                .storage
+                .export_config_bundle(opts)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(bundle))
+        }
+        "import_config_bundle" => {
+            let raw_json = args["rawJson"].as_str().unwrap_or("");
+            let passphrase = args["passphrase"].as_str();
+            let merge = args["merge"].as_bool().unwrap_or(true);
+            let res = core
+                .storage
+                .import_config_bundle(raw_json, passphrase, merge)
+                .await
+                .map_err(|e| e.to_string())?;
+            if res.settings_updated {
+                let settings = core.storage.get_settings().await;
+                mcp.apply_settings(&settings.mcp).await;
+            }
+            push_control_to_clients(&clients, None, "hosts-updated", Value::Null);
+            push_control_to_clients(&clients, None, "settings-updated", Value::Null);
+            Ok(json!(res))
+        }
+        "mcp_list_tools" => Ok(json!(McpEngine::tool_definitions())),
+        "mcp_get_status" => Ok(json!(mcp.get_status().await)),
+        "mcp_get_audit_log" => Ok(json!(mcp.engine.get_audit_log().await)),
+        "mcp_clear_audit_log" => {
+            mcp.engine.clear_audit_log().await;
+            Ok(Value::Null)
+        }
+        "mcp_regenerate_token" => {
+            let saved = core
+                .storage
+                .regenerate_mcp_token()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = mcp.apply_settings(&saved.mcp).await;
+            push_control_to_clients(&clients, None, "settings-updated", Value::Null);
+            Ok(json!(status))
+        }
+        "mcp_test_ping" => {
+            let init = mcp
+                .engine
+                .handle_jsonrpc(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize"
+                }))
+                .await;
+            let tools = mcp
+                .engine
+                .handle_jsonrpc(json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/list"
+                }))
+                .await;
+            Ok(json!({
+                "ok": true,
+                "initialize": init,
+                "toolCount": tools
+                    .as_ref()
+                    .and_then(|v| v.get("result"))
+                    .and_then(|r| r.get("tools"))
+                    .and_then(|t| t.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0)
+            }))
+        }
+        other => Err(format!("unsupported runtime command: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{AuthType, GenerateKeyRequest, HostProtocol};
+    use std::time::Duration;
+    use uuid::Uuid;
+
+    fn make_temp_env(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("arcshell_br_{name}_{}", Uuid::new_v4()));
+        let data = base.join("config");
+        let dl = base.join("downloads");
+        let cache = base.join("cache");
+        (data, dl, cache)
+    }
+
+    fn poll_parsed(br: &BridgeRuntime, cid: &str) -> Vec<BridgeEvent> {
+        serde_json::from_str(&br.poll_events_for(cid)).expect("valid event json")
+    }
+
+    #[test]
+    fn start_command_async_roundtrip_and_isolation() {
+        let (data, dl, cache) = make_temp_env("async_iso");
+        let base = data.parent().unwrap().to_path_buf();
+        let br = BridgeRuntime::new(data, dl, cache).expect("init runtime");
+        br.register_client("xftp");
+
+        let host_payload = json!({
+            "input": {
+                "name": "ohos-box",
+                "group": "Default",
+                "host": "10.0.0.10",
+                "port": 22,
+                "username": "root",
+                "authType": "password",
+                "protocol": HostProtocol::Ssh
+            }
+        });
+        br.start_command("main", "req-1", "upsert_host", &host_payload.to_string());
+
+        let mut main_events = Vec::new();
+        for _ in 0..50 {
+            let mut batch = poll_parsed(&br, "main");
+            main_events.append(&mut batch);
+            if main_events.iter().any(|e| e.event_type == "cmd-result") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let cmd_ev = main_events
+            .iter()
+            .find(|e| e.event_type == "cmd-result")
+            .expect("cmd-result delivered to main");
+        assert_eq!(cmd_ev.payload["id"], "req-1");
+        assert_eq!(cmd_ev.payload["ok"], true);
+        assert_eq!(cmd_ev.payload["data"]["host"], "10.0.0.10");
+        assert!(main_events
+            .iter()
+            .any(|e| e.event_type == "hosts-updated"));
+
+        let xftp_events = poll_parsed(&br, "xftp");
+        assert!(xftp_events
+            .iter()
+            .any(|e| e.event_type == "hosts-updated"));
+        assert!(!xftp_events.iter().any(|e| e.event_type == "cmd-result"));
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn terminal_coalescing_preserves_control_events() {
+        let mut q = ClientQueue::default();
+        for i in 0..1200 {
+            q.push_terminal_data("pane-1", format!("line-{i:04}\r\n").as_bytes());
+        }
+        q.push_control(BridgeEvent {
+            event_type: "host-key-verify".to_string(),
+            payload: json!({ "promptId": "hk-1" }),
+        });
+        q.push_control(BridgeEvent {
+            event_type: "cmd-result".to_string(),
+            payload: json!({ "id": "req-2", "ok": true }),
+        });
+
+        let drained = q.drain_events();
+        assert_eq!(drained[0].event_type, "host-key-verify");
+        assert_eq!(drained[1].event_type, "cmd-result");
+        let term_count = drained
+            .iter()
+            .filter(|e| e.event_type == "terminal-data")
+            .count();
+        assert!(term_count >= 1);
+        assert!(term_count < 1200);
+    }
+
+    #[test]
+    fn relative_save_text_uses_exports_dir_and_local_roots() {
+        let (data, dl, cache) = make_temp_env("exports");
+        let base = data.parent().unwrap().to_path_buf();
+        let br = BridgeRuntime::new(data, dl.clone(), cache).expect("init runtime");
+
+        let save_res: Value = serde_json::from_str(&br.invoke_command_sync(
+            "main",
+            "save_text_to_path",
+            &json!({ "path": "ssh_config", "content": "Host demo\n    HostName 1.2.3.4\n" })
+                .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(save_res["ok"], true);
+        let saved_path = PathBuf::from(save_res["data"].as_str().unwrap());
+        assert!(saved_path.starts_with(&br.exports_dir));
+        assert!(saved_path.is_file());
+
+        let dir_res: Value = serde_json::from_str(
+            &br.invoke_command_sync("main", "local_list_dir", &json!({ "path": null }).to_string()),
+        )
+        .unwrap();
+        assert_eq!(dir_res["ok"], true);
+        let resolved_dir = PathBuf::from(dir_res["data"]["path"].as_str().unwrap());
+        assert_eq!(
+            fs::canonicalize(&resolved_dir).unwrap(),
+            fs::canonicalize(&dl).unwrap()
+        );
+
+        let roots_res: Value =
+            serde_json::from_str(&br.invoke_command_sync("main", "local_list_roots", "{}"))
+                .unwrap();
+        assert_eq!(roots_res["ok"], true);
+        let labels: Vec<&str> = roots_res["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["label"].as_str())
+            .collect();
+        assert!(labels.contains(&"应用下载 (Downloads)"));
+        assert!(labels.contains(&"导出目录 (Exports)"));
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn real_mcp_controller_ping_and_audit_log() {
+        let (data, dl, cache) = make_temp_env("mcp");
+        let base = data.parent().unwrap().to_path_buf();
+        let br = BridgeRuntime::new(data, dl, cache).expect("init runtime");
+
+        let ping: Value =
+            serde_json::from_str(&br.invoke_command_sync("main", "mcp_test_ping", "{}")).unwrap();
+        assert_eq!(ping["ok"], true);
+        assert!(ping["data"]["toolCount"].as_u64().unwrap() >= 15);
+
+        let status: Value =
+            serde_json::from_str(&br.invoke_command_sync("main", "mcp_get_status", "{}")).unwrap();
+        assert_eq!(status["ok"], true);
+        assert_eq!(status["data"]["running"], false);
+
+        let audit: Value =
+            serde_json::from_str(&br.invoke_command_sync("main", "mcp_get_audit_log", "{}"))
+                .unwrap();
+        assert_eq!(audit["ok"], true);
+
+        let cleared: Value =
+            serde_json::from_str(&br.invoke_command_sync("main", "mcp_clear_audit_log", "{}"))
+                .unwrap();
+        assert_eq!(cleared["ok"], true);
+
+        let regen: Value =
+            serde_json::from_str(&br.invoke_command_sync("main", "mcp_regenerate_token", "{}"))
+                .unwrap();
+        assert_eq!(regen["ok"], true);
+        assert!(!regen["data"]["authToken"].as_str().unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn keygen_falls_back_when_no_home_or_managed() {
+        let (data, dl, cache) = make_temp_env("keygen");
+        let base = data.parent().unwrap().to_path_buf();
+
+        let br = BridgeRuntime::new(data.clone(), dl, cache).expect("init runtime");
+        let res: Value = serde_json::from_str(&br.invoke_command_sync(
+            "main",
+            "generate_ssh_key",
+            &json!({
+                "req": {
+                    "name": "ohos_ed25519_test",
+                    "algorithm": "ed25519",
+                    "saveToSshDir": false
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(res["ok"], true);
+        let key_path = PathBuf::from(res["data"]["path"].as_str().unwrap());
+        assert!(key_path.starts_with(data.join("keys")));
+        assert!(key_path.is_file());
+
+        // Check StorageManager::init normalizes "." default_download_dir
+        let data2 = base.join("config2");
+        fs::create_dir_all(&data2).unwrap();
+        let raw_settings = AppSettings {
+            default_download_dir: ".".to_string(),
+            ..Default::default()
+        };
+        fs::write(
+            data2.join("settings.json"),
+            serde_json::to_string_pretty(&raw_settings).unwrap(),
+        )
+        .unwrap();
+        let mgr2 = crate::storage::StorageManager::init(data2.clone()).unwrap();
+        let loaded = br.rt.block_on(mgr2.get_settings());
+        assert_eq!(
+            PathBuf::from(loaded.default_download_dir),
+            data2.join("downloads")
+        );
+
+        let _ = (
+            AuthType::Password,
+            GenerateKeyRequest {
+                name: "n".into(),
+                algorithm: "ed25519".into(),
+                passphrase: None,
+                comment: None,
+                save_to_ssh_dir: None,
+            },
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+}

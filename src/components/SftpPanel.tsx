@@ -30,7 +30,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge, isTauriRuntime } from "../lib/bridge";
+import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentLocalPath, parentPosix } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { SessionKind, SftpEntry } from "../types";
@@ -451,7 +451,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
 
   const handleUploadPicker = async (directory = false) => {
     const targetDir = selectedEntry?.isDir ? selectedEntry.path : rootPath;
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       const picked = await bridge.pickLocalFiles(directory);
       if (picked && picked.length > 0) {
         try {

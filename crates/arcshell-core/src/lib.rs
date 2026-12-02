@@ -1,3 +1,4 @@
+pub mod bridge_runtime;
 pub mod crypto;
 pub mod keygen;
 pub mod mcp;

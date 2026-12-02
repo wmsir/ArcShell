@@ -10,11 +10,17 @@ import { SnippetsPanel } from "./components/SnippetsPanel";
 import { StatusBar } from "./components/StatusBar";
 import { TelemetryPanel } from "./components/TelemetryPanel";
 import { TerminalStage } from "./components/TerminalStage";
+import { TerminalVirtualKeys } from "./components/TerminalVirtualKeys";
 import { TitleBar } from "./components/TitleBar";
 import { TunnelsPanel } from "./components/TunnelsPanel";
-import { bridge } from "./lib/bridge";
+import {
+  bridge,
+  getOhosPlatformInfo,
+  isOhosTouchDevice,
+  isTauriRuntime,
+} from "./lib/bridge";
 import { writeToPaneTerminal } from "./lib/terminalRegistry";
-import { collectLeafPanes, useAppStore } from "./store/useAppStore";
+import { collectLeafPanes, useAppStore, type SidebarView } from "./store/useAppStore";
 import type { TabItem } from "./types";
 
 const HostModal = lazy(() =>
@@ -55,6 +61,7 @@ export const App: React.FC = () => {
     refreshHostsFromBackend,
     refreshSettingsFromBackend,
     sidebarView,
+    setSidebarView,
     sidebarWidth,
     setSidebarWidth,
     setCommandPaletteOpen,
@@ -68,14 +75,21 @@ export const App: React.FC = () => {
     pushMcpAudit,
     updateSettings,
     openHostModal,
+    closeHostModal,
     openXftpTab,
     setActiveTab,
     togglePaneLock,
+    setKeyManagerOpen,
+    setEditorState,
+    setChmodState,
+    setPendingMultilinePaste,
+    closeSnippetModal,
     tabs,
     sessions,
     activeTabId,
     settings,
     hostModalOpen,
+    snippetModalOpen,
     commandPaletteOpen,
     settingsOpen,
     shortcutsOpen,
@@ -86,18 +100,137 @@ export const App: React.FC = () => {
     hostKeyPrompt,
   } = useAppStore();
 
+  const ohosInfo = useMemo(() => getOhosPlatformInfo(), []);
   const isStandaloneXftp = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get("mode") === "xftp";
-  }, []);
+    return params.get("mode") === "xftp" || ohosInfo?.launchMode === "xftp";
+  }, [ohosInfo]);
   const initialStandaloneSession = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get("session") || "";
-  }, []);
+    return params.get("session") || ohosInfo?.initialSession || "";
+  }, [ohosInfo]);
   const [standaloneSessionId, setStandaloneSessionId] = useState(initialStandaloneSession);
 
   const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [compactLayout, setCompactLayout] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 900 : false
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [virtualKeysOpen, setVirtualKeysOpen] = useState(() => {
+    if (isOhosTouchDevice()) return true;
+    return typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+  });
+  const prevSidebarViewRef = useRef(sidebarView);
+  const prevActiveTabRef = useRef(activeTabId);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      const compact = window.innerWidth < 900;
+      setCompactLayout(compact);
+      if (!compact) setDrawerOpen(false);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (compactLayout && prevSidebarViewRef.current !== sidebarView) {
+      setDrawerOpen(true);
+    }
+    prevSidebarViewRef.current = sidebarView;
+  }, [compactLayout, sidebarView]);
+
+  useEffect(() => {
+    if (compactLayout && prevActiveTabRef.current !== activeTabId && activeTabId) {
+      setDrawerOpen(false);
+    }
+    prevActiveTabRef.current = activeTabId;
+  }, [compactLayout, activeTabId]);
+
+  useEffect(() => {
+    const canConsume = Boolean(
+      pendingMultilinePaste ||
+        chmodState ||
+        editorState ||
+        commandPaletteOpen ||
+        shortcutsOpen ||
+        settingsOpen ||
+        keyManagerOpen ||
+        hostModalOpen ||
+        snippetModalOpen ||
+        (compactLayout && drawerOpen)
+    );
+    bridge.setCanConsumeBack(canConsume);
+    window.__ARCSHELL_HANDLE_BACK__ = () => {
+      if (pendingMultilinePaste) {
+        setPendingMultilinePaste(null);
+        return true;
+      }
+      if (chmodState) {
+        setChmodState(null);
+        return true;
+      }
+      if (editorState) {
+        setEditorState(null);
+        return true;
+      }
+      if (commandPaletteOpen) {
+        setCommandPaletteOpen(false);
+        return true;
+      }
+      if (shortcutsOpen) {
+        setShortcutsOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (keyManagerOpen) {
+        setKeyManagerOpen(false);
+        return true;
+      }
+      if (hostModalOpen) {
+        closeHostModal();
+        return true;
+      }
+      if (snippetModalOpen) {
+        closeSnippetModal();
+        return true;
+      }
+      if (compactLayout && drawerOpen) {
+        setDrawerOpen(false);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      bridge.setCanConsumeBack(false);
+      delete window.__ARCSHELL_HANDLE_BACK__;
+    };
+  }, [
+    pendingMultilinePaste,
+    chmodState,
+    editorState,
+    commandPaletteOpen,
+    shortcutsOpen,
+    settingsOpen,
+    keyManagerOpen,
+    hostModalOpen,
+    snippetModalOpen,
+    compactLayout,
+    drawerOpen,
+    setPendingMultilinePaste,
+    setChmodState,
+    setEditorState,
+    setCommandPaletteOpen,
+    setShortcutsOpen,
+    setSettingsOpen,
+    setKeyManagerOpen,
+    closeHostModal,
+    closeSnippetModal,
+  ]);
 
   useEffect(() => {
     void bootstrap().then(() => {
@@ -425,32 +558,38 @@ export const App: React.FC = () => {
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
-            <div className="flex items-center h-full border-l border-[var(--border-hairline)]">
-              <button
-                type="button"
-                onClick={() => void bridge.minimizeWindow()}
-                className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                title="最小化"
+            {isTauriRuntime() && (
+              <div
+                data-tauri-drag-region
+                data-testid="tauri-window-controls"
+                className="flex items-center h-full border-l border-[var(--border-hairline)]"
               >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void bridge.toggleMaximizeWindow()}
-                className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                title="最大化 / 还原"
-              >
-                <Square className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void bridge.closeWindow()}
-                className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#EF4444] hover:text-white transition-colors cursor-pointer"
-                title="关闭独立窗口"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => void bridge.minimizeWindow()}
+                  className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  title="最小化"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void bridge.toggleMaximizeWindow()}
+                  className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  title="最大化 / 还原"
+                >
+                  <Square className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void bridge.closeWindow()}
+                  className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#EF4444] hover:text-white transition-colors cursor-pointer"
+                  title="关闭独立窗口"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
@@ -503,31 +642,72 @@ export const App: React.FC = () => {
       ref={rootRef}
       className="h-screen w-screen flex flex-col bg-[var(--bg-void)] text-[var(--text-primary)] overflow-hidden"
     >
-      <TitleBar />
+      <TitleBar
+        compactLayout={compactLayout}
+        drawerOpen={drawerOpen}
+        onToggleDrawer={() => setDrawerOpen((v) => !v)}
+      />
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <ActivityRail />
-
-        {/* Left Resizable Sidebar: Hosts / SFTP / Tunnels */}
-        <aside
-          style={{ width: `${sidebarWidth}px` }}
-          className="shrink-0 h-full border-r border-[var(--border-hairline)] overflow-hidden flex flex-col"
-        >
-          {sidebarView === "hosts" ? (
-            <HostSidebar />
-          ) : sidebarView === "tunnels" ? (
-            <TunnelsPanel />
-          ) : (
-            <SftpPanel dualMode={sidebarView === "dual_sftp"} />
-          )}
-        </aside>
-
-        {/* Sidebar Drag Handle */}
-        <div
-          onPointerDown={handleSidebarResize}
-          data-dragging={resizingSidebar ? "true" : "false"}
-          className="split-gutter-h shrink-0"
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
+        <ActivityRail
+          compactLayout={compactLayout}
+          onSelectSidebar={(view: SidebarView) => {
+            if (sidebarView === view) {
+              setDrawerOpen((v) => !v);
+            } else {
+              setSidebarView(view);
+              setDrawerOpen(true);
+            }
+          }}
         />
+
+        {/* Left Sidebar: pinned resizable on desktop, slide-over drawer on compact HarmonyOS tablet/phone */}
+        {!compactLayout ? (
+          <>
+            <aside
+              style={{ width: `${sidebarWidth}px` }}
+              className="shrink-0 h-full border-r border-[var(--border-hairline)] overflow-hidden flex flex-col"
+            >
+              {sidebarView === "hosts" ? (
+                <HostSidebar />
+              ) : sidebarView === "tunnels" ? (
+                <TunnelsPanel />
+              ) : (
+                <SftpPanel dualMode={sidebarView === "dual_sftp"} />
+              )}
+            </aside>
+
+            {/* Sidebar Drag Handle */}
+            <div
+              onPointerDown={handleSidebarResize}
+              data-dragging={resizingSidebar ? "true" : "false"}
+              className="split-gutter-h shrink-0"
+            />
+          </>
+        ) : (
+          drawerOpen && (
+            <>
+              <div
+                onClick={() => setDrawerOpen(false)}
+                data-testid="compact-drawer-backdrop"
+                className="fixed inset-x-0 top-[38px] bottom-[24px] left-[46px] z-30 bg-black/35 backdrop-blur-[1px]"
+              />
+              <aside
+                data-testid="compact-sidebar-drawer"
+                style={{ width: `${Math.min(sidebarWidth, Math.max(260, window.innerWidth - 56))}px` }}
+                className="fixed left-[46px] top-[38px] bottom-[24px] z-40 border-r border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-popover)] overflow-hidden flex flex-col"
+              >
+                {sidebarView === "hosts" ? (
+                  <HostSidebar />
+                ) : sidebarView === "tunnels" ? (
+                  <TunnelsPanel />
+                ) : (
+                  <SftpPanel dualMode={sidebarView === "dual_sftp"} />
+                )}
+              </aside>
+            </>
+          )
+        )}
 
         {/* Center Stage: Split Terminal / Xftp + Quick Command Bar + Compose Bar + Server Load Telemetry */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
@@ -541,7 +721,14 @@ export const App: React.FC = () => {
         <SnippetsPanel />
       </div>
 
-      <StatusBar />
+      {virtualKeysOpen && activeTab && !isXftpActive && (
+        <TerminalVirtualKeys onClose={() => setVirtualKeysOpen(false)} />
+      )}
+
+      <StatusBar
+        virtualKeysOpen={virtualKeysOpen}
+        onToggleVirtualKeys={() => setVirtualKeysOpen((v) => !v)}
+      />
 
       {/* Lazy Modals & Notifications */}
       <Suspense fallback={null}>

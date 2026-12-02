@@ -10,9 +10,17 @@ import {
   Server,
   TerminalSquare,
 } from "lucide-react";
-import { useAppStore } from "../store/useAppStore";
+import { useAppStore, type SidebarView } from "../store/useAppStore";
 
-export const ActivityRail: React.FC = () => {
+interface ActivityRailProps {
+  compactLayout?: boolean;
+  onSelectSidebar?: (view: SidebarView) => void;
+}
+
+export const ActivityRail: React.FC<ActivityRailProps> = ({
+  compactLayout = false,
+  onSelectSidebar,
+}) => {
   const {
     sidebarView,
     setSidebarView,
@@ -66,13 +74,13 @@ export const ActivityRail: React.FC = () => {
           sidebarView === "hosts",
           "主机资产管理",
           <Server className="w-[18px] h-[18px]" />,
-          () => setSidebarView("hosts")
+          () => (compactLayout && onSelectSidebar ? onSelectSidebar("hosts") : setSidebarView("hosts"))
         )}
         {navBtn(
           sidebarView === "sftp",
           "SFTP 远程目录树 (支持拖拽上传下载)",
           <FolderTree className="w-[18px] h-[18px]" />,
-          () => setSidebarView("sftp")
+          () => (compactLayout && onSelectSidebar ? onSelectSidebar("sftp") : setSidebarView("sftp"))
         )}
         {navBtn(
           activeTab?.viewMode === "xftp",
@@ -84,7 +92,7 @@ export const ActivityRail: React.FC = () => {
           sidebarView === "tunnels",
           "SSH 端口转发隧道 (-L / -R / -D)",
           <Cable className="w-[18px] h-[18px]" />,
-          () => setSidebarView("tunnels")
+          () => (compactLayout && onSelectSidebar ? onSelectSidebar("tunnels") : setSidebarView("tunnels"))
         )}
         {navBtn(
           keyManagerOpen,

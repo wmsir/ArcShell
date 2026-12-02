@@ -26,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge, isTauriRuntime } from "../lib/bridge";
+import { bridge } from "../lib/bridge";
 import {
   disposePaneTerminal,
   getPaneAuditLog,
@@ -137,17 +137,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     const defaultName = `arcshell-${safeTitle}-${stamp}.log`;
 
     try {
-      if (isTauriRuntime()) {
-        const picked = await bridge.pickSaveFile(defaultName, [
-          { name: "Session Log", extensions: ["log", "txt"] },
-        ]);
-        if (!picked) return;
-        await bridge.saveTextToPath(picked, content);
-        toast.success(`已导出审计日志 → ${picked}`);
-      } else {
-        await bridge.saveTextToPath(defaultName, content);
-        toast.success(`已导出审计日志 ${defaultName}`);
-      }
+      const saved = await bridge.saveTextWithPicker(defaultName, content, [
+        { name: "Session Log", extensions: ["log", "txt"] },
+      ]);
+      if (saved) toast.success(`已导出审计日志 → ${saved}`);
     } catch (err) {
       toast.error(`导出日志失败: ${String(err)}`);
     }

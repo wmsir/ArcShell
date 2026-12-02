@@ -1,15 +1,20 @@
 import React from "react";
-import { Cpu, Highlighter, Lock, ShieldCheck, Terminal, Unlock, Wifi, Zap } from "lucide-react";
+import { Cpu, Highlighter, Keyboard, Lock, ShieldCheck, Smartphone, Terminal, Unlock, Wifi, Zap } from "lucide-react";
+import { getOhosPlatformInfo, isOhosRuntime } from "../lib/bridge";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
 interface StatusBarProps {
   standalone?: boolean;
   standaloneSessionId?: string;
+  virtualKeysOpen?: boolean;
+  onToggleVirtualKeys?: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
   standalone = false,
   standaloneSessionId,
+  virtualKeysOpen = false,
+  onToggleVirtualKeys,
 }) => {
   const {
     tabs,
@@ -41,6 +46,13 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   const activePaneLocked = !standalone && activeTab ? Boolean(lockedPanes[activeTab.activePaneId]) : false;
   const mcpEnabled = Boolean(settings.mcp?.enabled);
   const mcpPort = mcpStatus?.port || settings.mcp?.port || 17890;
+  const ohosInfo = isOhosRuntime() ? getOhosPlatformInfo() : null;
+  const ohosLabel =
+    ohosInfo?.deviceType === "tablet"
+      ? "HarmonyOS Tablet"
+      : ohosInfo?.deviceType === "default" || ohosInfo?.deviceType === "phone"
+      ? "HarmonyOS Phone"
+      : "HarmonyOS";
 
   return (
     <footer className="h-[24px] shrink-0 px-3 bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] flex items-center justify-between text-[11px] text-[var(--text-secondary)] select-none tabular-nums">
@@ -114,6 +126,23 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               <span className="hidden md:inline">高亮</span>
             </button>
 
+            {activeTab && activeTab.viewMode !== "xftp" && onToggleVirtualKeys && (
+              <button
+                type="button"
+                onClick={onToggleVirtualKeys}
+                data-testid="toggle-virtual-keys"
+                className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                  virtualKeysOpen
+                    ? "text-[var(--accent)] bg-[var(--accent-soft)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+                title="显示/隐藏触控虚拟扩展键盘"
+              >
+                <Keyboard className="w-3 h-3" />
+                <span className="hidden md:inline">触控键</span>
+              </button>
+            )}
+
             {activeTab && activeTab.viewMode !== "xftp" && (
               <button
                 type="button"
@@ -150,6 +179,15 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           <span className="flex items-center gap-1 text-[var(--sig-emerald)] pl-1">
             <Wifi className="w-3 h-3" />
             <span>{metrics.rttMs} ms</span>
+          </span>
+        )}
+        {isOhosRuntime() && (
+          <span
+            data-testid="ohos-platform-badge"
+            className="hidden sm:flex items-center gap-1 px-1.5 py-0.2 rounded bg-[var(--accent-soft)] text-[var(--accent)]"
+          >
+            <Smartphone className="w-3 h-3" />
+            <span>{ohosLabel}</span>
           </span>
         )}
         <span className="flex items-center gap-1 text-[var(--text-muted)] pl-1">

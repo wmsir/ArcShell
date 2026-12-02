@@ -10,6 +10,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { isOhosRuntime } from "../lib/bridge";
 import type { PaneNode, TabItem } from "../types";
 import { TerminalPane } from "./TerminalPane";
 
@@ -120,7 +121,9 @@ export const TerminalStage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-[var(--sig-emerald)]" />
                 <span className="text-[11px] font-mono-code text-[var(--text-secondary)]">
-                  ArcShell · Rust + Tauri 2.0 Remote Workbench
+                  {isOhosRuntime()
+                    ? "ArcShell · HarmonyOS Remote Workbench"
+                    : "ArcShell · Rust + Tauri 2.0 Remote Workbench"}
                 </span>
               </div>
               <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">
@@ -167,19 +170,35 @@ export const TerminalStage: React.FC = () => {
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={openLocalSession}
-              className="p-3.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--sig-violet)] text-left space-y-1.5 transition-colors cursor-pointer"
-            >
-              <Terminal className="w-4 h-4 text-[var(--sig-violet)]" />
-              <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                打开本地终端
-              </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
-                原生 PowerShell / Bash PTY 会话，支持分屏对照
-              </div>
-            </button>
+            {isOhosRuntime() ? (
+              <button
+                type="button"
+                onClick={() => openXftpTab()}
+                className="p-3.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-left space-y-1.5 transition-colors cursor-pointer"
+              >
+                <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />
+                <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  打开 Xftp 双栏传输
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  沙箱与远程 SFTP 双栏同步浏览、目录对比与批量队列
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openLocalSession}
+                className="p-3.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--sig-violet)] text-left space-y-1.5 transition-colors cursor-pointer"
+              >
+                <Terminal className="w-4 h-4 text-[var(--sig-violet)]" />
+                <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  打开本地终端
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  原生 PowerShell / Bash PTY 会话，支持分屏对照
+                </div>
+              </button>
+            )}
           </div>
 
           <button

@@ -15,6 +15,9 @@
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET"
+      },
+      {
+        "name": "ohos.permission.GET_NETWORK_INFO"
       }
     ],
     "abilities": [
@@ -26,6 +29,11 @@
         "label": "$string:EntryAbility_label",
         "startWindowIcon": "$media:icon",
         "startWindowBackground": "$color:start_window_background",
+        "supportWindowMode": [
+          "fullscreen",
+          "split",
+          "floating"
+        ],
         "exported": true,
         "skills": [
           {
@@ -37,6 +45,22 @@
             ]
           }
         ]
+      },
+      {
+        "name": "XftpAbility",
+        "srcEntry": "./ets/entryability/XftpAbility.ets",
+        "description": "$string:XftpAbility_desc",
+        "icon": "$media:icon",
+        "label": "$string:XftpAbility_label",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:start_window_background",
+        "launchType": "singleton",
+        "supportWindowMode": [
+          "fullscreen",
+          "split",
+          "floating"
+        ],
+        "exported": false
       }
     ]
   }

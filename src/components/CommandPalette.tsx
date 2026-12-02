@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, Keyboard, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
+import { isOhosRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 
 export const CommandPalette: React.FC = () => {
@@ -96,14 +97,16 @@ export const CommandPalette: React.FC = () => {
       icon: <Sparkles className="w-4 h-4 text-[var(--sig-emerald)]" />,
       run: () => openDemoSession(),
     });
-    list.push({
-      id: "act-local",
-      kind: "Action",
-      title: "新建本地终端 (PowerShell / Bash)",
-      subtitle: "打开原生本机 PTY 终端标签",
-      icon: <Terminal className="w-4 h-4 text-[var(--sig-violet)]" />,
-      run: () => openLocalSession(),
-    });
+    if (!isOhosRuntime()) {
+      list.push({
+        id: "act-local",
+        kind: "Action",
+        title: "新建本地终端 (PowerShell / Bash)",
+        subtitle: "打开原生本机 PTY 终端标签",
+        icon: <Terminal className="w-4 h-4 text-[var(--sig-violet)]" />,
+        run: () => openLocalSession(),
+      });
+    }
     list.push({
       id: "act-split-h",
       kind: "Layout",

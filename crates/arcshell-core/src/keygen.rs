@@ -226,12 +226,15 @@ fn inspect_key_file(
 }
 
 pub fn generate_ssh_key(data_dir: &Path, req: GenerateKeyRequest) -> Result<SshKeyInfo> {
-    let target_dir = if req.save_to_ssh_dir.unwrap_or(false) {
-        user_ssh_dir().ok_or_else(|| anyhow!("cannot resolve home directory for ~/.ssh"))?
+    let (target_dir, managed) = if req.save_to_ssh_dir.unwrap_or(false) {
+        if let Some(ssh) = user_ssh_dir() {
+            (ssh, false)
+        } else {
+            (managed_keys_dir(data_dir), true)
+        }
     } else {
-        managed_keys_dir(data_dir)
+        (managed_keys_dir(data_dir), true)
     };
-    let managed = !req.save_to_ssh_dir.unwrap_or(false);
     generate_ssh_key_in_dir(&target_dir, managed, req)
 }
 

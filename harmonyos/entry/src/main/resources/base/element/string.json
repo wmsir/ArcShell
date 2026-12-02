@@ -2,6 +2,8 @@
   "string": [
     { "name": "module_desc", "value": "ArcShell SSH & SFTP Workbench" },
     { "name": "EntryAbility_desc", "value": "ArcShell Main Window" },
-    { "name": "EntryAbility_label", "value": "ArcShell" }
+    { "name": "EntryAbility_label", "value": "ArcShell" },
+    { "name": "XftpAbility_desc", "value": "ArcShell Standalone Xftp Transfer Window" },
+    { "name": "XftpAbility_label", "value": "ArcShell Xftp" }
   ]
 }

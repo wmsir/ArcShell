@@ -446,7 +446,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? fetchedSettings.highlightRules
             : DEFAULT_HIGHLIGHT_RULES,
       };
-      document.documentElement.setAttribute("data-theme", settings.theme || "light");
+      const theme = settings.theme || "light";
+      document.documentElement.setAttribute("data-theme", theme);
+      bridge.setWindowTheme(theme);
       set({ initialized: true, hosts, snippets, settings, knownHosts, tunnels });
       await Promise.all([
         get().loadLocalDir(settings.defaultDownloadDir || undefined),
@@ -508,7 +510,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? fetched.highlightRules
             : DEFAULT_HIGHLIGHT_RULES,
       };
-      document.documentElement.setAttribute("data-theme", merged.theme || "light");
+      const theme = merged.theme || "light";
+      document.documentElement.setAttribute("data-theme", theme);
+      bridge.setWindowTheme(theme);
       set({ settings: merged });
       await get().refreshMcpState();
     } catch {
@@ -622,6 +626,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         : prev.mcp ?? DEFAULT_WEB_MCP_SETTINGS,
     };
     document.documentElement.setAttribute("data-theme", merged.theme);
+    bridge.setWindowTheme(merged.theme);
     const saved = await bridge.saveSettings(merged);
     set({ settings: saved });
     if (partial.mcp) {
@@ -1692,7 +1697,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openXftpWindow: async (sessionId) => {
     try {
-      await bridge.openXftpWindow(sessionId);
+      const outcome = await bridge.openXftpWindow(sessionId);
+      if (outcome === "fallback-tab") {
+        get().openXftpTab(sessionId);
+        toast.info("当前设备为单窗口模式，已在新标签页打开 Xftp 工作区");
+      }
     } catch (err) {
       toast.error(`打开独立 Xftp 窗口失败: ${String(err)}`);
     }
@@ -1762,7 +1771,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? fetchedSettings.highlightRules
           : DEFAULT_HIGHLIGHT_RULES,
     };
-    document.documentElement.setAttribute("data-theme", settings.theme || "light");
+    const theme = settings.theme || "light";
+    document.documentElement.setAttribute("data-theme", theme);
+    bridge.setWindowTheme(theme);
     set({ hosts, snippets, settings, knownHosts });
     await get().refreshMcpState();
     return res;

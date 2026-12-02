@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge } from "../lib/bridge";
+import { bridge, isOhosRuntime } from "../lib/bridge";
 import { formatDateShort } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { GenerateKeyRequest, SshKeyInfo } from "../types";
@@ -30,7 +30,7 @@ export const KeyManagerModal: React.FC = () => {
   const [algorithm, setAlgorithm] = useState<GenerateKeyRequest["algorithm"]>("ed25519");
   const [passphrase, setPassphrase] = useState("");
   const [comment, setComment] = useState("arcshell@workstation");
-  const [saveToSshDir, setSaveToSshDir] = useState(true);
+  const [saveToSshDir, setSaveToSshDir] = useState(() => !isOhosRuntime());
 
   const remoteSessions = useMemo(
     () =>
@@ -260,10 +260,15 @@ export const KeyManagerModal: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={saveToSshDir}
+                    disabled={isOhosRuntime()}
                     onChange={(e) => setSaveToSshDir(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  <span>保存至 ~/.ssh 目录</span>
+                  <span>
+                    {isOhosRuntime()
+                      ? "保存至应用沙箱托管目录 (config/keys)"
+                      : "保存至 ~/.ssh 目录"}
+                  </span>
                 </label>
               </div>
 

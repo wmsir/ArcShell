@@ -237,10 +237,20 @@ impl StorageManager {
         } else {
             AppSettings::default()
         };
-        if !settings_path.exists() || settings.mcp.auth_token.trim().is_empty() {
-            if settings.mcp.auth_token.trim().is_empty() {
-                settings.mcp.auth_token = generate_mcp_token();
-            }
+        let mut settings_dirty = !settings_path.exists();
+        if settings.mcp.auth_token.trim().is_empty() {
+            settings.mcp.auth_token = generate_mcp_token();
+            settings_dirty = true;
+        }
+        if settings.default_download_dir.trim().is_empty()
+            || settings.default_download_dir.trim() == "."
+        {
+            let dl = data_dir.join("downloads");
+            let _ = fs::create_dir_all(&dl);
+            settings.default_download_dir = strip_win_verbatim(&dl.to_string_lossy());
+            settings_dirty = true;
+        }
+        if settings_dirty {
             save_json(&settings_path, &settings)?;
         }
 
@@ -1623,19 +1633,36 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
         .collect()
 }
 
-fn expand_tilde(path: &str) -> String {
+fn expand_tilde_with_fallback(path: &str, fallback_root: Option<&Path>) -> String {
     if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(rest).to_string_lossy().to_string();
+        if let Some(base) = dirs::home_dir().or_else(|| fallback_root.map(Path::to_path_buf)) {
+            return base.join(rest).to_string_lossy().to_string();
         }
     }
     path.to_string()
 }
 
+fn expand_tilde(path: &str) -> String {
+    expand_tilde_with_fallback(path, None)
+}
+
 pub fn list_local_dir(dir_path: Option<&str>) -> Result<(String, Vec<LocalFsEntry>)> {
+    list_local_dir_with_fallback(dir_path, None)
+}
+
+pub fn list_local_dir_with_fallback(
+    dir_path: Option<&str>,
+    fallback_root: Option<&Path>,
+) -> Result<(String, Vec<LocalFsEntry>)> {
     let target = match dir_path {
-        Some(p) if !p.trim().is_empty() && p != "~" => PathBuf::from(p),
-        _ => dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")),
+        Some(p) if !p.trim().is_empty() && p.trim() != "~" => {
+            PathBuf::from(expand_tilde_with_fallback(p.trim(), fallback_root))
+        }
+        _ => fallback_root
+            .filter(|p| p.exists())
+            .map(Path::to_path_buf)
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from(".")),
     };
     let canonical = fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
     // Strip Windows \\?\ extended path prefix for clean display
@@ -1697,6 +1724,10 @@ pub fn generate_mcp_token() -> String {
 }
 
 pub fn list_local_roots() -> Vec<LocalRootItem> {
+    list_local_roots_with_extra(&[])
+}
+
+pub fn list_local_roots_with_extra(extra_roots: &[(String, PathBuf, String)]) -> Vec<LocalRootItem> {
     let mut roots = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
@@ -1714,6 +1745,10 @@ pub fn list_local_roots() -> Vec<LocalRootItem> {
             });
         }
     };
+
+    for (label, pb, kind) in extra_roots {
+        push_if_exists(label.clone(), pb.clone(), kind);
+    }
 
     if let Some(home) = dirs::home_dir() {
         push_if_exists("主目录 (Home)".to_string(), home, "home");
@@ -1826,6 +1861,14 @@ fn is_protected_local_root(path: &Path) -> bool {
         "/System",
         "/Applications",
         "/Users",
+        "/data",
+        "/data/storage",
+        "/data/storage/el1",
+        "/data/storage/el2",
+        "/storage",
+        "/storage/Users",
+        "/system",
+        "/vendor",
         r"C:\Windows",
         r"C:\Program Files",
         r"C:\Program Files (x86)",

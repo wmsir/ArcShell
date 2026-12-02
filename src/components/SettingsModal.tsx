@@ -24,7 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge, DEFAULT_WEB_MCP_SETTINGS, isTauriRuntime } from "../lib/bridge";
+import { bridge, DEFAULT_WEB_MCP_SETTINGS, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { formatDateShort } from "../lib/format";
 import { DEFAULT_HIGHLIGHT_RULES, validateHighlightPattern } from "../lib/highlightEngine";
 import { TERMINAL_THEMES, UI_THEMES } from "../lib/themes";
@@ -417,7 +417,11 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
                     <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span>便携配置目录 (Exe 同级目录)</span>
+                    <span>
+                      {isOhosRuntime()
+                        ? "鸿蒙应用沙箱配置目录 (filesDir/config)"
+                        : "便携配置目录 (Exe 同级目录)"}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -455,9 +459,15 @@ export const SettingsModal: React.FC = () => {
                   {dataDir || "正在读取配置路径..."}
                 </div>
                 <p className="text-[10.5px] text-[var(--text-muted)] leading-relaxed">
-                  配置默认存放在可执行程序同级{" "}
-                  <code className="font-mono-code">config/</code>{" "}
-                  目录中；升级新版覆盖程序或从旧版本安装目录迁入时，会自动识别并无缝继承原有主机库、AES-256-GCM 密钥库、命令片段与设置。
+                  {isOhosRuntime()
+                    ? "配置默认保存在鸿蒙应用沙箱 filesDir/config 目录中；可通过下方「备份与迁移」随时通过系统文件选择器导出或恢复 AES-256-GCM 加密迁移包。"
+                    : (
+                      <>
+                        配置默认存放在可执行程序同级{" "}
+                        <code className="font-mono-code">config/</code>{" "}
+                        目录中；升级新版覆盖程序或从旧版本安装目录迁入时，会自动识别并无缝继承原有主机库、AES-256-GCM 密钥库、命令片段与设置。
+                      </>
+                    )}
                 </p>
               </div>
             </>
@@ -866,16 +876,8 @@ export const SettingsModal: React.FC = () => {
                             void (async () => {
                               const txt = await buildSshExportText();
                               setSshExportPreview(txt);
-                              const defaultName = "ssh_config";
-                              if (isTauriRuntime()) {
-                                const path = await bridge.pickSaveFile(defaultName);
-                                if (!path) return;
-                                await bridge.saveTextToPath(path, txt);
-                                toast.success(`已导出 OpenSSH 配置 → ${path}`);
-                              } else {
-                                await bridge.saveTextToPath(defaultName, txt);
-                                toast.success("已导出 ssh_config 文件");
-                              }
+                              const saved = await bridge.saveTextWithPicker("ssh_config", txt);
+                              if (saved) toast.success(`已导出 OpenSSH 配置 → ${saved}`);
                             })().catch((err) => toast.error(`保存失败: ${String(err)}`));
                           }}
                           className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer whitespace-nowrap"
@@ -928,17 +930,10 @@ export const SettingsModal: React.FC = () => {
                       );
                       const run = async () => {
                         const xsh = await exportXshellXsh(selectedXshHostId);
-                        if (isTauriRuntime()) {
-                          const p = await bridge.pickSaveFile(`${base}.xsh`, [
-                            { name: "Xshell Session", extensions: ["xsh"] },
-                          ]);
-                          if (!p) return;
-                          await bridge.saveTextToPath(p, xsh);
-                          toast.success(`已导出 .xsh 会话 → ${p}`);
-                        } else {
-                          await bridge.saveTextToPath(`${base}.xsh`, xsh);
-                          toast.success(`已导出 ${base}.xsh`);
-                        }
+                        const saved = await bridge.saveTextWithPicker(`${base}.xsh`, xsh, [
+                          { name: "Xshell Session", extensions: ["xsh"] },
+                        ]);
+                        if (saved) toast.success(`已导出 .xsh 会话 → ${saved}`);
                       };
                       void run().catch((err) => toast.error(`导出 .xsh 失败: ${String(err)}`));
                     }}
@@ -1039,17 +1034,10 @@ export const SettingsModal: React.FC = () => {
                           includeKnownHosts: bundleIncludeKnownHosts,
                         });
                         const fileName = `arcshell-backup-${new Date().toISOString().slice(0, 10)}.arcshell.json`;
-                        if (isTauriRuntime()) {
-                          const p = await bridge.pickSaveFile(fileName, [
-                            { name: "ArcShell Backup", extensions: ["json"] },
-                          ]);
-                          if (!p) return;
-                          await bridge.saveTextToPath(p, raw);
-                          toast.success(`已导出配置备份 → ${p}`);
-                        } else {
-                          await bridge.saveTextToPath(fileName, raw);
-                          toast.success(`已导出 ${fileName}`);
-                        }
+                        const saved = await bridge.saveTextWithPicker(fileName, raw, [
+                          { name: "ArcShell Backup", extensions: ["json"] },
+                        ]);
+                        if (saved) toast.success(`已导出配置备份 → ${saved}`);
                       };
                       void run().catch((err) => toast.error(`导出备份失败: ${String(err)}`));
                     }}

@@ -8,6 +8,7 @@ import {
   FileCode2,
   Keyboard,
   Minus,
+  PanelLeft,
   Plus,
   Radio,
   RotateCw,
@@ -21,10 +22,20 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { bridge } from "../lib/bridge";
+import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 
-export const TitleBar: React.FC = () => {
+interface TitleBarProps {
+  compactLayout?: boolean;
+  drawerOpen?: boolean;
+  onToggleDrawer?: () => void;
+}
+
+export const TitleBar: React.FC<TitleBarProps> = ({
+  compactLayout = false,
+  drawerOpen = false,
+  onToggleDrawer,
+}) => {
   const {
     tabs,
     activeTabId,
@@ -73,6 +84,24 @@ export const TitleBar: React.FC = () => {
       data-tauri-drag-region
       className="h-[38px] shrink-0 flex items-center bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)] select-none"
     >
+      {/* Compact viewport sidebar drawer toggle */}
+      {compactLayout && onToggleDrawer && (
+        <button
+          type="button"
+          onClick={onToggleDrawer}
+          data-testid="compact-drawer-toggle"
+          aria-expanded={drawerOpen}
+          className={`h-full px-2.5 flex items-center border-r border-[var(--border-hairline)] transition-colors cursor-pointer shrink-0 ${
+            drawerOpen
+              ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+          }`}
+          title="展开 / 收起左侧边栏"
+        >
+          <PanelLeft className="w-4 h-4" />
+        </button>
+      )}
+
       {/* Brand mark */}
       <div
         data-tauri-drag-region
@@ -234,15 +263,17 @@ export const TitleBar: React.FC = () => {
             <Plus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
             <span className="hidden xl:inline">新建主机</span>
           </button>
-          <button
-            type="button"
-            onClick={openLocalSession}
-            className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            title="打开本地终端 (PowerShell / Bash)"
-          >
-            <Terminal className="w-3 h-3 shrink-0" />
-            <span className="hidden xl:inline">本地终端</span>
-          </button>
+          {!isOhosRuntime() && (
+            <button
+              type="button"
+              onClick={openLocalSession}
+              className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="打开本地终端 (PowerShell / Bash)"
+            >
+              <Terminal className="w-3 h-3 shrink-0" />
+              <span className="hidden xl:inline">本地终端</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => openDemoSession()}
@@ -290,33 +321,38 @@ export const TitleBar: React.FC = () => {
           <Settings className="w-3.5 h-3.5" />
         </button>
 
-        {/* Native window chrome controls */}
-        <div className="flex items-center h-full border-l border-[var(--border-hairline)]">
-          <button
-            type="button"
-            onClick={() => void bridge.minimizeWindow()}
-            className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            title="最小化"
+        {/* Native window chrome controls (Tauri desktop only; HarmonyOS uses system window buttons) */}
+        {isTauriRuntime() && (
+          <div
+            data-testid="tauri-window-controls"
+            className="flex items-center h-full border-l border-[var(--border-hairline)]"
           >
-            <Minus className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void bridge.toggleMaximizeWindow()}
-            className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            title="最大化 / 还原"
-          >
-            <Square className="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void bridge.closeWindow()}
-            className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#EF4444] hover:text-white transition-colors cursor-pointer"
-            title="关闭"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => void bridge.minimizeWindow()}
+              className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              title="最小化"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void bridge.toggleMaximizeWindow()}
+              className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              title="最大化 / 还原"
+            >
+              <Square className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void bridge.closeWindow()}
+              className="h-full w-10 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#EF4444] hover:text-white transition-colors cursor-pointer"
+              title="关闭"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Tab Right-Click Context Menu */}
