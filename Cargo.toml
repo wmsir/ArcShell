@@ -13,7 +13,7 @@ exclude = [
 version = "0.4.3"
 edition = "2021"
 authors = ["ArcShell Contributors"]
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [profile.release]
 panic = "abort"
