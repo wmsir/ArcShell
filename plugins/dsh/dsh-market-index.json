@@ -57,10 +57,10 @@
       ],
       "versions": [
         {
-          "version": "0.4.3",
+          "version": "0.4.4",
           "source": {
             "type": "npm",
-            "spec": "dsh-arcshell@0.4.3"
+            "spec": "dsh-arcshell@0.4.4"
           },
           "engines": {
             "dsh": ">=0.2.0"

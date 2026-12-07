@@ -10,3 +10,11 @@
 - [`workbuddy.json`](workbuddy.json) → 腾讯 WorkBuddy (`~/.workbuddy-ai/mcp.json`，完整插件与技能见 [`../workbuddy/`](../workbuddy/README.md))
 - [`codebuddy.json`](codebuddy.json) → CodeBuddy MCP 设置
 - [`cline.json`](cline.json) → Cline / Roo Code (`cline_mcp_settings.json`，Token 通过环境变量 `${ARCSHELL_MCP_TOKEN}` 注入)
+
+## 许可协议与商用付费声明 / License & Commercial Terms
+
+> Required Notice: Copyright (c) 2026 包头市青山区精诚科创网络科技工作室 (FWPT.CN) (https://fwpt.cn/arcshell.html)
+
+- **个人非商业免费**：遵循随包附带的 [PolyForm Noncommercial License 1.0.0](LICENSE)，仅限个人学习、学术研究、非营利组织及严格无商业目的的个人自用。
+- **商用须付费购买授权**：任何公司/企业内部运维、团队生产环境、商业项目交付、商业集成或对外服务（含通过本插件调用 ArcShell MCP），**必须向版权方付费购买商业授权**（支持 Ed25519 离线授权码激活、对公转账与正规发票）。
+- 详细商业条款与报价见 [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md) ｜ 授权采购联系：`admin@fwpt.cn` ｜ 官网：https://fwpt.cn/arcshell.html

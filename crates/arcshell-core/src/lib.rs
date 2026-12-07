@@ -2,6 +2,7 @@ pub mod bridge_runtime;
 pub mod crypto;
 pub mod diagnostics;
 pub mod keygen;
+pub mod license;
 pub mod mcp;
 pub mod mcp_http;
 pub mod mcp_policy;

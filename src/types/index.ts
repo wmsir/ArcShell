@@ -325,6 +325,23 @@ export interface AppMeta {
   logsDir: string;
 }
 
+export interface LicenseStatus {
+  state: "community_noncommercial" | "active" | "expired" | "invalid";
+  edition: "community" | "pro" | "team" | "enterprise" | string;
+  commercialAllowed: boolean;
+  licenseId: string | null;
+  licensee: string | null;
+  email: string | null;
+  seats: number | null;
+  issuedAt: number | null;
+  expiresAt: number | null;
+  daysRemaining: number | null;
+  features: string[];
+  machineFingerprint: string;
+  boundToThisMachine: boolean;
+  message: string;
+}
+
 export interface AppSettings {
   configVersion?: number;
   theme: UiThemeId;

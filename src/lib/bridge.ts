@@ -32,6 +32,7 @@ import type {
   HostProtocol,
   HostPublicView,
   KnownHostRecord,
+  LicenseStatus,
   LocalFsEntry,
   LocalRootItem,
   McpApprovalPromptEvent,
@@ -1325,6 +1326,42 @@ export const bridge = {
       `User-Agent:      ${typeof navigator !== "undefined" ? navigator.userAgent : "unknown"}`,
       "Note: Desktop/HarmonyOS native builds include rolling logs and crash reports.",
     ].join("\n");
+  },
+
+  async getLicenseStatus(): Promise<LicenseStatus> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<LicenseStatus>("get_license_status");
+    }
+    return {
+      state: "community_noncommercial",
+      edition: "community",
+      commercialAllowed: false,
+      licenseId: null,
+      licensee: null,
+      email: null,
+      seats: null,
+      issuedAt: null,
+      expiresAt: null,
+      daysRemaining: null,
+      features: [],
+      machineFingerprint: "AS-DEMO-WEB0-PREV-0000",
+      boundToThisMachine: false,
+      message: "当前为个人非商业免费版（PolyForm Noncommercial 1.0.0）；商用请购买商业授权（admin@fwpt.cn）。",
+    };
+  },
+
+  async activateLicense(licenseKey: string): Promise<LicenseStatus> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<LicenseStatus>("activate_license", { licenseKey });
+    }
+    throw new Error("离线商业授权激活仅在桌面端或鸿蒙客户端中可用");
+  },
+
+  async removeLicense(): Promise<LicenseStatus> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<LicenseStatus>("remove_license");
+    }
+    return this.getLicenseStatus();
   },
 
   async listActiveSshSessions(): Promise<ActiveSessionSummary[]> {

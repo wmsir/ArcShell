@@ -207,4 +207,12 @@ test("claude-code, mcpb, and generic packages follow spec with zero hardcoded se
     assert.equal(raw.includes("BEGIN OPENSSH PRIVATE KEY"), false);
     assert.equal(raw.includes("password"), false);
   }
+
+  // PolyForm Noncommercial + paid commercial license notices must accompany every plugin package
+  for (const dir of ["dsh", "workbuddy", "claude-code", "mcpb", "generic"]) {
+    const lic = readFileSync(path.join(ROOT, `plugins/${dir}/LICENSE`), "utf-8");
+    const comm = readFileSync(path.join(ROOT, `plugins/${dir}/COMMERCIAL-LICENSE.md`), "utf-8");
+    assert.equal(lic.includes("PolyForm Noncommercial License 1.0.0"), true);
+    assert.equal(comm.includes("admin@fwpt.cn"), true);
+  }
 });

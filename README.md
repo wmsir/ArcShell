@@ -7,7 +7,12 @@ Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js
 
 ---
 
-## 核心特性 / Key Features (v0.4.3)
+## 核心特性 / Key Features (v0.4.4)
+
+- **安全可控的 AI / MCP 运维引擎与多宿主官方插件包 (v0.4.4)**
+  - **零凭据暴露 + 交互式审批 + SHA-256 审计链**：升级 MCP 协议至默认 `2025-06-18`（兼容 `2024-11-05` ~ `2026-07-28` 与 `server/discover`），15 个工具完整附带安全行为标注与中文短标题；执行/写操作默认触发桌面端交互式审批弹窗（120s 超时自动拒绝、`prod` 生产主机与高危命令强制单次确认），输出自动脱敏云厂商 AK/SK、JWT 与数据库连接串，全量调用持久化至防篡改 SHA-256 哈希链审计日志 `mcp_audit.jsonl`。
+  - **开箱即用多宿主插件包（[`plugins/`](./plugins/README.md)）**：全部从同一份 YAML 单一数据源自动生成，共享本地 `arcshell-mcp` 安全内核——覆盖 **DeepSeek Harness (`dsh-arcshell` + `dsh-market` Format 1 索引)**、**腾讯 WorkBuddy（自定义连接器 + `arcshell-ops` 技能包 + 一键安装脚本）**、**Claude Code 插件**、**Claude Desktop `.mcpb` 扩展包** 及 **Cursor / Trae / 通义灵码 / CodeBuddy / Cline** 通用预设；另附 [`docs/mcp-reference.md`](./docs/mcp-reference.md)、[`docs/llms.txt`](./docs/llms.txt) 与跨平台 Agent Skill。
+  - **Ed25519 离线商业授权机制**：内置基于 `ring` Ed25519 的离线商业授权验证与本机设备指纹展示（「关于与诊断 → 商业授权与离线激活」），支持 Pro / Team / Enterprise 站点离线授权文件导入及签发工具 `scripts/issue_license.py`。
 
 - **完整 HarmonyOS 鸿蒙全端原生深度适配 (v0.4.3)**
   - **真异步无阻塞 `bridge_runtime`**：Rust 后端任务全部在 Tokio 线程池异步执行并通过独立客户端队列回推，彻底消除首次 SSH 主机指纹校验 (`TOFU`) 弹窗死锁与高速终端输出 (`cat` 大文件) 对控制事件/UI 线程的阻塞。
@@ -95,8 +100,8 @@ git push origin v0.4.4
 
 本项目采用 **Open-Core + 云/企业服务（源码可见 · 非商用免费 + 商业授权）** 模式：
 
-- **个人非商业免费**：桌面与鸿蒙单机核心源码基于 [PolyForm Noncommercial License 1.0.0](./LICENSE) 公开可见，允许个人学习、学术研究与严格无商业目的的个人自用。
-- **商业使用与企业服务**：企业内部运维/研发使用、商业分发、离线 Ed25519 企业站点授权及后续云同步 / 团队协作 / AI 托管服务须取得书面商业授权，详见 [COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) 与 [EULA.md](./EULA.md)。
+- **个人非商业免费**：桌面与鸿蒙单机核心源码及插件包基于 [PolyForm Noncommercial License 1.0.0](./LICENSE) 公开可见，仅限个人学习、学术研究与严格无商业目的的个人自用。
+- **商业使用必须付费授权**：企业内部运维/研发使用、商业项目交付、公司团队使用（含通过 DeepSeek Harness / WorkBuddy / Claude Code 等 AI 宿主调用 ArcShell MCP 插件）、商业分发、离线 Ed25519 授权及后续云同步/企业服务均**须向版权方付费购买商业授权**（参考报价：个人商业 Pro ¥199/年、团队版 ¥499/席位/年、企业离线站点按需报价），详见 [COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) 与 [EULA.md](./EULA.md)，采购联系 `admin@fwpt.cn`。
 - **外部贡献**：提交 PR 前请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [CLA.md](./CLA.md)。
 - **安全漏洞披露**：请勿公开披露未修复漏洞，详见 [SECURITY.md](./SECURITY.md) 并联系 `admin@fwpt.cn`。
 - **第三方开源声明**：完整依赖与许可清单见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。

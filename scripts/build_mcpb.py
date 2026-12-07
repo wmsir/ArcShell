@@ -21,6 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ROOT / "plugins" / "mcpb" / "manifest.json"
 README_PATH = ROOT / "plugins" / "mcpb" / "README.md"
+LICENSE_PATH = ROOT / "LICENSE"
+COMMERCIAL_LICENSE_PATH = ROOT / "COMMERCIAL-LICENSE.md"
 
 
 def _add_file(zf: zipfile.ZipFile, src: Path, arcname: str, executable: bool = False) -> None:
@@ -64,6 +66,10 @@ def build_mcpb(
         _add_file(zf, MANIFEST_PATH, "manifest.json", executable=False)
         if README_PATH.exists():
             _add_file(zf, README_PATH, "README.md", executable=False)
+        if LICENSE_PATH.exists():
+            _add_file(zf, LICENSE_PATH, "LICENSE", executable=False)
+        if COMMERCIAL_LICENSE_PATH.exists():
+            _add_file(zf, COMMERCIAL_LICENSE_PATH, "COMMERCIAL-LICENSE.md", executable=False)
         for src, arcname, is_exec in staged:
             _add_file(zf, src, arcname, executable=is_exec)
         # Provide default POSIX fallback path `server/arcshell-mcp` matching entry_point

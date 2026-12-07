@@ -1,14 +1,19 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Award,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileText,
   FolderOpen,
   Info,
+  KeyRound,
   RefreshCw,
   ShieldCheck,
+  Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -22,14 +27,21 @@ import {
   type UpdateCheckResult,
 } from "../lib/updater";
 import { useAppStore } from "../store/useAppStore";
-import type { AppMeta, UpdateChannel } from "../types";
+import type { AppMeta, LicenseStatus, UpdateChannel } from "../types";
 
 const THIRD_PARTY_NOTICES_URL =
   "https://github.com/wmsir/ArcShell/blob/main/THIRD-PARTY-NOTICES.md";
+const COMMERCIAL_LICENSE_URL =
+  "https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md";
 
 export const AboutModal: React.FC = () => {
   const { aboutOpen, setAboutOpen, settings, updateSettings } = useAppStore();
   const [meta, setMeta] = useState<AppMeta | null>(null);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+  const [licenseDraft, setLicenseDraft] = useState("");
+  const [activatingLic, setActivatingLic] = useState(false);
+  const [showLicBox, setShowLicBox] = useState(false);
+  const licFileRef = useRef<HTMLInputElement>(null);
   const [checking, setChecking] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -38,7 +50,7 @@ export const AboutModal: React.FC = () => {
   const isOhos = isOhosRuntime();
   const isDesktop = isTauriRuntime();
   const currentVersion =
-    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.3");
+    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.4");
   const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
   const autoCheck = settings.checkUpdates !== false;
 
@@ -47,6 +59,10 @@ export const AboutModal: React.FC = () => {
     void bridge
       .getAppMeta()
       .then((m) => setMeta(m))
+      .catch(() => {});
+    void bridge
+      .getLicenseStatus()
+      .then((st) => setLicenseStatus(st))
       .catch(() => {});
   }, [aboutOpen]);
 
@@ -104,6 +120,61 @@ export const AboutModal: React.FC = () => {
     }
   };
 
+  const handleActivateLicense = async (raw?: string) => {
+    const token = (raw ?? licenseDraft).trim();
+    if (!token) {
+      toast.error("请先粘贴或导入 Ed25519 商业授权码");
+      return;
+    }
+    setActivatingLic(true);
+    try {
+      const next = await bridge.activateLicense(token);
+      setLicenseStatus(next);
+      setLicenseDraft("");
+      setShowLicBox(false);
+      toast.success(next.message || "商业授权已激活");
+    } catch (err) {
+      toast.error(`授权激活失败：${String(err)}`);
+    } finally {
+      setActivatingLic(false);
+    }
+  };
+
+  const handleRemoveLicense = async () => {
+    try {
+      const next = await bridge.removeLicense();
+      setLicenseStatus(next);
+      toast.info("已移除本地商业授权文件，恢复为个人非商业版");
+    } catch (err) {
+      toast.error(`移除授权失败：${String(err)}`);
+    }
+  };
+
+  const licenseBadge = (() => {
+    if (licenseStatus?.state === "active" && licenseStatus.commercialAllowed) {
+      const label =
+        licenseStatus.edition === "enterprise"
+          ? "企业商业授权"
+          : licenseStatus.edition === "team"
+          ? "团队商业版"
+          : "个人商业 Pro 版";
+      return {
+        text: label,
+        cls: "bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]",
+      };
+    }
+    if (licenseStatus?.state === "expired") {
+      return {
+        text: "商业授权已到期",
+        cls: "bg-[var(--sig-crimson)]/12 border-[var(--sig-crimson)]/40 text-[var(--sig-crimson)]",
+      };
+    }
+    return {
+      text: "个人非商业免费版（商用需付费）",
+      cls: "bg-[var(--sig-emerald)]/12 border-[var(--sig-emerald)]/30 text-[var(--sig-emerald)]",
+    };
+  })();
+
   const modeLabel = isOhos
     ? "HarmonyOS 原生端"
     : !isDesktop
@@ -155,8 +226,8 @@ export const AboutModal: React.FC = () => {
                   跨平台 SSH / Telnet 终端、SFTP 双栏文件传输与服务器实时监控工作台
                 </p>
               </div>
-              <span className="px-2 py-0.5 rounded-[5px] bg-[var(--sig-emerald)]/12 border border-[var(--sig-emerald)]/30 text-[var(--sig-emerald)] text-[10.5px] font-medium whitespace-nowrap">
-                个人非商业免费版
+              <span className={`px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium whitespace-nowrap ${licenseBadge.cls}`}>
+                {licenseBadge.text}
               </span>
             </div>
 
@@ -174,10 +245,150 @@ export const AboutModal: React.FC = () => {
                 版权主体：<span className="text-[var(--text-primary)]">包头市青山区精诚科创网络科技工作室（FWPT.CN）</span>
               </div>
               <div className="sm:col-span-2 text-[10.5px] text-[var(--text-muted)]">
-                遵循 PolyForm Noncommercial 1.0.0 协议；企业运维、商业交付、离线授权及云同步服务请联系{" "}
-                <code className="font-mono-code text-[var(--accent)]">admin@fwpt.cn</code>
+                遵循 PolyForm Noncommercial 1.0.0 协议：个人非商业免费；企业内部运维、商业项目交付及 AI/MCP 插件商用须付费授权（
+                <code className="font-mono-code text-[var(--accent)]">admin@fwpt.cn</code>）
               </div>
             </div>
+          </div>
+
+          {/* Commercial Ed25519 Offline License Section */}
+          <div className="p-3.5 rounded-[8px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                <Award className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
+                <span>商业授权与离线激活 (Ed25519)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void bridge.openUrl(COMMERCIAL_LICENSE_URL)}
+                  className="inline-flex items-center gap-0.5 text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  <span>商用报价与条款</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLicBox((v) => !v)}
+                  className="h-6 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] text-[11px] font-medium text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                >
+                  <KeyRound className="w-3 h-3 text-[var(--accent)]" />
+                  <span>{showLicBox ? "收起激活框" : "导入/激活授权码"}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              {licenseStatus?.message ||
+                "当前为个人非商业免费版（PolyForm Noncommercial 1.0.0）；企业或商业用途请购买商业授权。"}
+            </div>
+
+            {licenseStatus?.state === "active" && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 p-2.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--accent)]/30 text-[11px]">
+                <div>
+                  授权主体：<span className="font-semibold text-[var(--text-primary)]">{licenseStatus.licensee}</span>
+                </div>
+                <div>
+                  授权编号：<code className="font-mono-code text-[var(--accent)]">{licenseStatus.licenseId}</code>
+                </div>
+                <div>
+                  席位规模：
+                  <span className="text-[var(--text-primary)]">
+                    {licenseStatus.seats === 0 ? "站点不限席位" : `${licenseStatus.seats ?? 1} 席位`}
+                  </span>
+                </div>
+                <div>
+                  有效期：
+                  <span className="text-[var(--text-primary)]">
+                    {licenseStatus.daysRemaining == null
+                      ? "永久授权"
+                      : `剩余 ${licenseStatus.daysRemaining} 天`}
+                  </span>
+                </div>
+                <div className="sm:col-span-2 pt-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveLicense()}
+                    className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>移除本地授权</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span>本机设备指纹：</span>
+                <code className="font-mono-code text-[var(--text-primary)]">
+                  {licenseStatus?.machineFingerprint || "computing..."}
+                </code>
+              </div>
+              {licenseStatus?.machineFingerprint && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void bridge.copyText(licenseStatus.machineFingerprint);
+                    toast.success("已复制本机设备指纹，可随采购邮件发送至 admin@fwpt.cn");
+                  }}
+                  className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer shrink-0"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>复制设备指纹</span>
+                </button>
+              )}
+            </div>
+
+            {showLicBox && (
+              <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
+                <textarea
+                  rows={3}
+                  value={licenseDraft}
+                  onChange={(e) => setLicenseDraft(e.target.value)}
+                  placeholder="粘贴官方签发的离线商业授权码（ARCSHELL-LIC-V1.<payload>.<signature>）..."
+                  className="w-full p-2 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-strong)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none resize-y"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <input
+                      ref={licFileRef}
+                      type="file"
+                      accept=".lic,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        void file
+                          .text()
+                          .then((txt) => {
+                            setLicenseDraft(txt.trim());
+                            return handleActivateLicense(txt.trim());
+                          })
+                          .catch((err) => toast.error(`读取授权文件失败：${String(err)}`));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => licFileRef.current?.click()}
+                      className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Upload className="w-3 h-3 text-[var(--accent)]" />
+                      <span>选择 .lic 授权文件</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={activatingLic}
+                    onClick={() => void handleActivateLicense()}
+                    className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-white hover:brightness-110 disabled:opacity-50 text-[11.5px] font-semibold cursor-pointer"
+                  >
+                    {activatingLic ? "验签中..." : "立即离线激活"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Update Check Section */}

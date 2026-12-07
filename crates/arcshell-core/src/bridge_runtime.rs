@@ -1162,6 +1162,20 @@ async fn dispatch_command(
                 Some(&summary),
             )))
         }
+        "get_license_status" => Ok(json!(crate::license::load_license_status(
+            core.storage.data_dir()
+        ))),
+        "activate_license" => {
+            let key = args["licenseKey"].as_str().unwrap_or("");
+            let status = crate::license::activate_license(core.storage.data_dir(), key)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(status))
+        }
+        "remove_license" => {
+            let status = crate::license::remove_license(core.storage.data_dir())
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(status))
+        }
         "mcp_test_ping" => {
             let init = mcp
                 .engine

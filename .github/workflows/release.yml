@@ -192,6 +192,7 @@ jobs:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
           MACOSX_DEPLOYMENT_TARGET: "11.0"
+          ARCSHELL_LICENSE_PUBKEY_B64: ${{ secrets.ARCSHELL_LICENSE_PUBKEY_B64 }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -205,6 +206,8 @@ jobs:
       - name: Build Optional Windows Offline WebView2 Enterprise Installers
         if: matrix.label == 'windows-x64' && inputs.include_offline_installer == true
         shell: bash
+        env:
+          ARCSHELL_LICENSE_PUBKEY_B64: ${{ secrets.ARCSHELL_LICENSE_PUBKEY_B64 }}
         run: |
           set -e
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi -c src-tauri/tauri.enterprise-offline.conf.json
@@ -214,6 +217,8 @@ jobs:
 
       - name: Build MCP Stdio CLI (${{ matrix.label }})
         shell: bash
+        env:
+          ARCSHELL_LICENSE_PUBKEY_B64: ${{ secrets.ARCSHELL_LICENSE_PUBKEY_B64 }}
         run: |
           set -e
           for t in ${{ matrix.rust_targets }}; do
@@ -321,6 +326,8 @@ jobs:
           workspaces: crates/arcshell-ohos
 
       - name: Compile Rust N-API Core (libarcshell_ohos.so)
+        env:
+          ARCSHELL_LICENSE_PUBKEY_B64: ${{ secrets.ARCSHELL_LICENSE_PUBKEY_B64 }}
         run: |
           WRAPPER_DIR="$PWD/.ohos-cc"
           mkdir -p "$WRAPPER_DIR"
@@ -374,17 +381,67 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
 
-      - name: Flatten, Include Legal Docs & Generate SHA256 Checksums
+      - name: Flatten, Pack AI Plugins (DSH/WorkBuddy/ClaudeCode/MCPB), Legal Docs & SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p final-assets
           find release-assets -type f -exec mv -v {} final-assets/ \;
+
+          # 1. DeepSeek Harness npm tarball (dsh-arcshell-<version>.tgz)
+          (cd plugins/dsh && npm pack --pack-destination ../../final-assets)
+
+          # 2. Zip WorkBuddy, Claude Code (incl. hidden .claude-plugin/.mcp.json) & Generic bundles
+          python3 - "$VERSION" <<'PY'
+          import sys, zipfile
+          from pathlib import Path
+
+          ver = sys.argv[1]
+          bundles = [
+              (Path("plugins/workbuddy"), Path(f"final-assets/ArcShell-WorkBuddy-Plugin-{ver}.zip")),
+              (Path("plugins/claude-code"), Path(f"final-assets/ArcShell-ClaudeCode-Plugin-{ver}.zip")),
+              (Path("plugins/generic"), Path(f"final-assets/ArcShell-MCP-Generic-Configs-{ver}.zip")),
+          ]
+          for src_dir, out_zip in bundles:
+              with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  for p in sorted(src_dir.rglob("*")):
+                      if p.is_file():
+                          rel = p.relative_to(src_dir).as_posix()
+                          info = zipfile.ZipInfo(rel)
+                          info.compress_type = zipfile.ZIP_DEFLATED
+                          mode = 0o755 if p.suffix in (".mjs", ".sh") else 0o644
+                          info.external_attr = mode << 16
+                          zf.writestr(info, p.read_bytes())
+              print(f"Packed {out_zip} ({out_zip.stat().st_size} bytes)")
+          PY
+
+          # 3. Claude Desktop Extension (.mcpb v0.3) bundling compiled arcshell-mcp binaries
+          MCPB_ARGS=(--output "final-assets/ArcShell-${VERSION}.mcpb")
+          if [ -f "final-assets/arcshell-mcp-${VERSION}-windows-x64.exe" ]; then
+            MCPB_ARGS+=(--win "final-assets/arcshell-mcp-${VERSION}-windows-x64.exe")
+          fi
+          if [ -f "final-assets/arcshell-mcp-${VERSION}-aarch64-apple-darwin" ]; then
+            MCPB_ARGS+=(--darwin "final-assets/arcshell-mcp-${VERSION}-aarch64-apple-darwin")
+          elif [ -f "final-assets/arcshell-mcp-${VERSION}-x86_64-apple-darwin" ]; then
+            MCPB_ARGS+=(--darwin "final-assets/arcshell-mcp-${VERSION}-x86_64-apple-darwin")
+          fi
+          if [ -f "final-assets/arcshell-mcp-${VERSION}-x86_64-unknown-linux-gnu" ]; then
+            MCPB_ARGS+=(--linux "final-assets/arcshell-mcp-${VERSION}-x86_64-unknown-linux-gnu")
+          fi
+          if [ "${#MCPB_ARGS[@]}" -gt 2 ]; then
+            python3 scripts/build_mcpb.py "${MCPB_ARGS[@]}"
+          fi
+
           cp LICENSE EULA.md COMMERCIAL-LICENSE.md THIRD-PARTY-NOTICES.md final-assets/
           cd final-assets
           sha256sum * > SHA256SUMS.txt
@@ -397,32 +454,40 @@ jobs:
           set -euo pipefail
           HIGHLIGHTS=$(python3 scripts/extract_changelog.py "$VERSION")
           cat <<EOF > release-body.md
-          ## ArcShell \`${TAG}\` — 跨平台 SSH / Telnet 终端、SFTP 双栏文件传输与服务器实时监控工作台
+          ## ArcShell \`${TAG}\` — 跨平台 SSH / Telnet 终端、SFTP 双栏文件传输与安全可控 AI / MCP 运维工作台
 
-          由 **包头市青山区精诚科创网络科技工作室（FWPT.CN）** 独立研发与维护，基于 **Rust + Tauri v2 + React 19 + HarmonyOS ArkTS**，覆盖 **Windows / macOS / Linux / 鸿蒙全端** 与 \`arcshell-mcp\` CLI。
+          由 **包头市青山区精诚科创网络科技工作室（FWPT.CN）** 独立研发与维护，基于 **Rust + Tauri v2 + React 19 + HarmonyOS ArkTS**，覆盖 **Windows / macOS / Linux / 鸿蒙全端**、\`arcshell-mcp\` CLI 及多宿主 AI 插件包。
 
-          > 产品官网与国内镜像：https://fwpt.cn/arcshell.html ｜ 隐私政策：https://fwpt.cn/arcshell-privacy.html ｜ 许可协议：\`EULA.md\` / \`COMMERCIAL-LICENSE.md\`
+          > **商用授权须知 / Commercial License Required**：本软件及全部官方 AI 插件遵循 **PolyForm Noncommercial License 1.0.0**（个人非商业学习/自用免费）；**任何公司/企业内部运维、团队生产或商业项目交付，均须向版权方付费购买商业授权**（支持 Ed25519 离线授权码激活、对公转账与正规发票）。详见 [COMMERCIAL-LICENSE.md](https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md) ｜ 采购联系 \`admin@fwpt.cn\` ｜ 官网：https://fwpt.cn/arcshell.html
 
           ### ${TAG} 更新亮点 / Highlights
 
           ${HIGHLIGHTS}
 
-          ### 安装包与校验说明 / Downloads & Integrity
+          ### 桌面端 & 鸿蒙端安装包 / Client Downloads
           - **Windows 安装版**：\`*_setup.exe\`（NSIS 双模式向导，含 EULA）与 \`.msi\`（企业静默部署），数据自动存放在系统标准 AppData（\`cn.fwpt.arcshell\`）。
           - **Windows 绿色便携版**：\`ArcShell-*-portable.exe\`，免安装单文件，数据自动保存于程序旁 \`config/\`。
           - **macOS**：原生 \`aarch64\` (Apple Silicon) 与 \`x86_64\` (Intel) 镜像（社区未公证版首次运行可执行 \`xattr -cr /Applications/ArcShell.app\`）。
           - **Linux**：\`.deb\` / \`.rpm\` / \`.AppImage\`（Ubuntu 22.04+ / \`glibc >= 2.35\` / \`libwebkit2gtk-4.1\`）。
           - **HarmonyOS**：\`ArcShell-*-harmonyos-arm64-unsigned.hap\`（AGC 正式签名上架包请从华为应用市场获取）。
+
+          ### 多宿主 AI / MCP 插件包 / AI Host Plugins
+          - **DeepSeek Harness (DSH)**：\`dsh-arcshell-${VERSION}.tgz\`（支持 \`dsh plugin --profile web add ./dsh-arcshell-${VERSION}.tgz\` 离线安装或通过自定义插件索引导入）。
+          - **腾讯 WorkBuddy**：\`ArcShell-WorkBuddy-Plugin-${VERSION}.zip\`（解压后运行 \`node install.mjs\` 一键接入自定义连接器与 \`arcshell-ops\` 技能包）。
+          - **Claude Code**：\`ArcShell-ClaudeCode-Plugin-${VERSION}.zip\`（含 \`.claude-plugin/plugin.json\`、\`.mcp.json\`、\`arcshell-ops\` Skill 及 \`/arcshell:hosts\`、\`/arcshell:diagnose\`）。
+          - **Claude Desktop 扩展**：\`ArcShell-${VERSION}.mcpb\`（MCPB v0.3，内置跨平台 \`arcshell-mcp\` 二进制，双击即可本地导入）。
+          - **通用配置模板**：\`ArcShell-MCP-Generic-Configs-${VERSION}.zip\`（Cursor / Trae / 通义灵码 / WorkBuddy / CodeBuddy / Cline）。
           - **完整性校验与开源合规**：随包附带 \`SHA256SUMS.txt\`、\`LICENSE\`、\`EULA.md\`、\`COMMERCIAL-LICENSE.md\` 与 \`THIRD-PARTY-NOTICES.md\`。
 
-          > 完整更新日志见 [CHANGELOG.md](https://github.com/wmsir/ArcShell/blob/main/CHANGELOG.md)；企业内网与信创部署指南见 [docs/ENTERPRISE_DEPLOYMENT.md](https://github.com/wmsir/ArcShell/blob/main/docs/ENTERPRISE_DEPLOYMENT.md)。
+          > 完整更新日志见 [CHANGELOG.md](https://github.com/wmsir/ArcShell/blob/main/CHANGELOG.md)；MCP 安全模型与使用手册见 [docs/mcp-reference.md](https://github.com/wmsir/ArcShell/blob/main/docs/mcp-reference.md)。
           EOF
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
-          name: "ArcShell ${{ env.TAG }} (Windows / macOS / Linux / HarmonyOS)"
+          name: "ArcShell ${{ env.TAG }} (Windows / macOS / Linux / HarmonyOS + AI Plugins)"
+          body_path: release-body.md
           draft: false
           prerelease: ${{ env.IS_PRE == 'true' }}
           make_latest: ${{ env.IS_PRE != 'true' }}

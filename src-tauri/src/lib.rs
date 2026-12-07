@@ -946,6 +946,32 @@ async fn export_diagnostics_report(state: State<'_, AppState>) -> Result<String,
 }
 
 #[tauri::command]
+async fn get_license_status(
+    state: State<'_, AppState>,
+) -> Result<arcshell_core::license::LicenseStatus, String> {
+    Ok(arcshell_core::license::load_license_status(
+        state.core.storage.data_dir(),
+    ))
+}
+
+#[tauri::command]
+async fn activate_license(
+    state: State<'_, AppState>,
+    license_key: String,
+) -> Result<arcshell_core::license::LicenseStatus, String> {
+    arcshell_core::license::activate_license(state.core.storage.data_dir(), &license_key)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn remove_license(
+    state: State<'_, AppState>,
+) -> Result<arcshell_core::license::LicenseStatus, String> {
+    arcshell_core::license::remove_license(state.core.storage.data_dir())
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 async fn list_active_ssh_sessions(
     state: State<'_, AppState>,
 ) -> Result<Vec<ActiveSessionSummary>, String> {
@@ -1251,6 +1277,9 @@ pub fn run() {
             get_app_meta,
             open_logs_dir,
             export_diagnostics_report,
+            get_license_status,
+            activate_license,
+            remove_license,
             list_active_ssh_sessions,
             open_sftp_window,
             export_ssh_config,

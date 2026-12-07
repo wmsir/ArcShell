@@ -7,7 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+---
+
+## [0.4.4] - 2026-12-08
+
 ### Added
+- **Ed25519 离线商业授权与收费许可闭环（`PolyForm Noncommercial 1.0.0` + 商用付费授权）**：
+  - 新增 `arcshell-core::license` 模块（基于 `ring` Ed25519 离线验签、稳定本机设备指纹 `AS-XXXX-...`、席位/有效期/设备绑定校验及 `license.lic` 安全持久化）与离线签发工具 `scripts/issue_license.py`（支持 `keygen`/`sign`/`verify` 及发布构建期 `ARCSHELL_LICENSE_PUBKEY_B64` 注入）。
+  - 「关于与诊断」弹窗（`AboutModal`）全面接入实时授权状态展示、本机设备指纹一键复制、粘贴授权码 / 导入 `.lic` 文件离线激活与移除功能；`COMMERCIAL-LICENSE.md` 及全部 5 套官方 AI 插件包统一附带 `LICENSE` 与商业授权付费条款，并由 GitHub Release 自动打包发布 `dsh-arcshell-*.tgz`、`ArcShell-WorkBuddy-Plugin-*.zip`、`ArcShell-ClaudeCode-Plugin-*.zip`、`ArcShell-*.mcpb` 与通用模板包。
 - **多宿主 AI 插件包（DeepSeek Harness、腾讯 WorkBuddy、Claude Code、`.mcpb` 与通用模板）及 `arcshell-mcp` 智能桥接**：
   - 升级 `arcshell-mcp`：支持桌面端未运行/未初始化时无状态响应 `initialize` / `server/discover` / `tools/list` / `prompts/*`，并在工具调用时返回带官网下载链接的 `[ARCSHELL_DESKTOP_NOT_RUNNING]` 友好提示；支持桌面端后启动或重启时动态重连并重放 `clientInfo`，新增 `--require-desktop` 与 `--check-desktop` 诊断参数。
   - 新增 **DeepSeek Harness 插件**（`plugins/dsh/`）：Cordis 插件 `dsh-arcshell` 通过内置 `@deepseek-ai/dsh-mcp-client` 挂载本地 `arcshell-mcp`（stdio），内置跨平台二进制探测、声明式 `cordis.patch.yml` 与 `dsh-market` Format 1 索引 `dsh-market-index.json`。

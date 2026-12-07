@@ -1370,6 +1370,20 @@ def _read_app_version() -> str:
     return str(pkg["version"])
 
 
+COMMERCIAL_NOTICE_MD = "\n".join(
+    [
+        "## 许可协议与商用付费声明 / License & Commercial Terms",
+        "",
+        "> Required Notice: Copyright (c) 2026 包头市青山区精诚科创网络科技工作室 (FWPT.CN) (https://fwpt.cn/arcshell.html)",
+        "",
+        "- **个人非商业免费**：遵循随包附带的 [PolyForm Noncommercial License 1.0.0](LICENSE)，仅限个人学习、学术研究、非营利组织及严格无商业目的的个人自用。",
+        "- **商用须付费购买授权**：任何公司/企业内部运维、团队生产环境、商业项目交付、商业集成或对外服务（含通过本插件调用 ArcShell MCP），**必须向版权方付费购买商业授权**（支持 Ed25519 离线授权码激活、对公转账与正规发票）。",
+        "- 详细商业条款与报价见 [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md) ｜ 授权采购联系：`admin@fwpt.cn` ｜ 官网：https://fwpt.cn/arcshell.html",
+        "",
+    ]
+)
+
+
 def build_plugins_readme_md(version: str, server_spec: dict[str, Any], tools: list[dict[str, Any]]) -> str:
     srv = server_spec["server"]
     return "\n".join(
@@ -1402,6 +1416,9 @@ def build_plugins_readme_md(version: str, server_spec: dict[str, Any], tools: li
             f"- ArcShell 官网下载：{srv['homepage']}",
             "- 重新生成与漂移校验：`python scripts/generate_mcp_catalog.py --check`",
             "",
+            COMMERCIAL_NOTICE_MD.replace("(LICENSE)", "(../LICENSE)").replace(
+                "(COMMERCIAL-LICENSE.md)", "(../COMMERCIAL-LICENSE.md)"
+            ),
         ]
     )
 
@@ -1424,6 +1441,8 @@ def build_dsh_package_json(version: str, server_spec: dict[str, Any]) -> str:
             "cordis.patch.yml",
             "dsh-market-index.json",
             "README.md",
+            "LICENSE",
+            "COMMERCIAL-LICENSE.md",
         ],
         "keywords": [
             "dsh",
@@ -1626,6 +1645,7 @@ def build_dsh_readme_md(version: str, server_spec: dict[str, Any], tools: list[d
             "",
             "若桌面端未启动，工具调用会返回 `[ARCSHELL_DESKTOP_NOT_RUNNING]` 友好提示与下载链接；启动 ArcShell 桌面端后下一轮调用会自动重连，无需重启 DSH。",
             "",
+            COMMERCIAL_NOTICE_MD,
         ]
     )
     return "\n".join(lines)
@@ -1725,6 +1745,7 @@ def build_workbuddy_readme_md(version: str, server_spec: dict[str, Any], tools: 
             "1. 进入 WorkBuddy **技能管理 → 导入本地技能包**，选择本目录下的 `skills/arcshell-ops` 文件夹（或将仓库 Git 地址导入）。",
             "2. 对话时直接说「帮我排查 prod-web-01 CPU 飙高」或「查看已保存服务器列表」，WorkBuddy 将自动遵循只读优先 SOP 并通过 ArcShell 弹窗审批危险操作。",
             "",
+            COMMERCIAL_NOTICE_MD,
         ]
     )
 
@@ -1834,6 +1855,7 @@ def build_claude_code_readme_md(version: str, server_spec: dict[str, Any]) -> st
             "",
             f"请先安装并启动 ArcShell 桌面端（{srv['homepage']}），并确保 `arcshell-mcp` 位于系统 `PATH` 中。",
             "",
+            COMMERCIAL_NOTICE_MD,
         ]
     )
 
@@ -1928,6 +1950,7 @@ def build_mcpb_readme_md(version: str, server_spec: dict[str, Any]) -> str:
             "",
             f"用户端安装后需同时运行 ArcShell 桌面端（{srv['homepage']}）以获得交互式审批弹窗与凭据密库。",
             "",
+            COMMERCIAL_NOTICE_MD,
         ]
     )
 
@@ -1983,6 +2006,7 @@ def build_generic_readme_md() -> str:
             "- [`codebuddy.json`](codebuddy.json) → CodeBuddy MCP 设置",
             "- [`cline.json`](cline.json) → Cline / Roo Code (`cline_mcp_settings.json`，Token 通过环境变量 `${ARCSHELL_MCP_TOKEN}` 注入)",
             "",
+            COMMERCIAL_NOTICE_MD,
         ]
     )
 
@@ -2055,6 +2079,14 @@ def collect_outputs(server_spec: dict[str, Any], tools: list[dict[str, Any]]) ->
     for client in ("cursor", "trae", "lingma", "workbuddy", "codebuddy", "cline"):
         outputs[gen_dir / f"{client}.json"] = build_generic_client_json(client)
     outputs[gen_dir / "README.md"] = build_generic_readme_md()
+
+    # PolyForm Noncommercial 1.0.0 Notices compliance: include LICENSE & COMMERCIAL-LICENSE.md
+    # inside every distributable plugin package so commercial-fee terms travel with every bundle.
+    root_license = (ROOT / "LICENSE").read_text(encoding="utf-8").replace("\r\n", "\n")
+    root_commercial = (ROOT / "COMMERCIAL-LICENSE.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    for pkg_dir in (dsh_dir, wb_dir, cc_dir, mcpb_dir, gen_dir):
+        outputs[pkg_dir / "LICENSE"] = root_license
+        outputs[pkg_dir / "COMMERCIAL-LICENSE.md"] = root_commercial
 
     return outputs
 
