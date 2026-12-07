@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -388,6 +389,127 @@ pub struct ActiveSessionSummary {
     pub source_host_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum McpHostAccessMode {
+    #[default]
+    Inherit,
+    Ask,
+    Allow,
+    Readonly,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum McpDefaultPolicy {
+    #[default]
+    Ask,
+    Readonly,
+    Allow,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum McpRiskLevel {
+    #[default]
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl McpRiskLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum McpApprovalScope {
+    Deny,
+    Once,
+    Session,
+    Host30m,
+    CommandPattern,
+}
+
+impl McpApprovalScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deny => "deny",
+            Self::Once => "once",
+            Self::Session => "session",
+            Self::Host30m => "host_30m",
+            Self::CommandPattern => "command_pattern",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum McpPolicyDecision {
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl McpPolicyDecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask => "ask",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpApprovedPattern {
+    pub id: String,
+    #[serde(default)]
+    pub host_id: Option<String>,
+    pub tool: String,
+    pub command_prefix: String,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpApprovalPromptEvent {
+    pub prompt_id: String,
+    pub client_name: String,
+    pub tool: String,
+    pub host_id: Option<String>,
+    pub host_label: String,
+    pub host_group: String,
+    pub host_tags: Vec<String>,
+    pub risk_level: McpRiskLevel,
+    pub risk_reasons: Vec<String>,
+    pub command_preview: String,
+    pub suggested_pattern: Option<String>,
+    pub allow_remember_pattern: bool,
+    pub allow_host_30m: bool,
+    pub timeout_sec: u64,
+    pub created_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpAuditChainStatus {
+    pub valid: bool,
+    pub count: usize,
+    pub broken_index: Option<usize>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpAuditEntry {
@@ -398,6 +520,22 @@ pub struct McpAuditEntry {
     pub ok: bool,
     pub error: Option<String>,
     pub duration_ms: u64,
+    #[serde(default)]
+    pub client_name: String,
+    #[serde(default)]
+    pub host_id: Option<String>,
+    #[serde(default)]
+    pub host_label: String,
+    #[serde(default)]
+    pub risk_level: String,
+    #[serde(default)]
+    pub decision: String,
+    #[serde(default)]
+    pub approval_scope: Option<String>,
+    #[serde(default)]
+    pub prev_hash: String,
+    #[serde(default)]
+    pub entry_hash: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -412,6 +550,18 @@ pub struct McpServerStatus {
     pub allow_exec: bool,
     pub allow_sftp_write: bool,
     pub auto_trust_known_hosts: bool,
+    #[serde(default)]
+    pub default_policy: McpDefaultPolicy,
+    #[serde(default)]
+    pub allow_adhoc_connect: bool,
+    #[serde(default = "default_true")]
+    pub require_approval_for_high_risk: bool,
+    #[serde(default = "default_true")]
+    pub redact_output_secrets: bool,
+    #[serde(default = "default_true")]
+    pub audit_chain_valid: bool,
+    #[serde(default)]
+    pub audit_count: usize,
     pub tool_count: usize,
     pub last_error: Option<String>,
 }
@@ -683,6 +833,20 @@ pub struct McpSettings {
     pub allow_sftp_write: bool,
     #[serde(default)]
     pub auto_trust_known_hosts: bool,
+    #[serde(default)]
+    pub default_policy: McpDefaultPolicy,
+    #[serde(default)]
+    pub allow_adhoc_connect: bool,
+    #[serde(default = "default_true")]
+    pub require_approval_for_high_risk: bool,
+    #[serde(default = "default_true")]
+    pub redact_output_secrets: bool,
+    #[serde(default)]
+    pub host_policies: BTreeMap<String, McpHostAccessMode>,
+    #[serde(default)]
+    pub approved_patterns: Vec<McpApprovedPattern>,
+    #[serde(default = "default_audit_retention_days")]
+    pub audit_retention_days: u32,
 }
 
 fn default_mcp_bind_host() -> String {
@@ -691,6 +855,10 @@ fn default_mcp_bind_host() -> String {
 
 fn default_mcp_port() -> u16 {
     17890
+}
+
+fn default_audit_retention_days() -> u32 {
+    7
 }
 
 impl Default for McpSettings {
@@ -703,6 +871,13 @@ impl Default for McpSettings {
             allow_exec: true,
             allow_sftp_write: true,
             auto_trust_known_hosts: false,
+            default_policy: McpDefaultPolicy::Ask,
+            allow_adhoc_connect: false,
+            require_approval_for_high_risk: true,
+            redact_output_secrets: true,
+            host_policies: BTreeMap::new(),
+            approved_patterns: Vec::new(),
+            audit_retention_days: default_audit_retention_days(),
         }
     }
 }
@@ -958,6 +1133,11 @@ mod tests {
         assert!(def.mcp.allow_exec);
         assert!(def.mcp.allow_sftp_write);
         assert!(!def.mcp.auto_trust_known_hosts);
+        assert_eq!(def.mcp.default_policy, McpDefaultPolicy::Ask);
+        assert!(!def.mcp.allow_adhoc_connect);
+        assert!(def.mcp.require_approval_for_high_risk);
+        assert!(def.mcp.redact_output_secrets);
+        assert_eq!(def.mcp.audit_retention_days, 7);
         assert!(!def.auto_accept_unknown_host_key);
         assert!(!def.right_click_paste);
         assert!(def.copy_on_select);

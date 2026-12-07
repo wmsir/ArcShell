@@ -248,6 +248,7 @@ impl McpServerController {
             };
             (format!("http://{display}:{}/mcp", settings.port), settings.port)
         });
+        let chain = self.engine.verify_audit_chain().await;
         McpServerStatus {
             enabled: settings.enabled,
             running,
@@ -258,6 +259,12 @@ impl McpServerController {
             allow_exec: settings.allow_exec,
             allow_sftp_write: settings.allow_sftp_write,
             auto_trust_known_hosts: settings.auto_trust_known_hosts,
+            default_policy: settings.default_policy,
+            allow_adhoc_connect: settings.allow_adhoc_connect,
+            require_approval_for_high_risk: settings.require_approval_for_high_risk,
+            redact_output_secrets: settings.redact_output_secrets,
+            audit_chain_valid: chain.valid,
+            audit_count: chain.count,
             tool_count: McpEngine::tool_definitions().len(),
             last_error,
         }

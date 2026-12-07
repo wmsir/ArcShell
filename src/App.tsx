@@ -43,6 +43,9 @@ const ChmodModal = lazy(() =>
 const HostKeyModal = lazy(() =>
   import("./components/HostKeyModal").then((m) => ({ default: m.HostKeyModal }))
 );
+const McpApprovalModal = lazy(() =>
+  import("./components/McpApprovalModal").then((m) => ({ default: m.McpApprovalModal }))
+);
 const KeyManagerModal = lazy(() =>
   import("./components/KeyManagerModal").then((m) => ({ default: m.KeyManagerModal }))
 );
@@ -80,6 +83,7 @@ export const App: React.FC = () => {
     pushTransferEvent,
     markPaneClosed,
     enqueueHostKeyPrompt,
+    enqueueMcpApprovalPrompt,
     upsertTunnelUpdate,
     pushMcpAudit,
     updateSettings,
@@ -109,6 +113,7 @@ export const App: React.FC = () => {
     editorState,
     chmodState,
     hostKeyPrompt,
+    mcpApprovalPrompt,
   } = useAppStore();
 
   const ohosInfo = useMemo(() => getOhosPlatformInfo(), []);
@@ -413,6 +418,11 @@ export const App: React.FC = () => {
       })
     );
     register(
+      bridge.subscribeMcpApprovalPrompt((evt) => {
+        enqueueMcpApprovalPrompt(evt);
+      })
+    );
+    register(
       bridge.subscribeTunnelUpdate((info) => {
         upsertTunnelUpdate(info);
       })
@@ -446,6 +456,7 @@ export const App: React.FC = () => {
     markPaneClosed,
     pushTransferEvent,
     enqueueHostKeyPrompt,
+    enqueueMcpApprovalPrompt,
     upsertTunnelUpdate,
     pushMcpAudit,
     refreshHostsFromBackend,
@@ -685,6 +696,7 @@ export const App: React.FC = () => {
           {editorState && <FileEditorModal />}
           {chmodState && <ChmodModal />}
           {hostKeyPrompt && <HostKeyModal />}
+          {mcpApprovalPrompt && <McpApprovalModal />}
         </Suspense>
         <Toaster
           position="bottom-right"
@@ -816,6 +828,7 @@ export const App: React.FC = () => {
         {editorState && <FileEditorModal />}
         {chmodState && <ChmodModal />}
         {hostKeyPrompt && <HostKeyModal />}
+        {mcpApprovalPrompt && <McpApprovalModal />}
         <PrivacyConsentModal />
       </Suspense>
       <Toaster

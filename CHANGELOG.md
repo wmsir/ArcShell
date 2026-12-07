@@ -8,6 +8,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- **AI / MCP 阶段 0 安全底座与商业化架构**：
+  - 新增可插拔策略评估边界 `McpPolicyEvaluator` Trait 与免费默认引擎 `DefaultMcpPolicyEngine`（`crates/arcshell-core/src/mcp_policy.rs`），预留可选私有 `pro-policy` 扩展点；同步沉淀完整商业化与路线图 RFC（`docs/MCP_COMMERCIALIZATION.md`）。
+  - 执行/写操作默认切换为「每次人工审批（`defaultPolicy = "ask"`）」，支持按主机细粒度策略（继承默认 / 每次询问 / 仅只读 / 允许非高危 / 禁止访问），默认禁止 AI 临时裸连未保存主机（`allowAdhocConnect = false`），`prod`/生产标签主机变更始终强制人工确认。
+  - 内置 Shell 复合命令拆分解析器（`;`/`&&`/`||`/`|`、`sudo`/`bash -c`/`eval` 展开与 `base64 | sh`/`curl | bash`/SQL `DROP`/`rm -rf`/`iptables -F` 四级风险分级）与桌面/鸿蒙交互式审批弹窗 `McpApprovalModal`（支持 120s 超时自动拒绝与 4 档批准范围：仅本次 / 本次会话 / 本主机 30 分钟 / 记住同类规则）。
+  - 返回给大模型的命令/文件输出默认自动脱敏云厂商 AK/SK、JWT、数据库连接串、PEM 私钥与 Bearer Token；MCP 审计升级为持久化追加落盘的 SHA-256 哈希链 `mcp_audit.jsonl`（记录 `clientInfo`、目标主机、风险等级、判定与审批范围），支持链完整性校验与 CSV 导出。
+  - 「设置 → AI / MCP 接口」新增安全护栏面板、按主机授权矩阵、已记住规则撤销与 Trae / 通义灵码 / CodeBuddy / Cline / Cursor / Claude Desktop 一键接入配置预设。
 - **商业化与合规基线**：重写面向终端/运维软件的 Open-Core + 云/企业服务授权文档（`COMMERCIAL-LICENSE.md`、`EULA.md`、`EULA.txt`、`CLA.md`、`CONTRIBUTING.md`、`SECURITY.md`）、自动生成第三方开源声明 `THIRD-PARTY-NOTICES.md` 与 `deny.toml` 许可证门禁，新增 `docs/ENTERPRISE_DEPLOYMENT.md` 企业内网与信创部署指南及 GitHub Issue/Dependabot 模板。
 - **本地滚动诊断日志与崩溃捕获**：新增 `arcshell-core::diagnostics` 模块（2 MiB 自动轮转 `arcshell.log`、接入全局 `log` 后端、内置敏感凭据自动脱敏与全局 `panic` 崩溃报告落盘，并将 release 剖面调整为 `panic = "unwind"`），提供桌面与鸿蒙一键导出脱敏诊断包与打开日志目录。
 - **关于页、国内优先更新检查与首次启动隐私弹窗**：新增「关于与诊断」弹窗（展示版本、运行模式、授权说明、国内镜像 `fwpt.cn` + GitHub Releases 双源 `stable`/`beta` 更新检测及脱敏诊断导出）与首次启动隐私协议/用户协议同意弹窗。

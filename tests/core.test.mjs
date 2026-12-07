@@ -25,6 +25,7 @@ async function loadTsModule(relPath) {
 const updater = await loadTsModule("src/lib/updater.ts");
 const fmt = await loadTsModule("src/lib/format.ts");
 const hl = await loadTsModule("src/lib/highlightEngine.ts");
+const mcpPresets = await loadTsModule("src/lib/mcpPresets.ts");
 
 test("updater: semver parsing and comparison", () => {
   assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
@@ -144,4 +145,28 @@ test("highlightEngine: validates regex and rejects empty or broken patterns", ()
   assert.equal(hl.validateHighlightPattern("   ", false) !== null, true);
   assert.equal(hl.validateHighlightPattern("[unclosed", true) !== null, true);
   assert.equal(Array.isArray(hl.DEFAULT_HIGHLIGHT_RULES) && hl.DEFAULT_HIGHLIGHT_RULES.length >= 5, true);
+});
+
+test("mcpPresets: generates valid JSON configs for domestic and international clients", () => {
+  assert.equal(mcpPresets.MCP_CLIENT_PRESETS.length >= 6, true);
+  const httpCfg = JSON.parse(
+    mcpPresets.buildMcpClientConfigSnippet("trae", "http", "http://127.0.0.1:17890/mcp", "tok-123")
+  );
+  assert.equal(httpCfg.mcpServers.arcshell.url, "http://127.0.0.1:17890/mcp");
+  assert.equal(httpCfg.mcpServers.arcshell.headers.Authorization, "Bearer tok-123");
+
+  const clineCfg = JSON.parse(
+    mcpPresets.buildMcpClientConfigSnippet("cline", "http", "http://127.0.0.1:17890/mcp", "tok-123")
+  );
+  assert.equal(clineCfg.mcpServers.arcshell.type, "streamableHttp");
+
+  const stdioCfg = JSON.parse(
+    mcpPresets.buildMcpClientConfigSnippet(
+      "claude-desktop",
+      "stdio",
+      "http://127.0.0.1:17890/mcp",
+      "tok-123"
+    )
+  );
+  assert.equal(stdioCfg.mcpServers.arcshell.command, "arcshell-mcp");
 });

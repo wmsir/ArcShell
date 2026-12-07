@@ -15,6 +15,7 @@ import type {
   KnownHostRecord,
   LocalFsEntry,
   LocalRootItem,
+  McpApprovalPromptEvent,
   McpAuditEntry,
   McpServerStatus,
   PaneNode,
@@ -232,6 +233,8 @@ interface AppState {
   chmodState: ChmodState | null;
   hostKeyPrompt: HostKeyPromptEvent | null;
   hostKeyQueue: HostKeyPromptEvent[];
+  mcpApprovalPrompt: McpApprovalPromptEvent | null;
+  mcpApprovalQueue: McpApprovalPromptEvent[];
   snippetModalOpen: boolean;
   editingSnippet: Snippet | null;
   snippetVarPrompt: { snippet: Snippet; scope: "pane" | "tab" | "all" } | null;
@@ -333,6 +336,7 @@ interface AppState {
   pushMcpAudit: (entry: McpAuditEntry) => void;
   clearMcpAuditLogs: () => Promise<void>;
   regenerateMcpToken: () => Promise<void>;
+  removeMcpApprovedPattern: (patternId: string) => Promise<void>;
   openSettingsTab: (tab: "general" | "highlight" | "security" | "backup" | "mcp") => void;
 
   // Modal controls
@@ -348,6 +352,8 @@ interface AppState {
   setHostKeyPrompt: (evt: HostKeyPromptEvent | null) => void;
   enqueueHostKeyPrompt: (evt: HostKeyPromptEvent) => void;
   shiftHostKeyPrompt: (promptId?: string) => void;
+  enqueueMcpApprovalPrompt: (evt: McpApprovalPromptEvent) => void;
+  shiftMcpApprovalPrompt: (promptId?: string) => void;
   openSnippetModal: (snippet?: Snippet | null) => void;
   closeSnippetModal: () => void;
   setSnippetVarPrompt: (v: { snippet: Snippet; scope: "pane" | "tab" | "all" } | null) => void;
@@ -428,6 +434,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   chmodState: null,
   hostKeyPrompt: null,
   hostKeyQueue: [],
+  mcpApprovalPrompt: null,
+  mcpApprovalQueue: [],
   snippetModalOpen: false,
   editingSnippet: null,
   snippetVarPrompt: null,
@@ -1889,6 +1897,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     toast.success("已重新生成 MCP Bearer Token");
   },
 
+  removeMcpApprovedPattern: async (patternId) => {
+    const saved = await bridge.mcpRemoveApprovedPattern(patternId);
+    set((s) => ({
+      settings: {
+        ...s.settings,
+        ...saved,
+        mcp: {
+          ...DEFAULT_WEB_MCP_SETTINGS,
+          ...(saved.mcp ?? {}),
+        },
+      },
+    }));
+    toast.success("已撤销该自动批准规则");
+  },
+
   openSettingsTab: (tab) => set({ settingsInitialTab: tab, settingsOpen: true }),
 
   openHostModal: (host = null) => set({ hostModalOpen: true, editingHost: host }),
@@ -1922,6 +1945,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? s.hostKeyQueue.filter((q) => q.promptId !== promptId)
         : s.hostKeyQueue.slice(1);
       return { hostKeyQueue: next, hostKeyPrompt: next[0] ?? null };
+    }),
+  enqueueMcpApprovalPrompt: (evt) =>
+    set((s) => {
+      if (s.mcpApprovalQueue.some((q) => q.promptId === evt.promptId)) {
+        return s;
+      }
+      const next = [...s.mcpApprovalQueue, evt];
+      return { mcpApprovalQueue: next, mcpApprovalPrompt: next[0] ?? null };
+    }),
+  shiftMcpApprovalPrompt: (promptId) =>
+    set((s) => {
+      const next = promptId
+        ? s.mcpApprovalQueue.filter((q) => q.promptId !== promptId)
+        : s.mcpApprovalQueue.slice(1);
+      return { mcpApprovalQueue: next, mcpApprovalPrompt: next[0] ?? null };
     }),
   openSnippetModal: (snippet = null) =>
     set({ snippetModalOpen: true, editingSnippet: snippet }),

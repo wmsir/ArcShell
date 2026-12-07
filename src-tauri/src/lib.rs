@@ -3,13 +3,14 @@ mod local_shell;
 use arcshell_core::diagnostics::{
     self, build_diagnostics_report, logs_dir_for, DiagnosticsSummary,
 };
-use arcshell_core::mcp::{McpAuditCallback, McpEngine};
+use arcshell_core::mcp::{McpApprovalCallback, McpAuditCallback, McpEngine};
 use arcshell_core::mcp_http::McpServerController;
 use arcshell_core::models::{
     ActiveSessionSummary, AppMeta, AppSettings, ConfigBundleExportOptions, ConfigBundleImportResult,
     ConnectResult, CreateTunnelRequest, ExecResult, GenerateKeyRequest, HostInput, HostPublicView,
-    KnownHostRecord, LocalFsEntry, LocalRootItem, McpAuditEntry, McpServerStatus,
-    QuickConnectRequest, ServerMetrics, SftpEntry, Snippet, SshKeyInfo, TunnelInfo,
+    KnownHostRecord, LocalFsEntry, LocalRootItem, McpApprovalScope, McpAuditChainStatus,
+    McpAuditEntry, McpServerStatus, QuickConnectRequest, ServerMetrics, SftpEntry, Snippet,
+    SshKeyInfo, TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
@@ -834,6 +835,45 @@ async fn mcp_clear_audit_log(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn mcp_resolve_approval(
+    state: State<'_, AppState>,
+    prompt_id: String,
+    scope: McpApprovalScope,
+) -> Result<bool, String> {
+    Ok(state.mcp.engine.resolve_approval(&prompt_id, scope).await)
+}
+
+#[tauri::command]
+async fn mcp_verify_audit_chain(
+    state: State<'_, AppState>,
+) -> Result<McpAuditChainStatus, String> {
+    Ok(state.mcp.engine.verify_audit_chain().await)
+}
+
+#[tauri::command]
+async fn mcp_export_audit_csv(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(state.mcp.engine.export_audit_csv().await)
+}
+
+#[tauri::command]
+async fn mcp_remove_approved_pattern(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pattern_id: String,
+) -> Result<AppSettings, String> {
+    let mut settings = state.core.storage.get_settings().await;
+    settings.mcp.approved_patterns.retain(|p| p.id != pattern_id);
+    let saved = state
+        .core
+        .storage
+        .save_settings(settings)
+        .await
+        .map_err(map_err)?;
+    let _ = app.emit("settings-updated", ());
+    Ok(saved)
+}
+
+#[tauri::command]
 async fn mcp_list_tools() -> Result<Vec<serde_json::Value>, String> {
     Ok(McpEngine::tool_definitions())
 }
@@ -1110,12 +1150,19 @@ pub fn run() {
             let mcp_audit: McpAuditCallback = Arc::new(move |entry| {
                 let _ = app_audit.emit("mcp-audit", entry);
             });
-            let mcp_engine = Arc::new(McpEngine::new(
-                core.clone(),
-                Some(make_host_key_cb(app.handle().clone())),
-                Some(mcp_progress),
-                Some(mcp_audit),
-            ));
+            let app_approve = app.handle().clone();
+            let mcp_approve: McpApprovalCallback = Arc::new(move |evt| {
+                let _ = app_approve.emit("mcp-approval-prompt", evt);
+            });
+            let mcp_engine = Arc::new(
+                McpEngine::new(
+                    core.clone(),
+                    Some(make_host_key_cb(app.handle().clone())),
+                    Some(mcp_progress),
+                    Some(mcp_audit),
+                )
+                .with_approval_callback(Some(mcp_approve)),
+            );
             let mcp = Arc::new(McpServerController::new(mcp_engine));
             let mcp_boot = mcp.clone();
             let core_boot = core.clone();
@@ -1193,6 +1240,10 @@ pub fn run() {
             mcp_regenerate_token,
             mcp_get_audit_log,
             mcp_clear_audit_log,
+            mcp_resolve_approval,
+            mcp_verify_audit_chain,
+            mcp_export_audit_csv,
+            mcp_remove_approved_pattern,
             mcp_list_tools,
             mcp_test_ping,
             get_data_dir,

@@ -1,11 +1,11 @@
 use crate::diagnostics::{
     self, build_diagnostics_report, logs_dir_for, DiagnosticsSummary,
 };
-use crate::mcp::{McpAuditCallback, McpEngine};
+use crate::mcp::{McpApprovalCallback, McpAuditCallback, McpEngine};
 use crate::mcp_http::McpServerController;
 use crate::models::{
     AppMeta, AppSettings, ConfigBundleExportOptions, CreateTunnelRequest, GenerateKeyRequest,
-    HostInput, QuickConnectRequest, Snippet,
+    HostInput, McpApprovalScope, QuickConnectRequest, Snippet,
 };
 use crate::sftp::ProgressCallback;
 use crate::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
@@ -254,13 +254,20 @@ impl BridgeRuntime {
         let mcp_audit: McpAuditCallback = Arc::new(move |entry| {
             push_control_to_clients(&c_audit, None, "mcp-audit", json!(entry));
         });
+        let c_approve = clients.clone();
+        let mcp_approve: McpApprovalCallback = Arc::new(move |evt| {
+            push_control_to_clients(&c_approve, None, "mcp-approval-prompt", json!(evt));
+        });
 
-        let mcp_engine = Arc::new(McpEngine::new(
-            core.clone(),
-            Some(mcp_hk),
-            Some(mcp_tx),
-            Some(mcp_audit),
-        ));
+        let mcp_engine = Arc::new(
+            McpEngine::new(
+                core.clone(),
+                Some(mcp_hk),
+                Some(mcp_tx),
+                Some(mcp_audit),
+            )
+            .with_approval_callback(Some(mcp_approve)),
+        );
         let mcp = Arc::new(McpServerController::new(mcp_engine));
 
         let mcp_boot = mcp.clone();
@@ -1094,6 +1101,29 @@ async fn dispatch_command(
         "mcp_clear_audit_log" => {
             mcp.engine.clear_audit_log().await;
             Ok(Value::Null)
+        }
+        "mcp_resolve_approval" => {
+            let prompt_id = args["promptId"].as_str().unwrap_or("");
+            let scope: McpApprovalScope = args
+                .get("scope")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or(McpApprovalScope::Deny);
+            let ok = mcp.engine.resolve_approval(prompt_id, scope).await;
+            Ok(json!(ok))
+        }
+        "mcp_verify_audit_chain" => Ok(json!(mcp.engine.verify_audit_chain().await)),
+        "mcp_export_audit_csv" => Ok(json!(mcp.engine.export_audit_csv().await)),
+        "mcp_remove_approved_pattern" => {
+            let pattern_id = args["patternId"].as_str().unwrap_or("");
+            let mut settings = core.storage.get_settings().await;
+            settings.mcp.approved_patterns.retain(|p| p.id != pattern_id);
+            let saved = core
+                .storage
+                .save_settings(settings)
+                .await
+                .map_err(|e| e.to_string())?;
+            push_control_to_clients(&clients, None, "settings-updated", Value::Null);
+            Ok(json!(saved))
         }
         "mcp_regenerate_token" => {
             let saved = core

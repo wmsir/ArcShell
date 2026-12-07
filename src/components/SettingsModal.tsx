@@ -27,9 +27,21 @@ import { toast } from "sonner";
 import { bridge, DEFAULT_WEB_MCP_SETTINGS, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { formatDateShort } from "../lib/format";
 import { DEFAULT_HIGHLIGHT_RULES, validateHighlightPattern } from "../lib/highlightEngine";
+import {
+  buildMcpClientConfigSnippet,
+  MCP_CLIENT_PRESETS,
+  type McpClientPresetId,
+} from "../lib/mcpPresets";
 import { TERMINAL_THEMES, UI_THEMES } from "../lib/themes";
 import { useAppStore } from "../store/useAppStore";
-import type { HighlightRule, McpSettings, TerminalThemeId, UiThemeId } from "../types";
+import type {
+  HighlightRule,
+  McpDefaultPolicy,
+  McpHostAccessMode,
+  McpSettings,
+  TerminalThemeId,
+  UiThemeId,
+} from "../types";
 
 type SettingsTabId = "general" | "highlight" | "security" | "backup" | "mcp";
 
@@ -55,6 +67,7 @@ export const SettingsModal: React.FC = () => {
     refreshMcpState,
     clearMcpAuditLogs,
     regenerateMcpToken,
+    removeMcpApprovedPattern,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
@@ -66,6 +79,7 @@ export const SettingsModal: React.FC = () => {
 
   const [showToken, setShowToken] = useState(false);
   const [clientMode, setClientMode] = useState<"http" | "stdio">("http");
+  const [clientPreset, setClientPreset] = useState<McpClientPresetId>("cursor");
   const [toolsList, setToolsList] = useState<Array<{ name: string; description: string }>>([]);
   const [portDraft, setPortDraft] = useState("17890");
   const [pinging, setPinging] = useState(false);
@@ -207,33 +221,44 @@ export const SettingsModal: React.FC = () => {
     mcpStatus?.url || `http://${mcpCfg.bindHost || "127.0.0.1"}:${mcpCfg.port || 17890}/mcp`;
   const effectiveToken = mcpStatus?.authToken || mcpCfg.authToken || "<your-token>";
 
-  const httpSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        arcshell: {
-          url: effectiveUrl,
-          headers: {
-            Authorization: `Bearer ${effectiveToken}`,
-          },
-        },
-      },
-    },
-    null,
-    2
+  const activePresetMeta =
+    MCP_CLIENT_PRESETS.find((p) => p.id === clientPreset) ?? MCP_CLIENT_PRESETS[0];
+  const clientConfigSnippet = buildMcpClientConfigSnippet(
+    clientPreset,
+    clientMode,
+    effectiveUrl,
+    effectiveToken
   );
 
-  const stdioSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        arcshell: {
-          command: "arcshell-mcp",
-          args: [],
-        },
-      },
-    },
-    null,
-    2
-  );
+  const hostPolicies = mcpCfg.hostPolicies ?? {};
+  const approvedPatterns = mcpCfg.approvedPatterns ?? [];
+  const defaultPolicy: McpDefaultPolicy = mcpCfg.defaultPolicy ?? "ask";
+  const allowAdhocConnect = Boolean(mcpCfg.allowAdhocConnect);
+  const requireApprovalForHighRisk = mcpCfg.requireApprovalForHighRisk !== false;
+  const redactOutputSecrets = mcpCfg.redactOutputSecrets !== false;
+
+  const handleHostPolicyChange = async (hostId: string, mode: McpHostAccessMode) => {
+    const next = { ...hostPolicies };
+    if (mode === "inherit") {
+      delete next[hostId];
+    } else {
+      next[hostId] = mode;
+    }
+    await updateMcp({ hostPolicies: next });
+  };
+
+  const handleExportAuditCsv = async () => {
+    try {
+      const csv = await bridge.mcpExportAuditCsv();
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const saved = await bridge.saveTextWithPicker(`arcshell-mcp-audit-${stamp}.csv`, csv, [
+        { name: "CSV Audit Log", extensions: ["csv"] },
+      ]);
+      if (saved) toast.success(`已导出 MCP 哈希链审计日志 → ${saved}`);
+    } catch (err) {
+      toast.error(`导出审计日志失败：${String(err)}`);
+    }
+  };
 
   return (
     <div
@@ -1229,44 +1254,205 @@ export const SettingsModal: React.FC = () => {
                 </div>
               </div>
 
-              {/* Permission Guards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)] p-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={mcpCfg.allowExec}
-                    onChange={(e) => void updateMcp({ allowExec: e.target.checked })}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>允许 AI 执行命令与脚本</span>
-                </label>
-                <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)] p-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={mcpCfg.allowSftpWrite}
-                    onChange={(e) => void updateMcp({ allowSftpWrite: e.target.checked })}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>允许 AI 上传与修改远程文件</span>
-                </label>
-                <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)] p-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={mcpCfg.autoTrustKnownHosts}
-                    onChange={(e) => void updateMcp({ autoTrustKnownHosts: e.target.checked })}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>无头模式自动信任新指纹</span>
-                </label>
+              {/* Security Guardrails & Default Policy (Stage 0) */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
+                    <span>AI 操作安全护栏与审批策略（默认执行/写操作需人工确认）</span>
+                  </div>
+                  <select
+                    value={defaultPolicy}
+                    onChange={(e) =>
+                      void updateMcp({ defaultPolicy: e.target.value as McpDefaultPolicy })
+                    }
+                    className="h-7 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[11px] text-[var(--text-primary)] outline-none"
+                    title="未单独配置策略的主机默认执行与写入模式"
+                  >
+                    <option value="ask">默认：执行/写操作每次询问（推荐）</option>
+                    <option value="readonly">默认：全局只读（禁止执行与写入）</option>
+                    <option value="allow">默认：允许非高危操作（高危/prod 仍询问）</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)] p-1.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mcpCfg.allowExec}
+                      onChange={(e) => void updateMcp({ allowExec: e.target.checked })}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>允许 AI 执行命令与脚本（受审批策略约束）</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)] p-1.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mcpCfg.allowSftpWrite}
+                      onChange={(e) => void updateMcp({ allowSftpWrite: e.target.checked })}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>允许 AI 上传与修改远程文件（受审批策略约束）</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)] p-1.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={requireApprovalForHighRisk}
+                      onChange={(e) =>
+                        void updateMcp({ requireApprovalForHighRisk: e.target.checked })
+                      }
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>高危命令与 prod 生产主机强制人工审批</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)] p-1.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={redactOutputSecrets}
+                      onChange={(e) => void updateMcp({ redactOutputSecrets: e.target.checked })}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>返回给 AI 的命令/文件输出自动脱敏凭据</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)] p-1.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowAdhocConnect}
+                      onChange={(e) => void updateMcp({ allowAdhocConnect: e.target.checked })}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>允许 AI 临时直连未保存主机（默认关闭更安全）</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)] p-1.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mcpCfg.autoTrustKnownHosts}
+                      onChange={(e) => void updateMcp({ autoTrustKnownHosts: e.target.checked })}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>无头模式自动信任新指纹（仅首次）</span>
+                  </label>
+                </div>
+
+                {/* Per-Host Access Policy Matrix */}
+                {hosts.length > 0 && (
+                  <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-[var(--text-primary)]">
+                        按主机细粒度授权（{hosts.length} 台已保存主机）
+                      </span>
+                      <span className="text-[10.5px] text-[var(--text-muted)]">
+                        含 prod/生产 标签的主机变更始终强制询问
+                      </span>
+                    </div>
+                    <div className="max-h-[135px] overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                      {hosts.map((h) => {
+                        const mode: McpHostAccessMode = hostPolicies[h.id] ?? "inherit";
+                        return (
+                          <div
+                            key={h.id}
+                            className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0 flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: h.colorTag }}
+                              />
+                              <span className="font-medium text-[var(--text-primary)] truncate">
+                                {h.name}
+                              </span>
+                              <span className="font-mono-code text-[10px] text-[var(--text-muted)] truncate">
+                                {h.username}@{h.host}
+                              </span>
+                              {h.group && (
+                                <span className="px-1 rounded bg-[var(--bg-elevated)] text-[9.5px] text-[var(--text-secondary)] shrink-0">
+                                  {h.group}
+                                </span>
+                              )}
+                            </div>
+                            <select
+                              value={mode}
+                              onChange={(e) =>
+                                void handleHostPolicyChange(
+                                  h.id,
+                                  e.target.value as McpHostAccessMode
+                                )
+                              }
+                              className="h-6 px-1.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px] text-[var(--text-primary)] outline-none shrink-0"
+                            >
+                              <option value="inherit">继承默认</option>
+                              <option value="ask">每次询问</option>
+                              <option value="readonly">仅只读</option>
+                              <option value="allow">允许非高危</option>
+                              <option value="deny">禁止访问</option>
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Remembered Safe Approval Patterns */}
+                {approvedPatterns.length > 0 && (
+                  <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
+                    <div className="text-[11px] font-medium text-[var(--text-primary)]">
+                      已记住的自动批准规则（{approvedPatterns.length}）
+                    </div>
+                    <div className="max-h-[95px] overflow-y-auto space-y-1">
+                      {approvedPatterns.map((p) => {
+                        const targetHost = p.hostId
+                          ? hosts.find((h) => h.id === p.hostId)?.name || p.hostId
+                          : "全部非生产主机";
+                        return (
+                          <div
+                            key={p.id}
+                            className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[10.5px] font-mono-code"
+                          >
+                            <span className="truncate text-[var(--text-primary)]">
+                              <span className="text-[var(--accent)]">{p.tool}</span> ·{" "}
+                              {p.commandPrefix}{" "}
+                              <span className="text-[var(--text-muted)]">({targetHost})</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void removeMcpApprovedPattern(p.id)}
+                              className="p-0.5 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer shrink-0"
+                              title="撤销该规则"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* One-click Client JSON Config */}
               <div className="rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-void)] overflow-hidden">
-                <div className="px-3 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[11px]">
+                <div className="px-3 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span className="font-medium text-[var(--text-primary)]">一键复制大模型接入配置</span>
-                    <div className="flex items-center gap-0.5 ml-2 p-0.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)]">
+                    <span className="font-medium text-[var(--text-primary)]">一键接入配置</span>
+                    <select
+                      value={clientPreset}
+                      onChange={(e) => {
+                        const nextId = e.target.value as McpClientPresetId;
+                        setClientPreset(nextId);
+                        const meta = MCP_CLIENT_PRESETS.find((x) => x.id === nextId);
+                        if (meta) setClientMode(meta.recommendedTransport);
+                      }}
+                      className="h-6 px-1.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px] text-[var(--text-primary)] outline-none"
+                    >
+                      {MCP_CLIENT_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-0.5 p-0.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)]">
                       <button
                         type="button"
                         onClick={() => setClientMode("http")}
@@ -1294,8 +1480,8 @@ export const SettingsModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      void bridge.copyText(clientMode === "http" ? httpSnippet : stdioSnippet);
-                      toast.success("已复制 MCP 客户端 JSON 配置");
+                      void bridge.copyText(clientConfigSnippet);
+                      toast.success(`已复制 ${activePresetMeta.label} MCP 配置`);
                     }}
                     className="h-6 px-2 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-medium flex items-center gap-1 cursor-pointer"
                   >
@@ -1303,18 +1489,21 @@ export const SettingsModal: React.FC = () => {
                     <span>复制 JSON</span>
                   </button>
                 </div>
+                <div className="px-3 pt-1.5 text-[10px] text-[var(--text-muted)]">
+                  目标位置：{activePresetMeta.configHint}
+                </div>
                 <pre className="p-2.5 text-[10.5px] font-mono-code text-[var(--text-primary)] overflow-x-auto leading-relaxed">
-                  {clientMode === "http" ? httpSnippet : stdioSnippet}
+                  {clientConfigSnippet}
                 </pre>
               </div>
 
-              {/* Reserved Tools Grid + Live Audit Log */}
+              {/* Reserved Tools Grid + Persistent Hash-Chained Audit Log */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-void)] p-2.5 space-y-1.5">
                   <div className="text-[11px] font-medium text-[var(--text-primary)]">
                     已预留 MCP 工具 ({toolsList.length || 15})
                   </div>
-                  <div className="max-h-[140px] overflow-y-auto space-y-1 pr-1">
+                  <div className="max-h-[160px] overflow-y-auto space-y-1 pr-1">
                     {toolsList.map((t) => (
                       <div key={t.name} className="text-[10.5px] leading-snug">
                         <span className="font-mono-code font-semibold text-[var(--accent)]">
@@ -1327,11 +1516,30 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-void)] p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-[var(--text-primary)]">
-                      MCP 调用审计 ({mcpAuditLogs.length})
-                    </span>
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between gap-1 text-[11px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-medium text-[var(--text-primary)] truncate">
+                        防篡改审计 ({mcpAuditLogs.length})
+                      </span>
+                      <span
+                        className={`px-1 py-0.2 rounded text-[9.5px] font-mono-code shrink-0 ${
+                          mcpStatus?.auditChainValid === false
+                            ? "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)]"
+                            : "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+                        }`}
+                        title="mcp_audit.jsonl SHA-256 哈希链完整性校验"
+                      >
+                        {mcpStatus?.auditChainValid === false ? "链异常" : "SHA-256完好"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleExportAuditCsv()}
+                        className="text-[var(--accent)] hover:underline cursor-pointer"
+                      >
+                        导出CSV
+                      </button>
                       <button
                         type="button"
                         onClick={() => void refreshMcpState()}
@@ -1348,10 +1556,10 @@ export const SettingsModal: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                  <div className="max-h-[140px] overflow-y-auto space-y-1 font-mono-code text-[10px]">
+                  <div className="max-h-[160px] overflow-y-auto space-y-1 font-mono-code text-[10px]">
                     {mcpAuditLogs.length === 0 ? (
                       <div className="py-6 text-center text-[var(--text-muted)]">
-                        暂无外部 AI 工具调用记录
+                        暂无外部 AI 工具调用记录（持久化于 mcp_audit.jsonl）
                       </div>
                     ) : (
                       [...mcpAuditLogs].reverse().map((a) => (
@@ -1359,10 +1567,27 @@ export const SettingsModal: React.FC = () => {
                           key={a.id}
                           className="p-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-0.5"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-[var(--accent)]">{a.tool}</span>
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="font-semibold text-[var(--accent)] truncate">
+                                {a.tool}
+                              </span>
+                              {a.decision && (
+                                <span
+                                  className={`px-1 rounded text-[9px] shrink-0 ${
+                                    a.decision === "denied" || a.decision === "ask_timeout"
+                                      ? "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)]"
+                                      : a.decision === "approved"
+                                      ? "bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]"
+                                      : "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+                                  }`}
+                                >
+                                  {a.decision}
+                                </span>
+                              )}
+                            </div>
                             <span
-                              className={`flex items-center gap-0.5 ${
+                              className={`flex items-center gap-0.5 shrink-0 ${
                                 a.ok ? "text-[var(--sig-emerald)]" : "text-[var(--sig-crimson)]"
                               }`}
                             >
@@ -1370,8 +1595,15 @@ export const SettingsModal: React.FC = () => {
                               {a.ok ? `${a.durationMs}ms` : "ERR"}
                             </span>
                           </div>
+                          {(a.clientName || a.hostLabel) && (
+                            <div className="text-[9.5px] text-[var(--text-muted)] truncate">
+                              {a.clientName || "mcp"} → {a.hostLabel || "local"}
+                            </div>
+                          )}
                           <div className="text-[var(--text-secondary)] truncate">{a.summary}</div>
-                          {a.error && <div className="text-[var(--sig-crimson)] truncate">{a.error}</div>}
+                          {a.error && (
+                            <div className="text-[var(--sig-crimson)] truncate">{a.error}</div>
+                          )}
                         </div>
                       ))
                     )}

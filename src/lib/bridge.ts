@@ -34,6 +34,9 @@ import type {
   KnownHostRecord,
   LocalFsEntry,
   LocalRootItem,
+  McpApprovalPromptEvent,
+  McpApprovalScope,
+  McpAuditChainStatus,
   McpAuditEntry,
   McpServerStatus,
   McpSettings,
@@ -283,6 +286,13 @@ export const DEFAULT_WEB_MCP_SETTINGS: McpSettings = {
   allowExec: true,
   allowSftpWrite: true,
   autoTrustKnownHosts: false,
+  defaultPolicy: "ask",
+  allowAdhocConnect: false,
+  requireApprovalForHighRisk: true,
+  redactOutputSecrets: true,
+  hostPolicies: {},
+  approvedPatterns: [],
+  auditRetentionDays: 7,
 };
 
 const DEFAULT_WEB_SETTINGS: AppSettings = {
@@ -1034,6 +1044,59 @@ export const bridge = {
     webMcpAuditLog.length = 0;
   },
 
+  async mcpResolveApproval(promptId: string, scope: McpApprovalScope): Promise<boolean> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<boolean>("mcp_resolve_approval", { promptId, scope });
+    }
+    return true;
+  },
+
+  async mcpVerifyAuditChain(): Promise<McpAuditChainStatus> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<McpAuditChainStatus>("mcp_verify_audit_chain");
+    }
+    return { valid: true, count: webMcpAuditLog.length, brokenIndex: null };
+  },
+
+  async mcpExportAuditCsv(): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("mcp_export_audit_csv");
+    }
+    const header = "\uFEFFtimestamp_utc,client,host,tool,risk,decision,approval_scope,ok,duration_ms,summary,error,entry_hash";
+    const rows = webMcpAuditLog.map((e) =>
+      [
+        new Date(e.timestampMs).toISOString(),
+        e.clientName || "demo",
+        e.hostLabel || "local",
+        e.tool,
+        e.riskLevel || "low",
+        e.decision || "allow",
+        e.approvalScope || "",
+        String(e.ok),
+        String(e.durationMs),
+        `"${(e.summary || "").replace(/"/g, '""')}"`,
+        `"${(e.error || "").replace(/"/g, '""')}"`,
+        e.entryHash || "",
+      ].join(",")
+    );
+    return [header, ...rows].join("\n") + "\n";
+  },
+
+  async mcpRemoveApprovedPattern(patternId: string): Promise<AppSettings> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<AppSettings>("mcp_remove_approved_pattern", { patternId });
+    }
+    const cur = await this.getSettings();
+    const mcp = cur.mcp ?? DEFAULT_WEB_MCP_SETTINGS;
+    return this.saveSettings({
+      ...cur,
+      mcp: {
+        ...mcp,
+        approvedPatterns: (mcp.approvedPatterns ?? []).filter((p) => p.id !== patternId),
+      },
+    });
+  },
+
   async mcpListTools(): Promise<Array<{ name: string; description: string }>> {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<Array<{ name: string; description: string }>>("mcp_list_tools");
@@ -1600,6 +1663,18 @@ export const bridge = {
     }
     if (isOhosRuntime()) {
       return subscribeOhosEvent("host-key-verify", cb);
+    }
+    return () => {};
+  },
+
+  async subscribeMcpApprovalPrompt(
+    cb: (evt: McpApprovalPromptEvent) => void
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<McpApprovalPromptEvent>("mcp-approval-prompt", (e) => cb(e.payload));
+    }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent<McpApprovalPromptEvent>("mcp-approval-prompt", cb);
     }
     return () => {};
   },

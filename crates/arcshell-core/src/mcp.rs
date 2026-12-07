@@ -1,5 +1,11 @@
+use crate::mcp_policy::{
+    default_policy_evaluator, is_exec_tool, is_sftp_write_tool, redact_mcp_value, McpAuditStore,
+    McpPolicyEvaluator, PolicyContext, PolicyVerdict,
+};
 use crate::models::{
-    AuthType, HostKeyPromptEvent, HostProtocol, HostPublicView, McpAuditEntry, TransferStatus,
+    AuthType, HostKeyPromptEvent, HostProtocol, HostPublicView, McpApprovalPromptEvent,
+    McpApprovalScope, McpApprovedPattern, McpAuditChainStatus, McpAuditEntry, McpPolicyDecision,
+    McpRiskLevel, TransferStatus,
 };
 use crate::sftp::ProgressCallback;
 use crate::ssh::{substitute_snippet_vars, HostKeyPromptCallback};
@@ -7,24 +13,51 @@ use crate::ArcShellCore;
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{oneshot, Mutex, Notify};
 use uuid::Uuid;
 
-const MAX_AUDIT_ENTRIES: usize = 200;
 const MCP_TRANSFER_WAIT_SECS: u64 = 600;
+const MCP_APPROVAL_TIMEOUT_SECS: u64 = 120;
+const HOST_TEMP_GRANT_MS: i64 = 30 * 60 * 1000;
+const MAX_LOCAL_SCRIPT_BYTES: u64 = 2 * 1024 * 1024;
 
 pub type McpAuditCallback = Arc<dyn Fn(McpAuditEntry) + Send + Sync>;
+pub type McpApprovalCallback = Arc<dyn Fn(McpApprovalPromptEvent) + Send + Sync>;
+
+struct AuditRecordMeta {
+    client_name: String,
+    host_id: Option<String>,
+    host_label: String,
+    risk_level: String,
+    decision: String,
+    approval_scope: Option<String>,
+}
+
+struct ResolvedTarget {
+    host_id: Option<String>,
+    host_label: String,
+    host_group: String,
+    host_tags: Vec<String>,
+    session_key: String,
+    is_adhoc_host: bool,
+}
 
 pub struct McpEngine {
     pub core: Arc<ArcShellCore>,
     host_key_cb: Option<HostKeyPromptCallback>,
     progress_cb: Option<ProgressCallback>,
     on_audit: Option<McpAuditCallback>,
-    audit_log: Arc<Mutex<VecDeque<McpAuditEntry>>>,
+    approval_cb: Option<McpApprovalCallback>,
+    policy: Arc<dyn McpPolicyEvaluator>,
+    audit_store: Arc<McpAuditStore>,
+    client_name: Arc<Mutex<String>>,
+    pending_approvals: Arc<Mutex<HashMap<String, oneshot::Sender<McpApprovalScope>>>>,
+    session_grants: Arc<Mutex<HashSet<(String, String)>>>,
+    host_temp_grants: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 impl McpEngine {
@@ -34,21 +67,56 @@ impl McpEngine {
         progress_cb: Option<ProgressCallback>,
         on_audit: Option<McpAuditCallback>,
     ) -> Self {
+        let audit_store = Arc::new(McpAuditStore::open(core.storage.data_dir()));
         Self {
             core,
             host_key_cb,
             progress_cb,
             on_audit,
-            audit_log: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_AUDIT_ENTRIES))),
+            approval_cb: None,
+            policy: default_policy_evaluator(),
+            audit_store,
+            client_name: Arc::new(Mutex::new("unknown-mcp-client".to_string())),
+            pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+            session_grants: Arc::new(Mutex::new(HashSet::new())),
+            host_temp_grants: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
+    pub fn with_approval_callback(mut self, cb: Option<McpApprovalCallback>) -> Self {
+        self.approval_cb = cb;
+        self
+    }
+
+    pub fn with_policy_evaluator(mut self, evaluator: Arc<dyn McpPolicyEvaluator>) -> Self {
+        self.policy = evaluator;
+        self
+    }
+
     pub async fn get_audit_log(&self) -> Vec<McpAuditEntry> {
-        self.audit_log.lock().await.iter().cloned().collect()
+        let retention = self.core.storage.get_settings().await.mcp.audit_retention_days;
+        self.audit_store.recent(retention)
     }
 
     pub async fn clear_audit_log(&self) {
-        self.audit_log.lock().await.clear();
+        self.audit_store.clear();
+    }
+
+    pub async fn verify_audit_chain(&self) -> McpAuditChainStatus {
+        self.audit_store.verify_chain()
+    }
+
+    pub async fn export_audit_csv(&self) -> String {
+        self.audit_store.export_csv()
+    }
+
+    pub async fn resolve_approval(&self, prompt_id: &str, scope: McpApprovalScope) -> bool {
+        let tx = self.pending_approvals.lock().await.remove(prompt_id);
+        if let Some(sender) = tx {
+            sender.send(scope).is_ok()
+        } else {
+            false
+        }
     }
 
     async fn record_audit(
@@ -58,8 +126,9 @@ impl McpEngine {
         ok: bool,
         error: Option<String>,
         started: Instant,
+        meta: AuditRecordMeta,
     ) {
-        let entry = McpAuditEntry {
+        let raw_entry = McpAuditEntry {
             id: Uuid::new_v4().to_string(),
             timestamp_ms: Utc::now().timestamp_millis(),
             tool: tool.to_string(),
@@ -67,16 +136,18 @@ impl McpEngine {
             ok,
             error,
             duration_ms: started.elapsed().as_millis() as u64,
+            client_name: meta.client_name,
+            host_id: meta.host_id,
+            host_label: meta.host_label,
+            risk_level: meta.risk_level,
+            decision: meta.decision,
+            approval_scope: meta.approval_scope,
+            prev_hash: String::new(),
+            entry_hash: String::new(),
         };
-        {
-            let mut q = self.audit_log.lock().await;
-            if q.len() >= MAX_AUDIT_ENTRIES {
-                q.pop_front();
-            }
-            q.push_back(entry.clone());
-        }
+        let persisted = self.audit_store.append(raw_entry);
         if let Some(cb) = &self.on_audit {
-            cb(entry);
+            cb(persisted);
         }
     }
 
@@ -295,6 +366,25 @@ impl McpEngine {
 
         let response = match method {
             "initialize" => {
+                if let Some(ci) = params.get("clientInfo").and_then(|v| v.as_object()) {
+                    let cname = ci
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let cver = ci
+                        .get("version")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let Some(name) = cname {
+                        let full = match cver {
+                            Some(ver) => format!("{name} {ver}"),
+                            None => name.to_string(),
+                        };
+                        *self.client_name.lock().await = full;
+                    }
+                }
                 let res = json!({
                     "protocolVersion": "2024-11-05",
                     "capabilities": {
@@ -322,32 +412,8 @@ impl McpEngine {
                     .unwrap_or_else(|| json!({}));
                 let started = Instant::now();
                 let summary = summarize_tool_args(&name, &args);
-                match self.dispatch_tool(&name, args).await {
-                    Ok(payload) => {
-                        self.record_audit(&name, summary, true, None, started).await;
-                        let text = serde_json::to_string_pretty(&payload)
-                            .unwrap_or_else(|_| payload.to_string());
-                        jsonrpc_ok(
-                            id,
-                            json!({
-                                "content": [{ "type": "text", "text": text }],
-                                "isError": false
-                            }),
-                        )
-                    }
-                    Err(err) => {
-                        let msg = format!("{err:#}");
-                        self.record_audit(&name, summary, false, Some(msg.clone()), started)
-                            .await;
-                        jsonrpc_ok(
-                            id,
-                            json!({
-                                "content": [{ "type": "text", "text": format!("Error: {msg}") }],
-                                "isError": true
-                            }),
-                        )
-                    }
-                }
+                self.handle_tool_call(id.clone(), &name, args, summary, started)
+                    .await
             }
             "resources/list" => jsonrpc_ok(
                 id,
@@ -397,6 +463,574 @@ impl McpEngine {
             None
         } else {
             Some(response)
+        }
+    }
+
+    async fn resolve_target_for_policy(&self, tool: &str, args: &Value) -> ResolvedTarget {
+        if let Some(sid) = opt_str(args, "session_id") {
+            if let Some(meta) = self.core.ssh.get_session_export_meta(&sid).await {
+                let hosts = self.core.storage.list_hosts().await;
+                let matched = meta
+                    .source_host_id
+                    .as_ref()
+                    .and_then(|id| hosts.iter().find(|h| &h.id == id))
+                    .or_else(|| {
+                        hosts.iter().find(|h| {
+                            h.host == meta.host
+                                && h.port == meta.port
+                                && h.username == meta.username
+                        })
+                    });
+                if let Some(h) = matched {
+                    return ResolvedTarget {
+                        host_id: Some(h.id.clone()),
+                        host_label: format!("{} ({}@{}:{})", h.name, h.username, h.host, h.port),
+                        host_group: h.group.clone(),
+                        host_tags: h.tags.clone(),
+                        session_key: sid,
+                        is_adhoc_host: false,
+                    };
+                }
+                return ResolvedTarget {
+                    host_id: meta.source_host_id,
+                    host_label: meta.host_label,
+                    host_group: String::new(),
+                    host_tags: Vec::new(),
+                    session_key: sid,
+                    is_adhoc_host: false,
+                };
+            }
+            return ResolvedTarget {
+                host_id: None,
+                host_label: format!("session:{sid}"),
+                host_group: String::new(),
+                host_tags: Vec::new(),
+                session_key: sid,
+                is_adhoc_host: false,
+            };
+        }
+
+        let hosts = self.core.storage.list_hosts().await;
+        if let Some(h) =
+            opt_str(args, "host_id").and_then(|hid| hosts.iter().find(|h| h.id == hid))
+        {
+            return ResolvedTarget {
+                host_id: Some(h.id.clone()),
+                host_label: format!("{} ({}@{}:{})", h.name, h.username, h.host, h.port),
+                host_group: h.group.clone(),
+                host_tags: h.tags.clone(),
+                session_key: format!("host:{}", h.id),
+                is_adhoc_host: false,
+            };
+        }
+        if let Some(name) = opt_str(args, "host_name") {
+            let needle = name.to_lowercase();
+            if let Some(h) = hosts.iter().find(|h| {
+                h.name.to_lowercase() == needle
+                    || h.host.to_lowercase() == needle
+                    || h.name.to_lowercase().contains(&needle)
+            }) {
+                return ResolvedTarget {
+                    host_id: Some(h.id.clone()),
+                    host_label: format!("{} ({}@{}:{})", h.name, h.username, h.host, h.port),
+                    host_group: h.group.clone(),
+                    host_tags: h.tags.clone(),
+                    session_key: format!("host:{}", h.id),
+                    is_adhoc_host: false,
+                };
+            }
+        }
+
+        if tool == "ssh_connect" {
+            let raw_host = opt_str(args, "host").unwrap_or_else(|| "ad-hoc".into());
+            let user = opt_str(args, "username").unwrap_or_else(|| "unknown".into());
+            return ResolvedTarget {
+                host_id: None,
+                host_label: format!("{user}@{raw_host} (ad-hoc)"),
+                host_group: String::new(),
+                host_tags: Vec::new(),
+                session_key: format!("adhoc:{raw_host}"),
+                is_adhoc_host: true,
+            };
+        }
+
+        ResolvedTarget {
+            host_id: None,
+            host_label: "local".to_string(),
+            host_group: String::new(),
+            host_tags: Vec::new(),
+            session_key: "local".to_string(),
+            is_adhoc_host: false,
+        }
+    }
+
+    async fn extract_command_preview(
+        &self,
+        tool: &str,
+        args: &Value,
+    ) -> Result<(Option<String>, Option<String>, Option<String>, String)> {
+        match tool {
+            "ssh_exec" => {
+                let cmd = opt_str(args, "command");
+                let cwd = opt_str(args, "cwd");
+                let preview = match (&cwd, &cmd) {
+                    (Some(d), Some(c)) => format!("[cwd: {d}]\n{c}"),
+                    (None, Some(c)) => c.clone(),
+                    _ => String::new(),
+                };
+                Ok((cmd, None, None, preview))
+            }
+            "ssh_exec_script" => {
+                let script = if let Some(inline) = opt_str(args, "script") {
+                    Some(inline)
+                } else if let Some(path) = opt_str(args, "local_script_path") {
+                    let meta = tokio::fs::metadata(&path)
+                        .await
+                        .map_err(|e| anyhow!("failed stating local script '{path}': {e}"))?;
+                    if meta.len() > MAX_LOCAL_SCRIPT_BYTES {
+                        return Err(anyhow!(
+                            "local script '{path}' exceeds max allowed size ({} > {MAX_LOCAL_SCRIPT_BYTES} bytes)",
+                            meta.len()
+                        ));
+                    }
+                    let text = tokio::fs::read_to_string(&path)
+                        .await
+                        .map_err(|e| anyhow!("failed reading local script '{path}': {e}"))?;
+                    Some(text)
+                } else {
+                    None
+                };
+                let interp = opt_str(args, "interpreter").unwrap_or_else(|| "bash -s".into());
+                let preview = format!(
+                    "[{interp}]\n{}",
+                    truncate_chars(script.as_deref().unwrap_or(""), 1200)
+                );
+                Ok((script, None, None, preview))
+            }
+            "run_snippet" => {
+                let snippet_id = opt_str(args, "snippet_id");
+                let title = opt_str(args, "title");
+                let snippets = self.core.storage.list_snippets().await;
+                let snippet = if let Some(id) = snippet_id {
+                    snippets.into_iter().find(|s| s.id == id)
+                } else if let Some(t) = title {
+                    let needle = t.to_lowercase();
+                    snippets.into_iter().find(|s| {
+                        s.title.to_lowercase() == needle
+                            || s.title.to_lowercase().contains(&needle)
+                    })
+                } else {
+                    None
+                };
+                if let Some(snip) = snippet {
+                    let vars = parse_string_map(args.get("variables")).unwrap_or_default();
+                    let rendered = substitute_snippet_vars(&snip.command, &vars);
+                    let preview = format!("[snippet: {}]\n{}", snip.title, rendered);
+                    Ok((Some(rendered), None, None, preview))
+                } else {
+                    Ok((None, None, None, "run_snippet".to_string()))
+                }
+            }
+            "sftp_write_file" => {
+                let path = opt_str(args, "remote_path");
+                let bytes = args
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(str::len)
+                    .unwrap_or(0);
+                let preview = format!(
+                    "sftp_write_file {} ({bytes} bytes)",
+                    path.as_deref().unwrap_or("")
+                );
+                Ok((None, Some("write".into()), path, preview))
+            }
+            "sftp_upload" => {
+                let dir = opt_str(args, "remote_dir");
+                let count = args
+                    .get("local_paths")
+                    .and_then(|v| v.as_array())
+                    .map(Vec::len)
+                    .unwrap_or(0);
+                let preview = format!(
+                    "sftp_upload ({count} item(s)) -> {}",
+                    dir.as_deref().unwrap_or("")
+                );
+                Ok((None, Some("upload".into()), dir, preview))
+            }
+            "sftp_manage" => {
+                let act = opt_str(args, "action");
+                let path = opt_str(args, "path");
+                let extra = opt_str(args, "new_path").or_else(|| opt_str(args, "mode"));
+                let preview = match extra {
+                    Some(e) => format!(
+                        "sftp_manage {} {} ({e})",
+                        act.as_deref().unwrap_or(""),
+                        path.as_deref().unwrap_or("")
+                    ),
+                    None => format!(
+                        "sftp_manage {} {}",
+                        act.as_deref().unwrap_or(""),
+                        path.as_deref().unwrap_or("")
+                    ),
+                };
+                Ok((None, act, path, preview))
+            }
+            "ssh_connect" => {
+                let h = opt_str(args, "host").unwrap_or_default();
+                let u = opt_str(args, "username").unwrap_or_default();
+                Ok((None, None, None, format!("ssh_connect {u}@{h}")))
+            }
+            _ => Ok((None, None, None, tool.to_string())),
+        }
+    }
+
+    async fn has_active_temp_grant(
+        &self,
+        session_key: &str,
+        host_id: Option<&str>,
+        tool: &str,
+        verdict: &PolicyVerdict,
+    ) -> Option<McpApprovalScope> {
+        // Production hosts and Critical commands are never auto-approved by temporary grants
+        if verdict.is_prod_host || verdict.risk_level == McpRiskLevel::Critical {
+            return None;
+        }
+        if self
+            .session_grants
+            .lock()
+            .await
+            .contains(&(session_key.to_string(), tool.to_string()))
+        {
+            return Some(McpApprovalScope::Session);
+        }
+        if let (true, Some(hid)) = (verdict.allow_host_30m, host_id) {
+            let now = Utc::now().timestamp_millis();
+            let mut map = self.host_temp_grants.lock().await;
+            if let Some(&exp) = map.get(hid) {
+                if exp > now {
+                    return Some(McpApprovalScope::Host30m);
+                }
+                map.remove(hid);
+            }
+        }
+        None
+    }
+
+    async fn persist_pattern_grant(
+        &self,
+        host_id: Option<String>,
+        tool: &str,
+        command_prefix: &str,
+    ) {
+        let mut settings = self.core.storage.get_settings().await;
+        let already = settings.mcp.approved_patterns.iter().any(|p| {
+            p.host_id == host_id && p.tool == tool && p.command_prefix == command_prefix
+        });
+        if !already {
+            settings.mcp.approved_patterns.push(McpApprovedPattern {
+                id: Uuid::new_v4().to_string(),
+                host_id,
+                tool: tool.to_string(),
+                command_prefix: command_prefix.to_string(),
+                created_at: Utc::now().timestamp(),
+            });
+            let _ = self.core.storage.save_settings(settings).await;
+        }
+    }
+
+    async fn request_user_approval(
+        &self,
+        ctx: &PolicyContext,
+        verdict: &PolicyVerdict,
+        command_preview: String,
+    ) -> Result<McpApprovalScope, (String, &'static str)> {
+        let Some(ref cb) = self.approval_cb else {
+            return Err((
+                format!(
+                    "MCP tool '{}' on '{}' requires interactive user approval in ArcShell UI (switch host policy to 'allow' or approve in ArcShell desktop)",
+                    ctx.tool, ctx.host_label
+                ),
+                "denied",
+            ));
+        };
+
+        let prompt_id = Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel::<McpApprovalScope>();
+        self.pending_approvals
+            .lock()
+            .await
+            .insert(prompt_id.clone(), tx);
+
+        cb(McpApprovalPromptEvent {
+            prompt_id: prompt_id.clone(),
+            client_name: ctx.client_name.clone(),
+            tool: ctx.tool.clone(),
+            host_id: ctx.host_id.clone(),
+            host_label: ctx.host_label.clone(),
+            host_group: ctx.host_group.clone(),
+            host_tags: ctx.host_tags.clone(),
+            risk_level: verdict.risk_level,
+            risk_reasons: verdict.reasons.clone(),
+            command_preview,
+            suggested_pattern: verdict.suggested_pattern.clone(),
+            allow_remember_pattern: verdict.allow_remember_pattern,
+            allow_host_30m: verdict.allow_host_30m,
+            timeout_sec: MCP_APPROVAL_TIMEOUT_SECS,
+            created_at_ms: Utc::now().timestamp_millis(),
+        });
+
+        match tokio::time::timeout(Duration::from_secs(MCP_APPROVAL_TIMEOUT_SECS), rx).await {
+            Ok(Ok(McpApprovalScope::Deny)) => Err((
+                format!(
+                    "MCP tool '{}' on '{}' was rejected by user",
+                    ctx.tool, ctx.host_label
+                ),
+                "denied",
+            )),
+            Ok(Ok(scope)) => Ok(scope),
+            Ok(Err(_)) => {
+                self.pending_approvals.lock().await.remove(&prompt_id);
+                Err((
+                    format!("MCP approval channel closed for '{}'", ctx.tool),
+                    "denied",
+                ))
+            }
+            Err(_) => {
+                self.pending_approvals.lock().await.remove(&prompt_id);
+                Err((
+                    format!(
+                        "MCP approval timed out after {MCP_APPROVAL_TIMEOUT_SECS}s (auto-denied)"
+                    ),
+                    "ask_timeout",
+                ))
+            }
+        }
+    }
+
+    async fn handle_tool_call(
+        &self,
+        id: Option<Value>,
+        name: &str,
+        args: Value,
+        summary: String,
+        started: Instant,
+    ) -> Value {
+        let client_name = self.client_name.lock().await.clone();
+        let target = self.resolve_target_for_policy(name, &args).await;
+        let settings = self.core.storage.get_settings().await;
+
+        let (command_text, sftp_action, sftp_path, command_preview) =
+            match self.extract_command_preview(name, &args).await {
+                Ok(v) => v,
+                Err(err) => {
+                    let msg = format!("{err:#}");
+                    self.record_audit(
+                        name,
+                        summary,
+                        false,
+                        Some(msg.clone()),
+                        started,
+                        AuditRecordMeta {
+                            client_name,
+                            host_id: target.host_id,
+                            host_label: target.host_label,
+                            risk_level: McpRiskLevel::Medium.as_str().to_string(),
+                            decision: "denied".to_string(),
+                            approval_scope: None,
+                        },
+                    )
+                    .await;
+                    return jsonrpc_ok(
+                        id,
+                        json!({
+                            "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                            "isError": true
+                        }),
+                    );
+                }
+            };
+
+        let policy_ctx = PolicyContext {
+            client_name: client_name.clone(),
+            tool: name.to_string(),
+            host_id: target.host_id.clone(),
+            host_label: target.host_label.clone(),
+            host_group: target.host_group.clone(),
+            host_tags: target.host_tags.clone(),
+            is_adhoc_host: target.is_adhoc_host,
+            command_text,
+            sftp_action,
+            sftp_path,
+        };
+        let verdict = self.policy.evaluate(&policy_ctx, &settings.mcp);
+
+        let (decision_label, approval_scope): (String, Option<String>) = match verdict.decision {
+            McpPolicyDecision::Deny => {
+                let msg = verdict
+                    .deny_message
+                    .unwrap_or_else(|| format!("MCP tool '{name}' denied by security policy"));
+                log::warn!(
+                    "MCP policy denied tool={} client={} host={}: {}",
+                    name,
+                    client_name,
+                    target.host_label,
+                    msg
+                );
+                self.record_audit(
+                    name,
+                    summary,
+                    false,
+                    Some(msg.clone()),
+                    started,
+                    AuditRecordMeta {
+                        client_name,
+                        host_id: target.host_id,
+                        host_label: target.host_label,
+                        risk_level: verdict.risk_level.as_str().to_string(),
+                        decision: "denied".to_string(),
+                        approval_scope: None,
+                    },
+                )
+                .await;
+                return jsonrpc_ok(
+                    id,
+                    json!({
+                        "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                        "isError": true
+                    }),
+                );
+            }
+            McpPolicyDecision::Allow => ("allow".to_string(), None),
+            McpPolicyDecision::Ask => {
+                if let Some(grant) = self
+                    .has_active_temp_grant(
+                        &target.session_key,
+                        target.host_id.as_deref(),
+                        name,
+                        &verdict,
+                    )
+                    .await
+                {
+                    ("approved".to_string(), Some(grant.as_str().to_string()))
+                } else {
+                    match self
+                        .request_user_approval(&policy_ctx, &verdict, command_preview)
+                        .await
+                    {
+                        Ok(scope) => {
+                            match scope {
+                                McpApprovalScope::Session => {
+                                    self.session_grants
+                                        .lock()
+                                        .await
+                                        .insert((target.session_key.clone(), name.to_string()));
+                                }
+                                McpApprovalScope::Host30m => {
+                                    if let (true, Some(hid)) =
+                                        (verdict.allow_host_30m, target.host_id.as_ref())
+                                    {
+                                        self.host_temp_grants.lock().await.insert(
+                                            hid.clone(),
+                                            Utc::now().timestamp_millis() + HOST_TEMP_GRANT_MS,
+                                        );
+                                    }
+                                }
+                                McpApprovalScope::CommandPattern => {
+                                    if let (true, Some(pattern)) = (
+                                        verdict.allow_remember_pattern,
+                                        verdict.suggested_pattern.as_deref(),
+                                    ) {
+                                        self.persist_pattern_grant(
+                                            target.host_id.clone(),
+                                            name,
+                                            pattern,
+                                        )
+                                        .await;
+                                    }
+                                }
+                                McpApprovalScope::Once | McpApprovalScope::Deny => {}
+                            }
+                            ("approved".to_string(), Some(scope.as_str().to_string()))
+                        }
+                        Err((msg, dec)) => {
+                            log::warn!(
+                                "MCP approval rejected/timeout tool={} client={} host={}: {}",
+                                name,
+                                client_name,
+                                target.host_label,
+                                msg
+                            );
+                            self.record_audit(
+                                name,
+                                summary,
+                                false,
+                                Some(msg.clone()),
+                                started,
+                                AuditRecordMeta {
+                                    client_name,
+                                    host_id: target.host_id,
+                                    host_label: target.host_label,
+                                    risk_level: verdict.risk_level.as_str().to_string(),
+                                    decision: dec.to_string(),
+                                    approval_scope: Some("deny".to_string()),
+                                },
+                            )
+                            .await;
+                            return jsonrpc_ok(
+                                id,
+                                json!({
+                                    "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                                    "isError": true
+                                }),
+                            );
+                        }
+                    }
+                }
+            }
+        };
+
+        let audit_meta = AuditRecordMeta {
+            client_name,
+            host_id: target.host_id,
+            host_label: target.host_label,
+            risk_level: verdict.risk_level.as_str().to_string(),
+            decision: decision_label,
+            approval_scope,
+        };
+
+        match self.dispatch_tool(name, args).await {
+            Ok(mut payload) => {
+                if settings.mcp.redact_output_secrets
+                    && (is_exec_tool(name)
+                        || is_sftp_write_tool(name)
+                        || matches!(name, "sftp_read_file" | "server_telemetry"))
+                {
+                    redact_mcp_value(&mut payload);
+                }
+                self.record_audit(name, summary, true, None, started, audit_meta)
+                    .await;
+                let text = serde_json::to_string_pretty(&payload)
+                    .unwrap_or_else(|_| payload.to_string());
+                jsonrpc_ok(
+                    id,
+                    json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": false
+                    }),
+                )
+            }
+            Err(err) => {
+                let msg = format!("{err:#}");
+                self.record_audit(name, summary, false, Some(msg.clone()), started, audit_meta)
+                    .await;
+                jsonrpc_ok(
+                    id,
+                    json!({
+                        "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                        "isError": true
+                    }),
+                )
+            }
         }
     }
 
@@ -607,7 +1241,6 @@ impl McpEngine {
                 if !settings.mcp.allow_exec {
                     return Err(anyhow!("MCP script execution is disabled by ArcShell settings (allowExec = false)"));
                 }
-                const MAX_LOCAL_SCRIPT_BYTES: u64 = 2 * 1024 * 1024;
                 let script = if let Some(inline) = opt_str(&args, "script") {
                     inline
                 } else if let Some(path) = opt_str(&args, "local_script_path") {
@@ -1237,6 +1870,134 @@ mod tests {
         assert_eq!(script_res["result"]["isError"], true);
         let script_err = script_res["result"]["content"][0]["text"].as_str().unwrap();
         assert!(script_err.contains("exceeds max allowed size"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn mcp_stage0_approval_flow_client_info_and_disk_audit_chain() {
+        let dir = std::env::temp_dir().join(format!("arcshell_mcp_stage0_{}", Uuid::new_v4()));
+        let core = Arc::new(ArcShellCore::new(dir.clone()).unwrap());
+        let saved_host = core
+            .storage
+            .upsert_host(HostInput {
+                id: None,
+                name: "Dev Web".into(),
+                group: "Dev".into(),
+                host: "10.0.2.10".into(),
+                port: 22,
+                username: "deploy".into(),
+                auth_type: AuthType::Password,
+                password: Some("devpass".into()),
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: Some(vec!["dev".into()]),
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: None,
+                auto_tunnels: Vec::new(),
+            })
+            .await
+            .unwrap();
+
+        // 1. Without UI approval callback (headless), default Ask policy denies ssh_exec
+        let headless = McpEngine::new(core.clone(), None, None, None);
+        let _ = headless
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "cursor", "version": "0.49" } }
+            }))
+            .await;
+
+        let denied = headless
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "ssh_exec",
+                    "arguments": { "host_id": saved_host.id, "command": "uptime" }
+                }
+            }))
+            .await
+            .unwrap();
+        assert_eq!(denied["result"]["isError"], true);
+        assert!(denied["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("interactive user approval"));
+
+        // 2. With UI approval callback rejecting the prompt, error reports user rejection
+        let (prompt_tx, mut prompt_rx) = tokio::sync::mpsc::unbounded_channel();
+        let interactive = Arc::new(
+            McpEngine::new(core.clone(), None, None, None).with_approval_callback(Some(Arc::new(
+                move |evt| {
+                    let _ = prompt_tx.send(evt);
+                },
+            ))),
+        );
+        let _ = interactive
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "claude-desktop", "version": "1.2" } }
+            }))
+            .await;
+
+        let eng_clone = interactive.clone();
+        let host_id = saved_host.id.clone();
+        let call_task = tokio::spawn(async move {
+            eng_clone
+                .handle_jsonrpc(json!({
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "ssh_exec",
+                        "arguments": { "host_id": host_id, "command": "rm -rf /" }
+                    }
+                }))
+                .await
+                .unwrap()
+        });
+
+        let evt = tokio::time::timeout(Duration::from_secs(3), prompt_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(evt.client_name, "claude-desktop 1.2");
+        assert_eq!(evt.risk_level, McpRiskLevel::Critical);
+        assert!(!evt.allow_remember_pattern);
+        assert!(!evt.allow_host_30m);
+        assert!(interactive
+            .resolve_approval(&evt.prompt_id, McpApprovalScope::Deny)
+            .await);
+
+        let rejected = call_task.await.unwrap();
+        assert_eq!(rejected["result"]["isError"], true);
+        assert!(rejected["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("rejected by user"));
+
+        // 3. Audit log persisted to disk with valid SHA-256 hash chain & clientInfo
+        let chain = interactive.verify_audit_chain().await;
+        assert!(chain.valid);
+        assert_eq!(chain.count, 2);
+        let logs = interactive.get_audit_log().await;
+        assert_eq!(logs.len(), 2);
+        assert_eq!(logs[0].client_name, "cursor 0.49");
+        assert_eq!(logs[1].client_name, "claude-desktop 1.2");
+        assert_eq!(logs[1].risk_level, "critical");
 
         let _ = std::fs::remove_dir_all(dir);
     }

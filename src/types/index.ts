@@ -120,6 +120,43 @@ export interface LocalRootItem {
   kind: string;
 }
 
+export type McpHostAccessMode = "inherit" | "ask" | "allow" | "readonly" | "deny";
+export type McpDefaultPolicy = "ask" | "readonly" | "allow";
+export type McpRiskLevel = "low" | "medium" | "high" | "critical";
+export type McpApprovalScope = "deny" | "once" | "session" | "host_30m" | "command_pattern";
+
+export interface McpApprovedPattern {
+  id: string;
+  hostId?: string | null;
+  tool: string;
+  commandPrefix: string;
+  createdAt: number;
+}
+
+export interface McpApprovalPromptEvent {
+  promptId: string;
+  clientName: string;
+  tool: string;
+  hostId?: string | null;
+  hostLabel: string;
+  hostGroup: string;
+  hostTags: string[];
+  riskLevel: McpRiskLevel;
+  riskReasons: string[];
+  commandPreview: string;
+  suggestedPattern?: string | null;
+  allowRememberPattern: boolean;
+  allowHost30m: boolean;
+  timeoutSec: number;
+  createdAtMs: number;
+}
+
+export interface McpAuditChainStatus {
+  valid: boolean;
+  count: number;
+  brokenIndex?: number | null;
+}
+
 export interface McpSettings {
   enabled: boolean;
   bindHost: string;
@@ -128,6 +165,13 @@ export interface McpSettings {
   allowExec: boolean;
   allowSftpWrite: boolean;
   autoTrustKnownHosts: boolean;
+  defaultPolicy?: McpDefaultPolicy;
+  allowAdhocConnect?: boolean;
+  requireApprovalForHighRisk?: boolean;
+  redactOutputSecrets?: boolean;
+  hostPolicies?: Record<string, McpHostAccessMode>;
+  approvedPatterns?: McpApprovedPattern[];
+  auditRetentionDays?: number;
 }
 
 export interface McpAuditEntry {
@@ -138,6 +182,14 @@ export interface McpAuditEntry {
   ok: boolean;
   error?: string | null;
   durationMs: number;
+  clientName?: string;
+  hostId?: string | null;
+  hostLabel?: string;
+  riskLevel?: string;
+  decision?: string;
+  approvalScope?: string | null;
+  prevHash?: string;
+  entryHash?: string;
 }
 
 export interface McpServerStatus {
@@ -150,6 +202,12 @@ export interface McpServerStatus {
   allowExec: boolean;
   allowSftpWrite: boolean;
   autoTrustKnownHosts: boolean;
+  defaultPolicy?: McpDefaultPolicy;
+  allowAdhocConnect?: boolean;
+  requireApprovalForHighRisk?: boolean;
+  redactOutputSecrets?: boolean;
+  auditChainValid?: boolean;
+  auditCount?: number;
   toolCount: number;
   lastError?: string | null;
 }
