@@ -487,7 +487,6 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           name: "ArcShell ${{ env.TAG }} (Windows / macOS / Linux / HarmonyOS + AI Plugins)"
-          body_path: release-body.md
           draft: false
           prerelease: ${{ env.IS_PRE == 'true' }}
           make_latest: ${{ env.IS_PRE != 'true' }}
