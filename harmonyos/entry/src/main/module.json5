@@ -47,11 +47,11 @@
         ]
       },
       {
-        "name": "XftpAbility",
-        "srcEntry": "./ets/entryability/XftpAbility.ets",
-        "description": "$string:XftpAbility_desc",
+        "name": "SftpAbility",
+        "srcEntry": "./ets/entryability/SftpAbility.ets",
+        "description": "$string:SftpAbility_desc",
         "icon": "$media:icon",
-        "label": "$string:XftpAbility_label",
+        "label": "$string:SftpAbility_label",
         "startWindowIcon": "$media:icon",
         "startWindowBackground": "$color:start_window_background",
         "launchType": "singleton",

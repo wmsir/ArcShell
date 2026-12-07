@@ -1,11 +1,20 @@
+import fs from "node:fs";
+import path from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+const pkgJson = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "package.json"), "utf-8")
+) as { version?: string };
+const APP_VERSION = pkgJson.version || "0.4.3";
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
   base: "./",
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
+  },
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: {

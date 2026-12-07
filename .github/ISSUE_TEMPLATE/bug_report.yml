@@ -1,0 +1,53 @@
+name: Bug Report / 缺陷反馈
+description: 报告 ArcShell 桌面端、鸿蒙端或 arcshell-mcp 的异常与崩溃问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交缺陷反馈！如涉及**安全漏洞**（凭据泄露、TOFU 绕过、权限越权等），请勿公开发布，直接发邮件至 `admin@fwpt.cn`（详见 `SECURITY.md`）。
+  - type: input
+    id: version
+    attributes:
+      label: ArcShell 版本号
+      placeholder: "例如：v0.4.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 操作系统与运行形态
+      options:
+        - Windows x64 (安装版 NSIS/MSI)
+        - Windows x64 (绿色便携版)
+        - Windows ARM64
+        - macOS Apple Silicon (arm64)
+        - macOS Intel (x64)
+        - Linux x64 / ARM64 (.deb / .rpm / .AppImage)
+        - HarmonyOS PC (2in1) / 平板 / 手机
+        - arcshell-mcp CLI
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 ...
+        2. 连接主机（SSH/Telnet/代理类型）...
+        3. 执行操作 ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为与实际表现
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏诊断报告（可选）
+      description: 可在「关于与诊断 → 导出脱敏诊断包」复制相关日志片段（请先确认已不含真实主机密码或私密内网信息）。
+      render: text

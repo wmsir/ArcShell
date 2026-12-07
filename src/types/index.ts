@@ -154,7 +154,7 @@ export interface McpServerStatus {
   lastError?: string | null;
 }
 
-export interface XftpLogEntry {
+export interface SftpLogEntry {
   id: string;
   timestampMs: number;
   op: string;
@@ -255,6 +255,18 @@ export interface HighlightRule {
 export type UiThemeId = "obsidian" | "light" | "amber";
 export type TerminalThemeId = "arc-obsidian" | "tokyo-night" | "catppuccin-mocha" | "nord-light";
 
+export type UpdateChannel = "stable" | "beta";
+
+export interface AppMeta {
+  version: string;
+  identifier: string;
+  os: string;
+  arch: string;
+  portable: boolean;
+  dataDir: string;
+  logsDir: string;
+}
+
 export interface AppSettings {
   configVersion?: number;
   theme: UiThemeId;
@@ -277,6 +289,10 @@ export interface AppSettings {
   highlightRules: HighlightRule[];
   autoReconnect: boolean;
   mcp?: McpSettings;
+  checkUpdates?: boolean;
+  updateChannel?: UpdateChannel;
+  privacyConsentAccepted?: boolean;
+  privacyConsentVersion?: string;
 }
 
 export interface KnownHostRecord {
@@ -395,7 +411,7 @@ export interface TabItem {
   colorTag: string;
   kind: SessionKind;
   protocol?: HostProtocol;
-  viewMode?: "terminal" | "xftp";
+  viewMode?: "terminal" | "sftp";
   primarySessionId: string;
   root: PaneNode;
   activePaneId: string;

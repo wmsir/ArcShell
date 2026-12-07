@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ArcShell",
   "version": "0.4.3",
-  "identifier": "com.arcshell.workbench",
+  "identifier": "cn.fwpt.arcshell",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -26,12 +26,20 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://fwpt.cn https://api.github.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "包头市青山区精诚科创网络科技工作室 (FWPT.CN)",
+    "homepage": "https://fwpt.cn/arcshell.html",
+    "copyright": "Copyright © 2026 包头市青山区精诚科创网络科技工作室 (FWPT.CN). All rights reserved.",
+    "license": "PolyForm-Noncommercial-1.0.0",
+    "licenseFile": "../EULA.txt",
+    "category": "DeveloperTool",
+    "shortDescription": "Cross-platform SSH / Telnet terminal, dual-pane SFTP workbench, and live server telemetry monitor.",
+    "longDescription": "ArcShell is a native cross-platform remote operations workbench built with Rust, Tauri v2, React, and HarmonyOS ArkTS, featuring SSH/Telnet terminals, dual-pane SFTP file transfer, port forwarding tunnels, live server telemetry, and local AI/MCP integration.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,10 +47,18 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
     "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
       "nsis": {
         "displayLanguageSelector": true,
-        "installMode": "currentUser"
+        "languages": ["SimpChinese", "English"],
+        "installMode": "both"
       }
     }
   }

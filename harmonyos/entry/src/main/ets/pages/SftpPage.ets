@@ -3,16 +3,16 @@ import { handleBackPressFor } from '../common/OhosHostState';
 
 @Entry
 @Component
-struct XftpPage {
+struct SftpPage {
   onBackPress(): boolean {
-    return handleBackPressFor('xftp');
+    return handleBackPressFor('sftp');
   }
 
   build() {
     Column() {
       ArcShellWebContainer({
-        launchMode: 'xftp',
-        clientId: 'xftp'
+        launchMode: 'sftp',
+        clientId: 'sftp'
       })
     }
     .width('100%')

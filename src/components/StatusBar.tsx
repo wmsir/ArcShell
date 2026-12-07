@@ -40,7 +40,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   const metrics = activeSession ? latestTelemetry[activeSession.sessionId] : undefined;
   const runningTx = transfers.filter((t) => t.status === "running").length;
   const paneCount =
-    !standalone && activeTab && activeTab.viewMode !== "xftp"
+    !standalone && activeTab && activeTab.viewMode !== "sftp"
       ? collectLeafPanes(activeTab.root).length
       : 0;
   const activePaneLocked = !standalone && activeTab ? Boolean(lockedPanes[activeTab.activePaneId]) : false;
@@ -126,7 +126,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               <span className="hidden md:inline">高亮</span>
             </button>
 
-            {activeTab && activeTab.viewMode !== "xftp" && onToggleVirtualKeys && (
+            {activeTab && activeTab.viewMode !== "sftp" && onToggleVirtualKeys && (
               <button
                 type="button"
                 onClick={onToggleVirtualKeys}
@@ -143,7 +143,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               </button>
             )}
 
-            {activeTab && activeTab.viewMode !== "xftp" && (
+            {activeTab && activeTab.viewMode !== "sftp" && (
               <button
                 type="button"
                 onClick={() => togglePaneLock(activeTab.activePaneId)}

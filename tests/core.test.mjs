@@ -1,0 +1,147 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import esbuild from "esbuild";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+
+async function loadTsModule(relPath) {
+  const entry = path.join(ROOT, relPath);
+  const built = esbuild.buildSync({
+    entryPoints: [entry],
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    target: "es2020",
+    write: false,
+  });
+  const code = built.outputFiles[0].text;
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(code, "utf-8").toString("base64")}`;
+  return import(dataUrl);
+}
+
+const updater = await loadTsModule("src/lib/updater.ts");
+const fmt = await loadTsModule("src/lib/format.ts");
+const hl = await loadTsModule("src/lib/highlightEngine.ts");
+
+test("updater: semver parsing and comparison", () => {
+  assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
+  assert.equal(updater.compareSemver("0.4.4", "0.4.3") > 0, true);
+  assert.equal(updater.compareSemver("0.4.3", "0.4.3"), 0);
+  assert.equal(updater.compareSemver("0.4.4-beta.1", "0.4.4") < 0, true);
+  assert.equal(updater.compareSemver("0.4.4-beta.2", "0.4.4-beta.1") > 0, true);
+  assert.equal(updater.compareSemver("1.0.0", "0.99.99") > 0, true);
+  assert.equal(updater.parseSemver("not-a-version"), null);
+});
+
+test("updater: release URL allowlist sanitizes untrusted URLs", () => {
+  assert.equal(
+    updater.sanitizeReleaseUrl("https://fwpt.cn/arcshell.html#download"),
+    "https://fwpt.cn/arcshell.html#download"
+  );
+  assert.equal(
+    updater.sanitizeReleaseUrl("https://github.com/wmsir/ArcShell/releases/tag/v0.4.4"),
+    "https://github.com/wmsir/ArcShell/releases/tag/v0.4.4"
+  );
+  assert.equal(
+    updater.sanitizeReleaseUrl("https://evil.example.com/arcshell.exe"),
+    updater.DOMESTIC_DOWNLOAD_PAGE
+  );
+  assert.equal(
+    updater.sanitizeReleaseUrl("javascript:alert(1)"),
+    updater.DOMESTIC_DOWNLOAD_PAGE
+  );
+  assert.equal(
+    updater.sanitizeReleaseUrl("http://fwpt.cn/arcshell.html"),
+    updater.DOMESTIC_DOWNLOAD_PAGE
+  );
+});
+
+test("updater: domestic manifest respects stable/beta and minSupportedVersion", () => {
+  const manifest = {
+    version: "0.4.4",
+    betaVersion: "0.5.0-beta.1",
+    minSupportedVersion: "0.4.4",
+    releaseUrl: "https://fwpt.cn/arcshell.html#download",
+    betaReleaseUrl: "https://github.com/wmsir/ArcShell/releases/tag/v0.5.0-beta.1",
+    notes: "Security & diagnostics release",
+    publishedAt: "2026-12-08T10:00:00Z",
+  };
+
+  const stable = updater.parseDomesticManifest(manifest, "0.4.3", "stable");
+  assert.ok(stable);
+  assert.equal(stable.latestVersion, "0.4.4");
+  assert.equal(stable.hasUpdate, true);
+  assert.equal(stable.mandatoryUpgrade, true);
+  assert.equal(stable.minSupportedVersion, "0.4.4");
+  assert.equal(stable.source, "fwpt");
+  assert.equal(stable.channel, "stable");
+
+  const beta = updater.parseDomesticManifest(manifest, "0.4.4", "beta");
+  assert.ok(beta);
+  assert.equal(beta.latestVersion, "0.5.0-beta.1");
+  assert.equal(beta.hasUpdate, true);
+  assert.equal(beta.mandatoryUpgrade, false);
+  assert.equal(beta.channel, "beta");
+  assert.equal(
+    beta.releaseUrl,
+    "https://github.com/wmsir/ArcShell/releases/tag/v0.5.0-beta.1"
+  );
+
+  const upToDate = updater.parseDomesticManifest(manifest, "0.4.4", "stable");
+  assert.ok(upToDate);
+  assert.equal(upToDate.hasUpdate, false);
+  assert.equal(upToDate.mandatoryUpgrade, false);
+});
+
+test("updater: github release parsing handles tag_name and untrusted html_url", () => {
+  const parsed = updater.parseGithubRelease(
+    {
+      tag_name: "v0.4.5",
+      name: "ArcShell v0.4.5",
+      html_url: "https://malicious.invalid/dl",
+      body: "Release notes",
+      published_at: "2026-12-09T00:00:00Z",
+    },
+    "0.4.3",
+    "stable"
+  );
+  assert.ok(parsed);
+  assert.equal(parsed.latestVersion, "0.4.5");
+  assert.equal(parsed.hasUpdate, true);
+  assert.equal(parsed.source, "github");
+  assert.equal(parsed.releaseUrl, updater.GITHUB_RELEASES_PAGE);
+});
+
+test("format utilities: bytes, uptime, template variables, and path helpers", () => {
+  assert.equal(fmt.formatBytes(0), "0 B");
+  assert.equal(fmt.formatBytes(1536), "1.5 KB");
+  assert.equal(fmt.formatSpeed(2048), "2.0 KB/s");
+  assert.equal(fmt.formatUptime(90061), "1d 1h");
+
+  const vars = fmt.extractTemplateVariables("kubectl -n {{ns:prod}} logs {{pod}} --tail={{ns:staging}}");
+  assert.deepEqual(vars, [
+    { key: "ns", defaultValue: "prod" },
+    { key: "pod", defaultValue: "" },
+  ]);
+  assert.equal(
+    fmt.applyTemplateVariables("ssh {{user:root}}@{{host}}", { host: "10.0.0.1" }),
+    "ssh root@10.0.0.1"
+  );
+
+  assert.equal(fmt.joinPosix("/var/log/", "nginx/access.log"), "/var/log/nginx/access.log");
+  assert.equal(fmt.parentPosix("/var/log/nginx"), "/var/log");
+  assert.equal(fmt.parentPosix("/var"), "/");
+  assert.equal(fmt.parentLocalPath("C:\\Users\\admin\\docs"), "C:\\Users\\admin");
+  assert.equal(fmt.parentLocalPath("C:\\Users"), "C:\\");
+  assert.equal(fmt.parentLocalPath("C:\\"), "C:\\");
+});
+
+test("highlightEngine: validates regex and rejects empty or broken patterns", () => {
+  assert.equal(hl.validateHighlightPattern("ERROR|FATAL", true), null);
+  assert.equal(hl.validateHighlightPattern("   ", false) !== null, true);
+  assert.equal(hl.validateHighlightPattern("[unclosed", true) !== null, true);
+  assert.equal(Array.isArray(hl.DEFAULT_HIGHLIGHT_RULES) && hl.DEFAULT_HIGHLIGHT_RULES.length >= 5, true);
+});

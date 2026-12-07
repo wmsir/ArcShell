@@ -1,9 +1,12 @@
 mod local_shell;
 
+use arcshell_core::diagnostics::{
+    self, build_diagnostics_report, logs_dir_for, DiagnosticsSummary,
+};
 use arcshell_core::mcp::{McpAuditCallback, McpEngine};
 use arcshell_core::mcp_http::McpServerController;
 use arcshell_core::models::{
-    ActiveSessionSummary, AppSettings, ConfigBundleExportOptions, ConfigBundleImportResult,
+    ActiveSessionSummary, AppMeta, AppSettings, ConfigBundleExportOptions, ConfigBundleImportResult,
     ConnectResult, CreateTunnelRequest, ExecResult, GenerateKeyRequest, HostInput, HostPublicView,
     KnownHostRecord, LocalFsEntry, LocalRootItem, McpAuditEntry, McpServerStatus,
     QuickConnectRequest, ServerMetrics, SftpEntry, Snippet, SshKeyInfo, TunnelInfo,
@@ -11,9 +14,9 @@ use arcshell_core::models::{
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
 use arcshell_core::storage::{
-    list_local_dir, list_local_roots, local_create_dir, local_delete as core_local_delete,
-    local_rename as core_local_rename, render_ssh_config_for_ad_hoc, resolve_data_dir,
-    save_text_atomic,
+    is_portable_data_dir, list_local_dir, list_local_roots, local_create_dir,
+    local_delete as core_local_delete, local_rename as core_local_rename,
+    render_ssh_config_for_ad_hoc, resolve_data_dir, save_text_atomic, APP_IDENTIFIER,
 };
 use arcshell_core::tunnel::TunnelUpdateCallback;
 use arcshell_core::ArcShellCore;
@@ -860,6 +863,49 @@ async fn open_data_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 }
 
 #[tauri::command]
+async fn get_app_meta(state: State<'_, AppState>) -> Result<AppMeta, String> {
+    let data_dir = state.core.storage.data_dir();
+    let logs_dir = logs_dir_for(data_dir);
+    Ok(AppMeta {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        identifier: APP_IDENTIFIER.to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        portable: is_portable_data_dir(data_dir),
+        data_dir: display_path(data_dir),
+        logs_dir: display_path(&logs_dir),
+    })
+}
+
+#[tauri::command]
+async fn open_logs_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let logs_dir = logs_dir_for(state.core.storage.data_dir());
+    let _ = std::fs::create_dir_all(&logs_dir);
+    let dir = display_path(&logs_dir);
+    app.opener()
+        .open_path(&dir, None::<&str>)
+        .map_err(|e| format!("failed opening logs directory: {e}"))
+}
+
+#[tauri::command]
+async fn export_diagnostics_report(state: State<'_, AppState>) -> Result<String, String> {
+    let data_dir = state.core.storage.data_dir();
+    let saved_hosts = state.core.storage.list_hosts().await.len();
+    let active_sessions = state.core.ssh.list_active_sessions().await.len();
+    let mcp_enabled = state.core.storage.get_settings().await.mcp.enabled;
+    let summary = DiagnosticsSummary {
+        saved_hosts,
+        active_sessions,
+        mcp_enabled,
+    };
+    Ok(build_diagnostics_report(
+        data_dir,
+        is_portable_data_dir(data_dir),
+        Some(&summary),
+    ))
+}
+
+#[tauri::command]
 async fn list_active_ssh_sessions(
     state: State<'_, AppState>,
 ) -> Result<Vec<ActiveSessionSummary>, String> {
@@ -879,11 +925,11 @@ fn encode_query_component(raw: &str) -> String {
 }
 
 #[tauri::command]
-async fn open_xftp_window(
+async fn open_sftp_window(
     app: AppHandle,
     session_id: Option<String>,
 ) -> Result<String, String> {
-    let label = "xftp-main".to_string();
+    let label = "sftp-main".to_string();
     let clean_sid = session_id
         .as_deref()
         .map(str::trim)
@@ -892,7 +938,7 @@ async fn open_xftp_window(
 
     if let Some(existing) = app.get_webview_window(&label) {
         if let Some(ref sid) = clean_sid {
-            let _ = existing.emit("xftp-select-session", sid.clone());
+            let _ = existing.emit("sftp-select-session", sid.clone());
         }
         let _ = existing.unminimize();
         let _ = existing.show();
@@ -901,19 +947,19 @@ async fn open_xftp_window(
     }
 
     let url_str = match clean_sid {
-        Some(ref sid) => format!("index.html?mode=xftp&session={}", encode_query_component(sid)),
-        None => "index.html?mode=xftp".to_string(),
+        Some(ref sid) => format!("index.html?mode=sftp&session={}", encode_query_component(sid)),
+        None => "index.html?mode=sftp".to_string(),
     };
 
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url_str.into()))
-        .title("ArcShell Xftp 文件传输")
+        .title("ArcShell SFTP 双栏文件传输")
         .inner_size(1200.0, 760.0)
         .min_inner_size(840.0, 560.0)
         .decorations(false)
         .resizable(true)
         .center()
         .build()
-        .map_err(|e| format!("failed creating Xftp window: {e}"))?;
+        .map_err(|e| format!("failed creating SFTP window: {e}"))?;
 
     Ok(label)
 }
@@ -1051,6 +1097,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let data_dir = resolve_data_dir(app.path().app_data_dir().ok());
+            diagnostics::init(&data_dir, is_portable_data_dir(&data_dir));
             let core = Arc::new(
                 ArcShellCore::new(data_dir).expect("failed initializing ArcShellCore storage"),
             );
@@ -1150,8 +1197,11 @@ pub fn run() {
             mcp_test_ping,
             get_data_dir,
             open_data_dir,
+            get_app_meta,
+            open_logs_dir,
+            export_diagnostics_report,
             list_active_ssh_sessions,
-            open_xftp_window,
+            open_sftp_window,
             export_ssh_config,
             export_xshell_xsh,
             export_config_bundle,

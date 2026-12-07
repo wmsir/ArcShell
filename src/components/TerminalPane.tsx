@@ -77,7 +77,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     toggleMaximizePane,
     closePane,
     reconnectPane,
-    openXftpTab,
+    openSftpTab,
     sessions,
   } = useAppStore();
 
@@ -549,10 +549,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                openXftpTab(sessionId);
+                openSftpTab(sessionId);
               }}
               className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer transition-colors"
-              title="打开 Xftp 双栏文件传输 (Alt+F)"
+              title="打开 SFTP 双栏文件传输 (Alt+F)"
             >
               <ArrowLeftRight className="w-3 h-3" />
             </button>

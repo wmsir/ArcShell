@@ -28,7 +28,7 @@ import type {
   TabItem,
   TransferProgressEvent,
   TunnelInfo,
-  XftpLogEntry,
+  SftpLogEntry,
 } from "../types";
 
 const LS_CMD_HISTORY = "arcshell_cmd_history_v1";
@@ -206,7 +206,7 @@ interface AppState {
   localDirPath: string;
   localEntries: LocalFsEntry[];
   localRoots: LocalRootItem[];
-  xftpLogs: XftpLogEntry[];
+  sftpLogs: SftpLogEntry[];
   sftpRefreshTick: number;
   sftpTargetPathBySession: Record<string, string>;
 
@@ -215,7 +215,7 @@ interface AppState {
   mcpAuditLogs: McpAuditEntry[];
   settingsInitialTab: "general" | "highlight" | "security" | "backup" | "mcp";
 
-  // Xshell v0.3.0 UX states
+  // Workbench UX states
   commandHistory: string[];
   lockedPanes: Record<string, boolean>;
   pendingMultilinePaste: PendingMultilinePaste | null;
@@ -226,6 +226,7 @@ interface AppState {
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
   shortcutsOpen: boolean;
+  aboutOpen: boolean;
   keyManagerOpen: boolean;
   editorState: EditorState | null;
   chmodState: ChmodState | null;
@@ -304,19 +305,19 @@ interface AppState {
   closeTab: (tabId: string) => Promise<void>;
   markPaneClosed: (paneId: string) => void;
 
-  // Telemetry & Transfers & Local FS & Xftp & MCP
+  // Telemetry & Transfers & Local FS & SFTP & MCP
   pushTelemetry: (sessionId: string, metrics: ServerMetrics) => void;
   pushTransferEvent: (evt: TransferProgressEvent) => void;
   cancelTransfer: (taskId: string) => Promise<void>;
   clearCompletedTransfers: () => void;
   loadLocalDir: (path?: string) => Promise<void>;
   loadLocalRoots: () => Promise<void>;
-  pushXftpLog: (entry: Omit<XftpLogEntry, "id" | "timestampMs">) => void;
-  clearXftpLogs: () => void;
-  openXftpTab: (sessionId?: string) => void;
-  openXftpWindow: (sessionId?: string) => Promise<void>;
+  pushSftpLog: (entry: Omit<SftpLogEntry, "id" | "timestampMs">) => void;
+  clearSftpLogs: () => void;
+  openSftpTab: (sessionId?: string) => void;
+  openSftpWindow: (sessionId?: string) => Promise<void>;
   syncActiveBackendSessions: () => Promise<void>;
-  switchXftpTabSession: (tabId: string, sessionId: string) => void;
+  switchSftpTabSession: (tabId: string, sessionId: string) => void;
   openTerminalForSession: (sessionId: string) => void;
   exportSshConfig: (opts?: { hostIds?: string[]; sessionId?: string; includeNotes?: boolean }) => Promise<string>;
   exportXshellXsh: (hostId: string) => Promise<string>;
@@ -340,6 +341,7 @@ interface AppState {
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
+  setAboutOpen: (open: boolean) => void;
   setKeyManagerOpen: (open: boolean) => void;
   setEditorState: (s: EditorState | null) => void;
   setChmodState: (s: ChmodState | null) => void;
@@ -372,6 +374,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
   autoReconnect: false,
   mcp: DEFAULT_WEB_MCP_SETTINGS,
+  checkUpdates: true,
+  updateChannel: "stable",
+  privacyConsentAccepted: false,
+  privacyConsentVersion: "",
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -399,7 +405,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   localDirPath: "",
   localEntries: [],
   localRoots: [],
-  xftpLogs: [],
+  sftpLogs: [],
   sftpRefreshTick: 0,
   sftpTargetPathBySession: {},
 
@@ -416,6 +422,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   commandPaletteOpen: false,
   settingsOpen: false,
   shortcutsOpen: false,
+  aboutOpen: false,
   keyManagerOpen: false,
   editorState: null,
   chmodState: null,
@@ -575,8 +582,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ hosts });
       toast.success(
         imported.length > 0
-          ? `成功导入 ${imported.length} 个 Xshell (.xsh) 会话`
-          : "未解析到有效的 Xshell 会话"
+          ? `成功导入 ${imported.length} 个 .xsh 会话`
+          : "未解析到有效的 .xsh 会话"
       );
     } catch (err) {
       toast.error(`.xsh 导入失败: ${String(err)}`);
@@ -591,8 +598,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ hosts });
       toast.success(
         imported.length > 0
-          ? `成功导入 ${imported.length} 个 Xshell (.xsh) 会话`
-          : "未解析到有效的 Xshell 会话"
+          ? `成功导入 ${imported.length} 个 .xsh 会话`
+          : "未解析到有效的 .xsh 会话"
       );
     } catch (err) {
       toast.error(`.xsh 导入失败: ${String(err)}`);
@@ -778,11 +785,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     let rawTargets: Array<Extract<PaneNode, { type: "leaf" }>> = [];
     if (scope === "all") {
       rawTargets = tabs
-        .filter((t) => t.viewMode !== "xftp")
+        .filter((t) => t.viewMode !== "sftp")
         .flatMap((t) => collectLeafPanes(t.root));
     } else {
       const tab = tabs.find((t) => t.id === activeTabId);
-      if (!tab || tab.viewMode === "xftp") {
+      if (!tab || tab.viewMode === "sftp") {
         toast.error("请先选择一个活动终端标签");
         return;
       }
@@ -1281,8 +1288,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const oldStillUsed = get().tabs.some(
         (t) =>
-          (t.viewMode === "xftp" && t.primarySessionId === oldSessionId) ||
-          (t.viewMode !== "xftp" &&
+          (t.viewMode === "sftp" && t.primarySessionId === oldSessionId) ||
+          (t.viewMode !== "sftp" &&
             collectLeafPanes(t.root).some(
               (p) => !(t.id === tabId && p.paneId === paneId) && p.sessionId === oldSessionId
             ))
@@ -1382,8 +1389,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           return nextLeaves.some((l) => l.sessionId === target.sessionId);
         }
         return (
-          (other.viewMode === "xftp" && other.primarySessionId === target.sessionId) ||
-          (other.viewMode !== "xftp" &&
+          (other.viewMode === "sftp" && other.primarySessionId === target.sessionId) ||
+          (other.viewMode !== "sftp" &&
             collectLeafPanes(other.root).some((p) => p.sessionId === target.sessionId))
         );
       });
@@ -1437,10 +1444,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   closeTab: async (tabId) => {
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab) return;
-    const isXftpTab = tab.viewMode === "xftp";
-    const leaves = isXftpTab ? [] : collectLeafPanes(tab.root);
+    const isSftpTab = tab.viewMode === "sftp";
+    const leaves = isSftpTab ? [] : collectLeafPanes(tab.root);
     const uniqueSessions = new Set(
-      isXftpTab
+      isSftpTab
         ? tab.primarySessionId
           ? [tab.primarySessionId]
           : []
@@ -1454,12 +1461,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const closedSessions: string[] = [];
     for (const sid of uniqueSessions) {
-      // Only disconnect if no other terminal OR xftp tab references this sessionId
+      // Only disconnect if no other terminal OR sftp tab references this sessionId
       const usedElsewhere = get().tabs.some(
         (other) =>
           other.id !== tabId &&
           (other.primarySessionId === sid ||
-            (other.viewMode !== "xftp" &&
+            (other.viewMode !== "sftp" &&
               collectLeafPanes(other.root).some((p) => p.sessionId === sid)))
       );
       if (!usedElsewhere) {
@@ -1511,7 +1518,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   markPaneClosed: (paneId) => {
     set((s) => {
       const nextTabs = s.tabs.map((t) =>
-        t.viewMode === "xftp"
+        t.viewMode === "sftp"
           ? t
           : {
               ...t,
@@ -1521,7 +1528,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nextSessions = { ...s.sessions };
       for (const sid of Object.keys(nextSessions)) {
         const panes = nextTabs
-          .filter((t) => t.viewMode !== "xftp")
+          .filter((t) => t.viewMode !== "sftp")
           .flatMap((t) => collectLeafPanes(t.root))
           .filter((p) => p.sessionId === sid);
         if (panes.length > 0 && panes.every((p) => p.status === "disconnected")) {
@@ -1560,7 +1567,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const latest = get();
       const stillExists = latest.tabs.some(
         (t) =>
-          t.viewMode !== "xftp" &&
+          t.viewMode !== "sftp" &&
           t.id === tabIdCopy &&
           collectLeafPanes(t.root).some((p) => p.paneId === paneId && p.status === "disconnected")
       );
@@ -1630,21 +1637,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  pushXftpLog: (entry) =>
+  pushSftpLog: (entry) =>
     set((s) => ({
-      xftpLogs: [
+      sftpLogs: [
         {
-          id: uid("xlog"),
+          id: uid("slog"),
           timestampMs: Date.now(),
           ...entry,
         },
-        ...s.xftpLogs,
+        ...s.sftpLogs,
       ].slice(0, 120),
     })),
 
-  clearXftpLogs: () => set({ xftpLogs: [] }),
+  clearSftpLogs: () => set({ sftpLogs: [] }),
 
-  openXftpTab: (sessionId) => {
+  openSftpTab: (sessionId) => {
     const { tabs, activeTabId, sessions } = get();
     const remoteList = Object.values(sessions).filter(
       (s) => (s.kind === "ssh" || s.kind === "demo") && s.protocol !== "telnet"
@@ -1659,7 +1666,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const targetSid = sessionId ?? fallbackSid;
     const existing = tabs.find(
-      (t) => t.viewMode === "xftp" && t.primarySessionId === targetSid
+      (t) => t.viewMode === "sftp" && t.primarySessionId === targetSid
     );
     if (existing) {
       set({ activeTabId: existing.id });
@@ -1667,22 +1674,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const meta = targetSid ? sessions[targetSid] : undefined;
-    const tabId = uid("xftp");
-    const dummyPaneId = uid("xftp-pane");
+    const tabId = uid("sftp");
+    const dummyPaneId = uid("sftp-pane");
     const tab: TabItem = {
       id: tabId,
-      title: meta ? `Xftp · ${meta.label}` : "Xftp 文件传输",
+      title: meta ? `SFTP · ${meta.label}` : "SFTP 双栏文件传输",
       colorTag: meta?.colorTag || "#0284C7",
       kind: meta?.kind || "demo",
       protocol: "ssh",
-      viewMode: "xftp",
+      viewMode: "sftp",
       primarySessionId: targetSid,
       root: {
         type: "leaf",
         paneId: dummyPaneId,
         sessionId: targetSid,
         kind: meta?.kind || "demo",
-        title: "Xftp",
+        title: "SFTP",
         status: "connected",
       },
       activePaneId: dummyPaneId,
@@ -1695,15 +1702,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  openXftpWindow: async (sessionId) => {
+  openSftpWindow: async (sessionId) => {
     try {
-      const outcome = await bridge.openXftpWindow(sessionId);
+      const outcome = await bridge.openSftpWindow(sessionId);
       if (outcome === "fallback-tab") {
-        get().openXftpTab(sessionId);
-        toast.info("当前设备为单窗口模式，已在新标签页打开 Xftp 工作区");
+        get().openSftpTab(sessionId);
+        toast.info("当前设备为单窗口模式，已在新标签页打开 SFTP 双栏工作区");
       }
     } catch (err) {
-      toast.error(`打开独立 Xftp 窗口失败: ${String(err)}`);
+      toast.error(`打开独立 SFTP 窗口失败: ${String(err)}`);
     }
   },
 
@@ -1715,7 +1722,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const nextSessions = { ...s.sessions };
         const tabUsedSids = new Set(
           s.tabs
-            .filter((t) => t.viewMode !== "xftp")
+            .filter((t) => t.viewMode !== "sftp")
             .flatMap((t) => collectLeafPanes(t.root).map((p) => p.sessionId))
         );
         for (const [sid, meta] of Object.entries(nextSessions)) {
@@ -1779,17 +1786,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     return res;
   },
 
-  switchXftpTabSession: (tabId, sessionId) => {
+  switchSftpTabSession: (tabId, sessionId) => {
     const meta = get().sessions[sessionId];
     set((s) => ({
       tabs: s.tabs.map((t) =>
-        t.id === tabId && t.viewMode === "xftp"
+        t.id === tabId && t.viewMode === "sftp"
           ? {
               ...t,
               primarySessionId: sessionId,
               kind: meta?.kind || t.kind,
               colorTag: meta?.colorTag || t.colorTag,
-              title: meta ? `Xftp · ${meta.label}` : "Xftp 文件传输",
+              title: meta ? `SFTP · ${meta.label}` : "SFTP 双栏文件传输",
             }
           : t
       ),
@@ -1800,7 +1807,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { tabs, sessions } = get();
     const existing = tabs.find(
       (t) =>
-        t.viewMode !== "xftp" &&
+        t.viewMode !== "sftp" &&
         (t.primarySessionId === sessionId ||
           collectLeafPanes(t.root).some((p) => p.sessionId === sessionId))
     );
@@ -1893,6 +1900,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       settingsInitialTab: open ? s.settingsInitialTab : "general",
     })),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
+  setAboutOpen: (open) => set({ aboutOpen: open }),
   setKeyManagerOpen: (open) => set({ keyManagerOpen: open }),
   setEditorState: (s) => set({ editorState: s }),
   setChmodState: (s) => set({ chmodState: s }),

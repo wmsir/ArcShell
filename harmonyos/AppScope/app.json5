@@ -1,7 +1,7 @@
 {
   "app": {
-    "bundleName": "com.arcshell.workbench",
-    "vendor": "arcshell",
+    "bundleName": "cn.fwpt.arcshell",
+    "vendor": "fwpt",
     "versionCode": 4003000,
     "versionName": "0.4.3",
     "icon": "$media:app_icon",

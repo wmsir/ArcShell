@@ -12,11 +12,11 @@ exclude = [
 [workspace.package]
 version = "0.4.3"
 edition = "2021"
-authors = ["ArcShell Contributors"]
+authors = ["包头市青山区精诚科创网络科技工作室 (FWPT.CN) <admin@fwpt.cn>"]
 license = "PolyForm-Noncommercial-1.0.0"
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 codegen-units = 1
 lto = "thin"
 opt-level = "s"

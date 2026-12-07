@@ -97,7 +97,7 @@ class OhosBridgeProxy {
   }
 
   private getWindow(): window.Window | undefined {
-    return this.clientId === 'xftp' ? ohosHostState.xftpWindow : ohosHostState.mainWindow;
+    return this.clientId === 'sftp' ? ohosHostState.sftpWindow : ohosHostState.mainWindow;
   }
 
   private getContext(): common.UIAbilityContext | undefined {
@@ -135,7 +135,7 @@ class OhosBridgeProxy {
       platform: 'harmonyos',
       deviceType: deviceInfo.deviceType || 'default',
       launchMode: this.launchMode,
-      initialSession: this.launchMode === 'xftp' ? ohosHostState.initialXftpSession : '',
+      initialSession: this.launchMode === 'sftp' ? ohosHostState.initialSftpSession : '',
       clientId: this.clientId,
       dataDir: ohosHostState.dataDir,
       downloadDir: ohosHostState.downloadDir
@@ -211,7 +211,7 @@ class OhosBridgeProxy {
     }
   }
 
-  openXftpWindow(sessionId: string): boolean {
+  openSftpWindow(sessionId: string): boolean {
     const dt: string = deviceInfo.deviceType || '';
     if (dt !== '2in1' && dt !== 'tablet') {
       return false;
@@ -223,13 +223,13 @@ class OhosBridgeProxy {
     try {
       const bundleName: string = ctx.abilityInfo.bundleName;
       const cleanSession: string = (sessionId || '').trim();
-      ohosHostState.initialXftpSession = cleanSession;
+      ohosHostState.initialSftpSession = cleanSession;
       const wantParams: Record<string, Object> = {
         'sessionId': cleanSession
       };
       const wantInfo: Want = {
         bundleName: bundleName,
-        abilityName: 'XftpAbility',
+        abilityName: 'SftpAbility',
         parameters: wantParams
       };
       ctx.startAbility(wantInfo).catch(() => {
@@ -503,7 +503,7 @@ export struct ArcShellWebContainer {
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    ensureNativeInitialized(ctx, this.clientId === 'xftp');
+    ensureNativeInitialized(ctx, this.clientId === 'sftp');
     try {
       nativeCore.registerClient(this.clientId);
     } catch {
@@ -557,7 +557,7 @@ export struct ArcShellWebContainer {
               'copyText',
               'startReadClipboard',
               'openUrl',
-              'openXftpWindow',
+              'openSftpWindow',
               'closeWindow',
               'setCanConsumeBack',
               'startPickFiles',

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, Keyboard, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
+import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, Info, Keyboard, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { isOhosRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
@@ -19,10 +19,11 @@ export const CommandPalette: React.FC = () => {
     toggleTelemetry,
     setSidebarView,
     setKeyManagerOpen,
-    openXftpTab,
-    openXftpWindow,
+    openSftpTab,
+    openSftpWindow,
     openSettingsTab,
     setShortcutsOpen,
+    setAboutOpen,
     togglePaneLock,
     updateSettings,
   } = useAppStore();
@@ -50,26 +51,26 @@ export const CommandPalette: React.FC = () => {
     }> = [];
 
     list.push({
-      id: "act-xftp",
+      id: "act-sftp",
       kind: "SFTP",
-      title: "打开 Xftp 全屏双栏文件传输工作区 (Alt+F)",
+      title: "打开 SFTP 双栏文件传输工作区 (Alt+F)",
       subtitle: "本地与远程大表格对比、同步浏览、多选拖拽与传输队列管理",
       icon: <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />,
-      run: () => openXftpTab(),
+      run: () => openSftpTab(),
     });
     list.push({
-      id: "act-xftp-window",
+      id: "act-sftp-window",
       kind: "File",
-      title: "在独立窗口打开 Xftp 文件传输",
-      subtitle: "将 Xftp 双栏传输作为独立桌面窗口打开并共享实时 SSH 会话",
+      title: "在独立窗口打开 SFTP 双栏文件传输",
+      subtitle: "将 SFTP 双栏传输作为独立桌面窗口打开并共享实时 SSH 会话",
       icon: <ExternalLink className="w-4 h-4 text-[var(--accent)]" />,
-      run: () => void openXftpWindow(),
+      run: () => void openSftpWindow(),
     });
     list.push({
       id: "act-backup-export",
       kind: "Backup",
       title: "导出 SSH 配置 / 全量备份迁移",
-      subtitle: "导出 OpenSSH ssh_config、Xshell .xsh 或 AES-256-GCM 加密迁移包",
+      subtitle: "导出 OpenSSH ssh_config、.xsh 会话文件或 AES-256-GCM 加密迁移包",
       icon: <Archive className="w-4 h-4 text-[var(--sig-emerald)]" />,
       run: () => openSettingsTab("backup"),
     });
@@ -85,9 +86,17 @@ export const CommandPalette: React.FC = () => {
       id: "act-shortcuts",
       kind: "Help",
       title: "查看全部快捷键一览 (Ctrl+/)",
-      subtitle: "浏览全局工作区、终端窗格与 Xftp 双栏文件管理快捷键",
+      subtitle: "浏览全局工作区、终端窗格与 SFTP 双栏文件管理快捷键",
       icon: <Keyboard className="w-4 h-4 text-[var(--accent)]" />,
       run: () => setShortcutsOpen(true),
+    });
+    list.push({
+      id: "act-about",
+      kind: "Help",
+      title: "关于 ArcShell · 检查更新与导出脱敏诊断包",
+      subtitle: "查看版本信息、授权状态、检测国内镜像更新或导出脱敏日志报告",
+      icon: <Info className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => setAboutOpen(true),
     });
     list.push({
       id: "act-demo",
@@ -141,7 +150,7 @@ export const CommandPalette: React.FC = () => {
     });
     list.push({
       id: "act-compose",
-      kind: "Xshell",
+      kind: "Workbench",
       title: "切换命令行编排栏 (Alt+C)",
       subtitle: "支持多行命令编排、历史搜索与全部会话广播",
       icon: <Terminal className="w-4 h-4 text-[var(--accent)]" />,
@@ -152,7 +161,7 @@ export const CommandPalette: React.FC = () => {
     });
     list.push({
       id: "act-quickbar",
-      kind: "Xshell",
+      kind: "Workbench",
       title: "切换快捷命令栏 (Alt+Q)",
       subtitle: "顶部单行收藏命令速发栏",
       icon: <Zap className="w-4 h-4 text-[var(--sig-amber)]" />,
@@ -218,10 +227,11 @@ export const CommandPalette: React.FC = () => {
     toggleTelemetry,
     setSidebarView,
     setKeyManagerOpen,
-    openXftpTab,
-    openXftpWindow,
+    openSftpTab,
+    openSftpWindow,
     openSettingsTab,
     setShortcutsOpen,
+    setAboutOpen,
     togglePaneLock,
     updateSettings,
   ]);

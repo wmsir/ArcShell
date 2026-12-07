@@ -148,7 +148,45 @@ fn migrate_legacy_configs_if_needed(sources: &[PathBuf], target: &Path) {
     copy_dir_files_if_missing(&src.join("ssh_keys"), &target.join("ssh_keys"), true);
 }
 
+pub const PORTABLE_MARKER_FILE: &str = ".arcshell-portable";
+pub const APP_IDENTIFIER: &str = "cn.fwpt.arcshell";
+pub const LEGACY_APP_IDENTIFIER: &str = "com.arcshell.workbench";
+
+fn has_initialized_config(dir: &Path) -> bool {
+    [".vault.key", "hosts.json", "settings.json"]
+        .iter()
+        .any(|name| dir.join(name).is_file())
+}
+
+fn is_portable_exe_name(exe_path: Option<&Path>) -> bool {
+    exe_path
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().contains("portable"))
+}
+
+pub fn is_portable_data_dir(data_dir: &Path) -> bool {
+    let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    else {
+        return false;
+    };
+    let portable = exe_dir.join(PORTABLE_CONFIG_DIR_NAME);
+    let norm_data = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let norm_portable = fs::canonicalize(&portable).unwrap_or(portable);
+    norm_data == norm_portable
+}
+
 pub fn resolve_data_dir_with(exe_dir: Option<&Path>, fallback_app_data: Option<PathBuf>) -> PathBuf {
+    resolve_data_dir_with_mode(exe_dir, fallback_app_data, false)
+}
+
+pub fn resolve_data_dir_with_mode(
+    exe_dir: Option<&Path>,
+    fallback_app_data: Option<PathBuf>,
+    force_portable: bool,
+) -> PathBuf {
     let mut legacy_sources = Vec::new();
     if let Some(ed) = exe_dir {
         legacy_sources.push(ed.to_path_buf());
@@ -156,13 +194,15 @@ pub fn resolve_data_dir_with(exe_dir: Option<&Path>, fallback_app_data: Option<P
     if let Some(ref fb) = fallback_app_data {
         legacy_sources.push(fb.clone());
     }
-    resolve_data_dir_internal(exe_dir, fallback_app_data, &legacy_sources)
+    resolve_data_dir_internal(exe_dir, fallback_app_data, &legacy_sources, force_portable)
 }
 
 pub fn resolve_data_dir(fallback_app_data: Option<PathBuf>) -> PathBuf {
-    let exe_dir = std::env::current_exe()
-        .ok()
+    let exe_path = std::env::current_exe().ok();
+    let exe_dir = exe_path
+        .as_deref()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let force_portable = is_portable_exe_name(exe_path.as_deref());
     let mut legacy_sources = Vec::new();
     if let Some(ref ed) = exe_dir {
         legacy_sources.push(ed.clone());
@@ -171,24 +211,35 @@ pub fn resolve_data_dir(fallback_app_data: Option<PathBuf>) -> PathBuf {
         legacy_sources.push(fb.clone());
     }
     if let Some(d) = dirs::data_dir() {
-        legacy_sources.push(d.join("com.arcshell.workbench"));
+        legacy_sources.push(d.join(APP_IDENTIFIER));
+        legacy_sources.push(d.join(LEGACY_APP_IDENTIFIER));
     }
     if let Some(d) = dirs::data_local_dir() {
-        legacy_sources.push(d.join("com.arcshell.workbench"));
+        legacy_sources.push(d.join(APP_IDENTIFIER));
+        legacy_sources.push(d.join(LEGACY_APP_IDENTIFIER));
         legacy_sources.push(d.join("ArcShell"));
     }
-    resolve_data_dir_internal(exe_dir.as_deref(), fallback_app_data, &legacy_sources)
+    resolve_data_dir_internal(
+        exe_dir.as_deref(),
+        fallback_app_data,
+        &legacy_sources,
+        force_portable,
+    )
 }
 
 fn resolve_data_dir_internal(
     exe_dir: Option<&Path>,
     fallback_app_data: Option<PathBuf>,
     legacy_sources: &[PathBuf],
+    force_portable: bool,
 ) -> PathBuf {
     let target = if let Some(ed) = exe_dir {
         if !is_inside_macos_app_bundle(ed) {
             let portable = ed.join(PORTABLE_CONFIG_DIR_NAME);
-            if dir_is_writable_or_creatable(&portable) {
+            let wants_portable = force_portable
+                || ed.join(PORTABLE_MARKER_FILE).is_file()
+                || has_initialized_config(&portable);
+            if wants_portable && dir_is_writable_or_creatable(&portable) {
                 Some(portable)
             } else {
                 None
@@ -200,7 +251,7 @@ fn resolve_data_dir_internal(
         None
     }
     .or(fallback_app_data)
-    .or_else(|| dirs::data_dir().map(|p| p.join("com.arcshell.workbench")))
+    .or_else(|| dirs::data_dir().map(|p| p.join(APP_IDENTIFIER)))
     .or_else(|| dirs::data_local_dir().map(|p| p.join("ArcShell")))
     .unwrap_or_else(|| PathBuf::from(PORTABLE_CONFIG_DIR_NAME));
 
@@ -2531,7 +2582,12 @@ Host *
         legacy_mgr.save_settings(legacy_settings).await.unwrap();
         drop(legacy_mgr);
 
-        // Resolve portable dir next to exe_dir -> <exe_dir>/config and migrate non-destructively
+        // 1. Fresh installed app (no portable marker / no existing exe-sibling config) uses system AppData
+        let installed_target = resolve_data_dir_with(Some(&exe_dir), Some(legacy_dir.clone()));
+        assert_eq!(installed_target, legacy_dir);
+
+        // 2. Explicit portable mode (.arcshell-portable marker) resolves <exe_dir>/config and migrates non-destructively
+        fs::write(exe_dir.join(PORTABLE_MARKER_FILE), b"").unwrap();
         let target = resolve_data_dir_with(Some(&exe_dir), Some(legacy_dir.clone()));
         assert_eq!(target, exe_dir.join(PORTABLE_CONFIG_DIR_NAME));
         assert!(target.join("hosts.json").is_file());

@@ -14,8 +14,8 @@ import { isOhosRuntime } from "../lib/bridge";
 import type { PaneNode, TabItem } from "../types";
 import { TerminalPane } from "./TerminalPane";
 
-const XftpWorkspace = lazy(() =>
-  import("./XftpWorkspace").then((m) => ({ default: m.XftpWorkspace }))
+const SftpWorkspace = lazy(() =>
+  import("./SftpWorkspace").then((m) => ({ default: m.SftpWorkspace }))
 );
 
 interface SplitRendererProps {
@@ -102,7 +102,7 @@ export const TerminalStage: React.FC = () => {
     connectSavedHost,
     openDemoSession,
     openLocalSession,
-    openXftpTab,
+    openSftpTab,
     openHostModal,
     importSshConfig,
     toggleBroadcastMode,
@@ -173,12 +173,12 @@ export const TerminalStage: React.FC = () => {
             {isOhosRuntime() ? (
               <button
                 type="button"
-                onClick={() => openXftpTab()}
+                onClick={() => openSftpTab()}
                 className="p-3.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-left space-y-1.5 transition-colors cursor-pointer"
               >
                 <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />
                 <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                  打开 Xftp 双栏传输
+                  打开 SFTP 双栏传输
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
                   沙箱与远程 SFTP 双栏同步浏览、目录对比与批量队列
@@ -203,14 +203,14 @@ export const TerminalStage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => openXftpTab()}
+            onClick={() => openSftpTab()}
             className="w-full px-4 py-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] flex items-center justify-between text-left transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-2.5">
               <ArrowLeftRight className="w-4 h-4 text-[var(--accent)] shrink-0" />
               <div>
                 <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                  打开 Xftp 全屏双栏文件传输工作区 (Alt+F)
+                  打开 SFTP 全屏双栏文件传输工作区 (Alt+F)
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
                   本地与远程双向拖拽、目录对比、同步浏览、多文件队列与操作审计
@@ -317,15 +317,15 @@ export const TerminalStage: React.FC = () => {
               }}
               className={`absolute inset-0 ${visible ? "flex" : "hidden"}`}
             >
-              {tab.viewMode === "xftp" ? (
+              {tab.viewMode === "sftp" ? (
                 <Suspense
                   fallback={
                     <div className="flex-1 flex items-center justify-center text-[12px] text-[var(--text-muted)]">
-                      正在加载 Xftp 文件传输工作区...
+                      正在加载 SFTP 双栏文件传输工作区...
                     </div>
                   }
                 >
-                  <XftpWorkspace tab={tab} />
+                  <SftpWorkspace tab={tab} />
                 </Suspense>
               ) : maximizedLeaf ? (
                 <TerminalPane

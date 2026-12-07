@@ -20,7 +20,7 @@ const GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
       { keys: `${MOD} + K`, desc: "打开快速连接 / 命令面板" },
       { keys: `${MOD} + /`, desc: "打开快捷键一览指南" },
       { keys: `${MOD} + Shift + T / Alt + N`, desc: "新建服务器主机连接" },
-      { keys: "Alt + F", desc: "打开 Xftp 双栏文件传输工作区" },
+      { keys: "Alt + F", desc: "打开 SFTP 双栏文件传输工作区" },
       { keys: "Ctrl + Tab / Ctrl + Shift + Tab", desc: "切换下一个 / 上一个标签页" },
       { keys: "Alt + 1 .. 9", desc: "直接跳转第 1 - 9 个标签页" },
       { keys: "Alt + C", desc: "显示 / 隐藏命令行编排栏" },
@@ -38,7 +38,7 @@ const GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
     ],
   },
   {
-    title: "Xftp 文件管理",
+    title: "SFTP 双栏文件管理",
     items: [
       { keys: "F5", desc: "刷新当前聚焦面板目录" },
       { keys: "Backspace", desc: "返回当前面板上级目录" },

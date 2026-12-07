@@ -1,15 +1,18 @@
+use crate::diagnostics::{
+    self, build_diagnostics_report, logs_dir_for, DiagnosticsSummary,
+};
 use crate::mcp::{McpAuditCallback, McpEngine};
 use crate::mcp_http::McpServerController;
 use crate::models::{
-    AppSettings, ConfigBundleExportOptions, CreateTunnelRequest, GenerateKeyRequest, HostInput,
-    QuickConnectRequest, Snippet,
+    AppMeta, AppSettings, ConfigBundleExportOptions, CreateTunnelRequest, GenerateKeyRequest,
+    HostInput, QuickConnectRequest, Snippet,
 };
 use crate::sftp::ProgressCallback;
 use crate::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
 use crate::storage::{
     list_local_dir_with_fallback, list_local_roots_with_extra, local_create_dir, local_delete,
     local_rename, render_ssh_config_for_ad_hoc, resolve_data_dir, save_text_atomic,
-    strip_win_verbatim,
+    strip_win_verbatim, APP_IDENTIFIER,
 };
 use crate::tunnel::TunnelUpdateCallback;
 use crate::ArcShellCore;
@@ -228,6 +231,7 @@ impl BridgeRuntime {
         let exports_dir = data_dir.join("exports");
         let _ = fs::create_dir_all(&exports_dir);
         let _ = fs::create_dir_all(&cache_dir);
+        diagnostics::init(&data_dir, false);
 
         let core = Arc::new(ArcShellCore::new(data_dir.clone())?);
         let clients: Arc<StdMutex<HashMap<String, ClientQueue>>> =
@@ -1101,6 +1105,33 @@ async fn dispatch_command(
             push_control_to_clients(&clients, None, "settings-updated", Value::Null);
             Ok(json!(status))
         }
+        "get_app_meta" => {
+            let logs_dir = logs_dir_for(core.storage.data_dir());
+            Ok(json!(AppMeta {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                identifier: APP_IDENTIFIER.to_string(),
+                os: std::env::consts::OS.to_string(),
+                arch: std::env::consts::ARCH.to_string(),
+                portable: false,
+                data_dir: strip_win_verbatim(&core.storage.data_dir().to_string_lossy()),
+                logs_dir: strip_win_verbatim(&logs_dir.to_string_lossy()),
+            }))
+        }
+        "export_diagnostics_report" => {
+            let saved_hosts = core.storage.list_hosts().await.len();
+            let active_sessions = core.ssh.list_active_sessions().await.len();
+            let mcp_enabled = core.storage.get_settings().await.mcp.enabled;
+            let summary = DiagnosticsSummary {
+                saved_hosts,
+                active_sessions,
+                mcp_enabled,
+            };
+            Ok(json!(build_diagnostics_report(
+                core.storage.data_dir(),
+                false,
+                Some(&summary),
+            )))
+        }
         "mcp_test_ping" => {
             let init = mcp
                 .engine
@@ -1158,7 +1189,7 @@ mod tests {
         let (data, dl, cache) = make_temp_env("async_iso");
         let base = data.parent().unwrap().to_path_buf();
         let br = BridgeRuntime::new(data, dl, cache).expect("init runtime");
-        br.register_client("xftp");
+        br.register_client("sftp");
 
         let host_payload = json!({
             "input": {
@@ -1194,11 +1225,11 @@ mod tests {
             .iter()
             .any(|e| e.event_type == "hosts-updated"));
 
-        let xftp_events = poll_parsed(&br, "xftp");
-        assert!(xftp_events
+        let sftp_events = poll_parsed(&br, "sftp");
+        assert!(sftp_events
             .iter()
             .any(|e| e.event_type == "hosts-updated"));
-        assert!(!xftp_events.iter().any(|e| e.event_type == "cmd-result"));
+        assert!(!sftp_events.iter().any(|e| e.event_type == "cmd-result"));
 
         let _ = fs::remove_dir_all(base);
     }

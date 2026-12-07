@@ -50,7 +50,7 @@ import {
 import { useAppStore } from "../store/useAppStore";
 import type { LocalFsEntry, SftpEntry, TabItem } from "../types";
 
-interface XftpWorkspaceProps {
+interface SftpWorkspaceProps {
   tab: TabItem;
   standalone?: boolean;
   onSwitchStandaloneSession?: (sessionId: string) => void;
@@ -131,7 +131,7 @@ function formatTimeHmS(tsMs: number): string {
   ).padStart(2, "0")}`;
 }
 
-export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
+export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
   tab,
   standalone = false,
   onSwitchStandaloneSession,
@@ -143,8 +143,8 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     updateSettings,
     connectSavedHost,
     openDemoSession,
-    switchXftpTabSession,
-    openXftpWindow,
+    switchSftpTabSession,
+    openSftpWindow,
     syncActiveBackendSessions,
     openTerminalForSession,
     localDirPath,
@@ -155,9 +155,9 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     transfers,
     cancelTransfer,
     clearCompletedTransfers,
-    xftpLogs,
-    pushXftpLog,
-    clearXftpLogs,
+    sftpLogs,
+    pushSftpLog,
+    clearSftpLogs,
     sftpRefreshTick,
     sftpTargetPathBySession,
     setEditorState,
@@ -334,7 +334,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
             return { items: updated, idx: updated.length - 1 };
           });
         }
-        pushXftpLog({ op: "LIST", detail: res.path, ok: true });
+        pushSftpLog({ op: "LIST", detail: res.path, ok: true });
 
         if (allowSync && syncBrowse && prevRemote && res.path !== prevRemote) {
           if (parentPosix(prevRemote) === res.path) {
@@ -353,7 +353,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
           }
         }
       } catch (err) {
-        pushXftpLog({ op: "LIST", detail: `${targetPath}: ${String(err)}`, ok: false });
+        pushSftpLog({ op: "LIST", detail: `${targetPath}: ${String(err)}`, ok: false });
         toast.error(`读取远程目录失败: ${String(err)}`);
       } finally {
         setRemoteLoading(false);
@@ -431,9 +431,9 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
         dpr > 1 ? [[x, y], [x / dpr, y / dpr]] : [[x, y]];
       for (const [cx, cy] of coords) {
         const el = document.elementFromPoint(cx, cy) as HTMLElement | null;
-        const host = el?.closest<HTMLElement>("[data-xftp-remote-drop-dir]");
-        if (host?.dataset.xftpRemoteDropDir) {
-          return host.dataset.xftpRemoteDropDir;
+        const host = el?.closest<HTMLElement>("[data-sftp-remote-drop-dir]");
+        if (host?.dataset.sftpRemoteDropDir) {
+          return host.dataset.sftpRemoteDropDir;
         }
       }
       return null;
@@ -450,11 +450,11 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
             void bridge
               .sftpUpload(sessionKind, sessionId, ev.paths, dir)
               .then(() => {
-                pushXftpLog({ op: "UPLOAD", detail: `${ev.paths.length} 项 → ${dir}`, ok: true });
+                pushSftpLog({ op: "UPLOAD", detail: `${ev.paths.length} 项 → ${dir}`, ok: true });
                 toast.success(`已加入上传队列 (${ev.paths.length} 项) → ${dir}`);
               })
               .catch((err) => {
-                pushXftpLog({ op: "UPLOAD", detail: String(err), ok: false });
+                pushSftpLog({ op: "UPLOAD", detail: String(err), ok: false });
                 toast.error(`上传失败: ${String(err)}`);
               });
           }
@@ -471,7 +471,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       active = false;
       unlisten?.();
     };
-  }, [sessionId, sessionKind, pushXftpLog]);
+  }, [sessionId, sessionKind, pushSftpLog]);
 
   // Visible sorted entries
   const visibleLocal = useMemo(() => {
@@ -584,10 +584,10 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     if (!sessionId || paths.length === 0) return;
     try {
       await bridge.sftpUpload(sessionKind, sessionId, paths, targetDir);
-      pushXftpLog({ op: "UPLOAD", detail: `${paths.length} 项 → ${targetDir}`, ok: true });
+      pushSftpLog({ op: "UPLOAD", detail: `${paths.length} 项 → ${targetDir}`, ok: true });
       toast.success(`已加入上传队列 (${paths.length} 项) → ${targetDir}`);
     } catch (err) {
-      pushXftpLog({ op: "UPLOAD", detail: String(err), ok: false });
+      pushSftpLog({ op: "UPLOAD", detail: String(err), ok: false });
       toast.error(`上传失败: ${String(err)}`);
     }
   };
@@ -598,14 +598,14 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       for (const item of items) {
         await bridge.sftpDownload(sessionKind, sessionId, item.path, targetLocalDir, item.isDir);
       }
-      pushXftpLog({
+      pushSftpLog({
         op: "DOWNLOAD",
         detail: `${items.length} 项 → ${targetLocalDir}`,
         ok: true,
       });
       toast.success(`已加入下载队列 (${items.length} 项) → ${targetLocalDir}`);
     } catch (err) {
-      pushXftpLog({ op: "DOWNLOAD", detail: String(err), ok: false });
+      pushSftpLog({ op: "DOWNLOAD", detail: String(err), ok: false });
       toast.error(`下载失败: ${String(err)}`);
     }
   };
@@ -632,9 +632,9 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     try {
       const content = await bridge.sftpReadText(sessionKind, sessionId, entry.path);
       setEditorState({ sessionId, kind: sessionKind, path: entry.path, content });
-      pushXftpLog({ op: "EDIT", detail: entry.path, ok: true });
+      pushSftpLog({ op: "EDIT", detail: entry.path, ok: true });
     } catch (err) {
-      pushXftpLog({ op: "EDIT", detail: `${entry.path}: ${String(err)}`, ok: false });
+      pushSftpLog({ op: "EDIT", detail: `${entry.path}: ${String(err)}`, ok: false });
       toast.error(`无法打开文件编辑器: ${String(err)}`);
     }
   };
@@ -642,14 +642,14 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
   const handleCdTerminal = async (dirPath: string) => {
     if (!sessionId) return;
     const panes = Object.values(useAppStore.getState().tabs)
-      .filter((t) => t.viewMode !== "xftp")
+      .filter((t) => t.viewMode !== "sftp")
       .flatMap((t) => (t.primarySessionId === sessionId ? [t.activePaneId] : []));
     if (panes.length === 0) {
       openTerminalForSession(sessionId);
       setTimeout(() => {
         const latestTab = useAppStore
           .getState()
-          .tabs.find((t) => t.viewMode !== "xftp" && t.primarySessionId === sessionId);
+          .tabs.find((t) => t.viewMode !== "sftp" && t.primarySessionId === sessionId);
         if (latestTab) {
           void bridge.writeShellPane(sessionKind, latestTab.activePaneId, `cd ${quotePosix(dirPath)}\r`);
         }
@@ -671,10 +671,10 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
     try {
       const res = await bridge.execRemoteCommand(sessionId, cmd);
       if (res.exitCode !== 0) {
-        pushXftpLog({ op: "EXEC", detail: `${label}: ${res.stderr}`, ok: false });
+        pushSftpLog({ op: "EXEC", detail: `${label}: ${res.stderr}`, ok: false });
         toast.error(`执行失败 (exit ${res.exitCode}): ${res.stderr || res.stdout}`, { id: toastId });
       } else {
-        pushXftpLog({ op: "EXEC", detail: label, ok: true });
+        pushSftpLog({ op: "EXEC", detail: label, ok: true });
         toast.success(`已完成：${label}`, { id: toastId });
         void fetchRemote(remotePath, false, false);
       }
@@ -730,19 +730,19 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       if (localPrompt.mode === "mkdir") {
         const nextDir = joinLocalPath(localDirPath, val);
         await bridge.localMkdir(nextDir);
-        pushXftpLog({ op: "L_MKDIR", detail: nextDir, ok: true });
+        pushSftpLog({ op: "L_MKDIR", detail: nextDir, ok: true });
         toast.success(`已创建本地文件夹 ${val}`);
       } else if (localPrompt.mode === "rename" && localPrompt.targetPath) {
         const parent = parentLocalPath(localPrompt.targetPath) || localDirPath;
         const nextPath = joinLocalPath(parent, val);
         await bridge.localRename(localPrompt.targetPath, nextPath);
-        pushXftpLog({ op: "L_RENAME", detail: `${localPrompt.targetPath} → ${nextPath}`, ok: true });
+        pushSftpLog({ op: "L_RENAME", detail: `${localPrompt.targetPath} → ${nextPath}`, ok: true });
         toast.success(`已重命名为 ${val}`);
       }
       setLocalPrompt(null);
       await loadLocalDir(localDirPath);
     } catch (err) {
-      pushXftpLog({ op: "LOCAL", detail: String(err), ok: false });
+      pushSftpLog({ op: "LOCAL", detail: String(err), ok: false });
       toast.error(`本地操作失败: ${String(err)}`);
     }
   };
@@ -753,7 +753,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       for (const item of localDeleteTargets) {
         await bridge.localDelete(item.path, item.isDir);
       }
-      pushXftpLog({
+      pushSftpLog({
         op: "L_DELETE",
         detail: `删除 ${localDeleteTargets.length} 项本地文件`,
         ok: true,
@@ -763,7 +763,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       setLocalSelectedPaths([]);
       await loadLocalDir(localDirPath);
     } catch (err) {
-      pushXftpLog({ op: "L_DELETE", detail: String(err), ok: false });
+      pushSftpLog({ op: "L_DELETE", detail: String(err), ok: false });
       toast.error(`删除本地文件失败: ${String(err)}`);
     }
   };
@@ -777,24 +777,24 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       if (remotePrompt.mode === "mkdir") {
         const target = joinPosix(remotePrompt.parentOrOld, val);
         await bridge.sftpMkdir(sessionKind, sessionId, target);
-        pushXftpLog({ op: "MKDIR", detail: target, ok: true });
+        pushSftpLog({ op: "MKDIR", detail: target, ok: true });
         toast.success(`已创建目录 ${target}`);
       } else if (remotePrompt.mode === "mkfile") {
         const target = joinPosix(remotePrompt.parentOrOld, val);
         await bridge.sftpCreateFile(sessionKind, sessionId, target);
-        pushXftpLog({ op: "MKFILE", detail: target, ok: true });
+        pushSftpLog({ op: "MKFILE", detail: target, ok: true });
         toast.success(`已创建文件 ${target}`);
       } else if (remotePrompt.mode === "rename") {
         const parent = parentPosix(remotePrompt.parentOrOld);
         const target = joinPosix(parent, val);
         await bridge.sftpRename(sessionKind, sessionId, remotePrompt.parentOrOld, target);
-        pushXftpLog({ op: "RENAME", detail: `${remotePrompt.parentOrOld} → ${target}`, ok: true });
+        pushSftpLog({ op: "RENAME", detail: `${remotePrompt.parentOrOld} → ${target}`, ok: true });
         toast.success(`已重命名为 ${val}`);
       }
       setRemotePrompt(null);
       await fetchRemote(remotePath, false, false);
     } catch (err) {
-      pushXftpLog({ op: "REMOTE", detail: String(err), ok: false });
+      pushSftpLog({ op: "REMOTE", detail: String(err), ok: false });
       toast.error(`远程操作失败: ${String(err)}`);
     }
   };
@@ -805,7 +805,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       for (const item of remoteDeleteTargets) {
         await bridge.sftpDelete(sessionKind, sessionId, item.path, item.isDir);
       }
-      pushXftpLog({
+      pushSftpLog({
         op: "DELETE",
         detail: `删除 ${remoteDeleteTargets.length} 项远程条目`,
         ok: true,
@@ -815,13 +815,13 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       setRemoteSelectedPaths([]);
       await fetchRemote(remotePath, false, false);
     } catch (err) {
-      pushXftpLog({ op: "DELETE", detail: String(err), ok: false });
+      pushSftpLog({ op: "DELETE", detail: String(err), ok: false });
       toast.error(`远程删除失败: ${String(err)}`);
     }
   };
 
-  // Connect a saved host from inside Xftp without leaving the workspace
-  const handleConnectFromXftp = async (hostId: string) => {
+  // Connect a saved host from inside SFTP workspace without leaving
+  const handleConnectFromSftp = async (hostId: string) => {
     if (hostId === "__demo__") {
       const before = new Set(Object.keys(useAppStore.getState().sessions));
       openDemoSession();
@@ -832,7 +832,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
         if (standalone && onSwitchStandaloneSession) {
           onSwitchStandaloneSession(after.sessionId);
         } else {
-          switchXftpTabSession(tab.id, after.sessionId);
+          switchSftpTabSession(tab.id, after.sessionId);
           useAppStore.getState().setActiveTab(tab.id);
         }
       }
@@ -849,7 +849,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
       if (standalone && onSwitchStandaloneSession) {
         onSwitchStandaloneSession(after.sessionId);
       } else {
-        switchXftpTabSession(tab.id, after.sessionId);
+        switchSftpTabSession(tab.id, after.sessionId);
         useAppStore.getState().setActiveTab(tab.id);
       }
     }
@@ -1033,12 +1033,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
 
   return (
     <div className="flex-1 h-full w-full min-w-0 min-h-0 flex flex-col bg-[var(--bg-void)] select-none">
-      {/* Zone 1: Top Xftp Command Bar */}
+      {/* Zone 1: Top SFTP Command Bar */}
       <div className="min-h-[42px] shrink-0 px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)] whitespace-nowrap shrink-0">
             <HardDrive className="w-4 h-4 text-[var(--accent)] shrink-0" />
-            <span>Xftp 双栏传输</span>
+            <span>SFTP 双栏传输</span>
           </div>
 
           <select
@@ -1046,12 +1046,12 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
             onChange={(e) => {
               const v = e.target.value;
               if (v.startsWith("connect:")) {
-                void handleConnectFromXftp(v.slice("connect:".length));
+                void handleConnectFromSftp(v.slice("connect:".length));
               } else if (v) {
                 if (standalone && onSwitchStandaloneSession) {
                   onSwitchStandaloneSession(v);
                 } else {
-                  switchXftpTabSession(tab.id, v);
+                  switchSftpTabSession(tab.id, v);
                 }
               }
             }}
@@ -1108,7 +1108,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
           ) : !activeSession ? (
             <button
               type="button"
-              onClick={() => void handleConnectFromXftp("__demo__")}
+              onClick={() => void handleConnectFromSftp("__demo__")}
               className="h-7 px-2.5 rounded-[5px] bg-[var(--sig-emerald)]/12 border border-[var(--sig-emerald)]/35 text-[var(--sig-emerald)] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -1119,9 +1119,9 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
           {!standalone && (
             <button
               type="button"
-              onClick={() => void openXftpWindow(sessionId || undefined)}
+              onClick={() => void openSftpWindow(sessionId || undefined)}
               className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              title="在新独立窗口中打开 Xftp 文件传输 (共享已连接会话)"
+              title="在新独立窗口中打开 SFTP 双栏文件传输 (共享已连接会话)"
             >
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
               <span>独立窗口</span>
@@ -1678,7 +1678,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
         <section
           tabIndex={0}
           onKeyDown={handleRemoteKeyDown}
-          data-xftp-remote-drop-dir={remotePath}
+          data-sftp-remote-drop-dir={remotePath}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("application/x-arcshell-local-batch")) {
               e.preventDefault();
@@ -1716,7 +1716,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
               </p>
               <button
                 type="button"
-                onClick={() => void handleConnectFromXftp("__demo__")}
+                onClick={() => void handleConnectFromSftp("__demo__")}
                 className="h-8 px-3.5 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold cursor-pointer"
               >
                 启动演示服务器
@@ -2049,7 +2049,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                       return (
                         <tr
                           key={entry.path}
-                          data-xftp-remote-drop-dir={entry.isDir ? entry.path : parentPosix(entry.path)}
+                          data-sftp-remote-drop-dir={entry.isDir ? entry.path : parentPosix(entry.path)}
                           draggable
                           onDragStart={(e) => {
                             const items = remoteSelectedPaths.includes(entry.path)
@@ -2203,7 +2203,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                 { id: "all", label: `传输队列 (${transfers.length})`, activeCount: activeTransfers.length },
                 { id: "completed", label: `已完成 (${completedTransfers.length})` },
                 { id: "failed", label: `失败/取消 (${failedTransfers.length})` },
-                { id: "logs", label: `操作日志 (${xftpLogs.length})` },
+                { id: "logs", label: `操作日志 (${sftpLogs.length})` },
               ] as const
             ).map((t) => (
               <button
@@ -2233,7 +2233,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
             {queueTab === "logs" ? (
               <button
                 type="button"
-                onClick={clearXftpLogs}
+                onClick={clearSftpLogs}
                 className="text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 清空日志
@@ -2263,7 +2263,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
             {queueTab === "logs" ? (
               <table className="w-full text-[11px] font-mono-code border-collapse">
                 <tbody className="divide-y divide-[var(--border-hairline)]/60">
-                  {xftpLogs.map((log) => (
+                  {sftpLogs.map((log) => (
                     <tr key={log.id} className="hover:bg-[var(--bg-hover)]/50">
                       <td className="w-20 px-2.5 py-1 text-[var(--text-muted)]">
                         {formatTimeHmS(log.timestampMs)}
@@ -2285,7 +2285,7 @@ export const XftpWorkspace: React.FC<XftpWorkspaceProps> = ({
                       </td>
                     </tr>
                   ))}
-                  {xftpLogs.length === 0 && (
+                  {sftpLogs.length === 0 && (
                     <tr>
                       <td colSpan={4} className="py-6 text-center text-[var(--text-muted)]">
                         暂无 SFTP/本地文件操作日志

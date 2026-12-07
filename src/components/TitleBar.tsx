@@ -6,6 +6,7 @@ import {
   Edit3,
   ExternalLink,
   FileCode2,
+  Info,
   Keyboard,
   Minus,
   PanelLeft,
@@ -50,13 +51,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     toggleBroadcastMode,
     openDemoSession,
     openLocalSession,
-    openXftpTab,
-    openXftpWindow,
+    openSftpTab,
+    openSftpWindow,
     exportSshConfig,
     openHostModal,
     setCommandPaletteOpen,
     setSettingsOpen,
     setShortcutsOpen,
+    setAboutOpen,
     cycleUiTheme,
     settings,
   } = useAppStore();
@@ -218,12 +220,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               ) : (
                 <span className="truncate flex-1">{tab.title}</span>
               )}
-              {tab.viewMode === "xftp" && (
+              {tab.viewMode === "sftp" && (
                 <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">
-                  XFTP
+                  SFTP
                 </span>
               )}
-              {tab.viewMode !== "xftp" && tab.protocol === "telnet" && (
+              {tab.viewMode !== "sftp" && tab.protocol === "telnet" && (
                 <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]">
                   TEL
                 </span>
@@ -285,12 +287,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => openXftpTab()}
+            onClick={() => openSftpTab()}
             className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 border border-[var(--accent)]/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            title="打开 Xftp 全屏双栏文件传输工作区 (Alt+F)"
+            title="打开 SFTP 双栏文件传输工作区 (Alt+F)"
           >
             <ArrowLeftRight className="w-3 h-3 shrink-0" />
-            <span className="hidden lg:inline">Xftp 传输</span>
+            <span className="hidden lg:inline">SFTP 双栏</span>
           </button>
       </div>
 
@@ -311,6 +313,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           title={`切换界面主题 (当前: ${settings.theme})`}
         >
           <SunMoon className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setAboutOpen(true)}
+          className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+          title="关于 ArcShell · 检查更新与诊断包"
+        >
+          <Info className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
@@ -364,23 +374,23 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           }}
           className="fixed z-50 w-[205px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-[var(--shadow-popover)] text-[12px]"
         >
-          {menuTab.viewMode !== "xftp" && menuTab.kind !== "local" && menuTab.protocol !== "telnet" && (
+          {menuTab.viewMode !== "sftp" && menuTab.kind !== "local" && menuTab.protocol !== "telnet" && (
             <>
               <button
                 type="button"
-                onClick={() => openXftpTab(menuTab.primarySessionId)}
+                onClick={() => openSftpTab(menuTab.primarySessionId)}
                 className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer text-left"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-                <span>打开 Xftp 文件传输</span>
+                <span>打开 SFTP 双栏传输</span>
               </button>
               <button
                 type="button"
-                onClick={() => void openXftpWindow(menuTab.primarySessionId)}
+                onClick={() => void openSftpWindow(menuTab.primarySessionId)}
                 className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
               >
                 <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                <span>在独立窗口打开 Xftp</span>
+                <span>在独立窗口打开 SFTP</span>
               </button>
               <button
                 type="button"

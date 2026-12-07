@@ -3,15 +3,41 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - "EULA.txt"
   pull_request:
     branches: [main]
 
 jobs:
   check-and-test:
-    runs-on: ubuntu-22.04
+    name: Verify UI & Rust Tests (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux Ubuntu 22.04
+            os: ubuntu-22.04
+            run_clippy: true
+          - label: Windows x64
+            os: windows-latest
+            run_clippy: false
+          - label: macOS ARM64
+            os: macos-15
+            run_clippy: false
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Verify version synchronization across all targets
+        if: runner.os != 'Windows'
+        run: python3 scripts/bump_version.py --check
+
+      - name: Verify version synchronization across all targets (Windows)
+        if: runner.os == 'Windows'
+        run: python scripts/bump_version.py --check
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -19,32 +45,45 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
       - name: Install Linux Tauri system deps
+        if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
             patchelf
 
-      - name: Install & Build Frontend
+      - name: Install, Unit Test & Build Frontend
         run: |
           npm ci
+          npm test
           npx tsc --noEmit
           npm run build
 
-      - name: Run Rust Clippy (-D warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: arcshell-ci-${{ runner.os }}
 
       - name: Run Rust Workspace Tests
         run: cargo test --workspace
+
+      - name: Run Rust Clippy (-D warnings)
+        if: matrix.run_clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Check Third-Party License Compliance (cargo-deny)
+        if: matrix.run_clippy
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
 
   harmonyos-build:
     name: HarmonyOS (arm64 HAP)
@@ -55,8 +94,8 @@ jobs:
 
       - name: Install System Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl1-mesa-dev
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -67,6 +106,7 @@ jobs:
       - name: Build Web Frontend into HarmonyOS rawfile
         run: |
           npm ci
+          npm test
           npm run build
           mkdir -p harmonyos/entry/src/main/resources/rawfile/web
           cp -r dist/* harmonyos/entry/src/main/resources/rawfile/web/

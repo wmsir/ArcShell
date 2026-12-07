@@ -110,7 +110,7 @@ export function parseXshText(text: string, fileName: string): HostInput | null {
 
   return {
     name: baseName,
-    group: "Xshell Import",
+    group: "Imported (.xsh)",
     host,
     port,
     username,
@@ -118,7 +118,7 @@ export function parseXshText(text: string, fileName: string): HostInput | null {
     protocol,
     termType: term["Type"] || "xterm-256color",
     notes: sessionInfo["Description"] || undefined,
-    tags: ["xshell"],
+    tags: ["xsh"],
   };
 }
 

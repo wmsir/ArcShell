@@ -11,17 +11,17 @@ interface BackHandlerEntry {
 
 class HostStateStore {
   mainContext: common.UIAbilityContext | undefined = undefined;
-  xftpContext: common.UIAbilityContext | undefined = undefined;
+  sftpContext: common.UIAbilityContext | undefined = undefined;
   mainWindow: window.Window | undefined = undefined;
-  xftpWindow: window.Window | undefined = undefined;
+  sftpWindow: window.Window | undefined = undefined;
   dataDir: string = '';
   downloadDir: string = '';
   cacheDir: string = '';
-  initialXftpSession: string = '';
+  initialSftpSession: string = '';
   initialized: boolean = false;
   currentTheme: string = 'light';
   mainBack: BackHandlerEntry = { canConsume: false, controller: undefined };
-  xftpBack: BackHandlerEntry = { canConsume: false, controller: undefined };
+  sftpBack: BackHandlerEntry = { canConsume: false, controller: undefined };
 }
 
 export const ohosHostState: HostStateStore = new HostStateStore();
@@ -44,18 +44,18 @@ function ensureDir(dirPath: string): void {
 }
 
 export function getAbilityContext(clientId: string): common.UIAbilityContext | undefined {
-  if (clientId === 'xftp') {
-    return ohosHostState.xftpContext || ohosHostState.mainContext;
+  if (clientId === 'sftp') {
+    return ohosHostState.sftpContext || ohosHostState.mainContext;
   }
-  return ohosHostState.mainContext || ohosHostState.xftpContext;
+  return ohosHostState.mainContext || ohosHostState.sftpContext;
 }
 
 export function ensureNativeInitialized(
   context: common.UIAbilityContext,
-  isXftp: boolean = false
+  isSftp: boolean = false
 ): void {
-  if (isXftp) {
-    ohosHostState.xftpContext = context;
+  if (isSftp) {
+    ohosHostState.sftpContext = context;
   } else {
     ohosHostState.mainContext = context;
   }
@@ -127,17 +127,17 @@ export function applyWindowTheme(win: window.Window | undefined, theme: string):
 }
 
 export function registerBackHandler(clientId: string, controller: webview.WebviewController): void {
-  if (clientId === 'xftp') {
-    ohosHostState.xftpBack.controller = controller;
+  if (clientId === 'sftp') {
+    ohosHostState.sftpBack.controller = controller;
   } else {
     ohosHostState.mainBack.controller = controller;
   }
 }
 
 export function unregisterBackHandler(clientId: string): void {
-  if (clientId === 'xftp') {
-    ohosHostState.xftpBack.canConsume = false;
-    ohosHostState.xftpBack.controller = undefined;
+  if (clientId === 'sftp') {
+    ohosHostState.sftpBack.canConsume = false;
+    ohosHostState.sftpBack.controller = undefined;
   } else {
     ohosHostState.mainBack.canConsume = false;
     ohosHostState.mainBack.controller = undefined;
@@ -145,15 +145,15 @@ export function unregisterBackHandler(clientId: string): void {
 }
 
 export function setBackConsumable(clientId: string, canConsume: boolean): void {
-  if (clientId === 'xftp') {
-    ohosHostState.xftpBack.canConsume = canConsume;
+  if (clientId === 'sftp') {
+    ohosHostState.sftpBack.canConsume = canConsume;
   } else {
     ohosHostState.mainBack.canConsume = canConsume;
   }
 }
 
 export function handleBackPressFor(clientId: string): boolean {
-  const entry: BackHandlerEntry = clientId === 'xftp' ? ohosHostState.xftpBack : ohosHostState.mainBack;
+  const entry: BackHandlerEntry = clientId === 'sftp' ? ohosHostState.sftpBack : ohosHostState.mainBack;
   if (!entry.canConsume || !entry.controller) {
     return false;
   }

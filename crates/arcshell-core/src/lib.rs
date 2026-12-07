@@ -1,5 +1,6 @@
 pub mod bridge_runtime;
 pub mod crypto;
+pub mod diagnostics;
 pub mod keygen;
 pub mod mcp;
 pub mod mcp_http;
@@ -38,6 +39,7 @@ pub struct ArcShellCore {
 
 impl ArcShellCore {
     pub fn new(data_dir: PathBuf) -> Result<Self> {
+        log::info!("Initializing ArcShellCore storage");
         let storage = Arc::new(StorageManager::init(data_dir)?);
         let ssh = Arc::new(SshManager::new(storage.clone()));
         let telnet = Arc::new(TelnetManager::new());
@@ -69,10 +71,20 @@ impl ArcShellCore {
         host: &HostConfig,
         on_host_key_prompt: Option<HostKeyPromptCallback>,
     ) -> Result<ConnectResult> {
-        match host.protocol {
+        log::info!(
+            "Connecting session (protocol={:?}, port={}, jump={})",
+            host.protocol,
+            host.port,
+            host.jump_host_id.is_some()
+        );
+        let res = match host.protocol {
             HostProtocol::Telnet => self.telnet.connect_config(host).await,
             HostProtocol::Ssh => self.ssh.connect_config(host, on_host_key_prompt).await,
+        };
+        if let Err(ref err) = res {
+            log::warn!("Session connect failed (protocol={:?}): {err:#}", host.protocol);
         }
+        res
     }
 
     pub async fn open_shell(

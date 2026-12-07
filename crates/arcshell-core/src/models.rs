@@ -644,6 +644,26 @@ pub struct AppSettings {
     pub auto_reconnect: bool,
     #[serde(default)]
     pub mcp: McpSettings,
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String,
+    #[serde(default)]
+    pub privacy_consent_accepted: bool,
+    #[serde(default)]
+    pub privacy_consent_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppMeta {
+    pub version: String,
+    pub identifier: String,
+    pub os: String,
+    pub arch: String,
+    pub portable: bool,
+    pub data_dir: String,
+    pub logs_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -711,6 +731,9 @@ fn default_cursor_style() -> String {
 fn default_telemetry_interval() -> u64 {
     2000
 }
+fn default_update_channel() -> String {
+    "stable".to_string()
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -739,6 +762,10 @@ impl Default for AppSettings {
             highlight_rules: default_highlight_rules(),
             auto_reconnect: false,
             mcp: McpSettings::default(),
+            check_updates: true,
+            update_channel: default_update_channel(),
+            privacy_consent_accepted: false,
+            privacy_consent_version: String::new(),
         }
     }
 }
@@ -921,7 +948,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tofu_strict_default_and_xshell_settings_defaults() {
+    fn tofu_strict_default_and_workbench_settings_defaults() {
         let def = AppSettings::default();
         assert_eq!(def.theme, "light");
         assert_eq!(def.terminal_theme, "nord-light");

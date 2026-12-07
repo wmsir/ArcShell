@@ -3,8 +3,8 @@
   "version": "0.4.3",
   "description": "ArcShell Entry Module",
   "main": "",
-  "author": "ArcShell Contributors",
-  "license": "MIT",
+  "author": "包头市青山区精诚科创网络科技工作室 (FWPT.CN)",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "libarcshell_ohos.so": "file:./src/main/cpp/types/libarcshell_ohos"
   }

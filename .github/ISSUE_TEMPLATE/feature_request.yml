@@ -1,0 +1,30 @@
+name: Feature Request / 功能建议
+description: 提出新功能、协议支持或产品体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 描述您在日常运维或开发工作中遇到的具体问题。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述您希望 ArcShell 如何实现该能力。
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: 期望支持平台
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - HarmonyOS (PC / 平板 / 手机)
+        - AI / MCP 接口

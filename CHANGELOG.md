@@ -1,0 +1,58 @@
+# Changelog / 更新日志
+
+All notable changes to **ArcShell** are documented in this file.  
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
+
+---
+
+## [Unreleased]
+
+### Added
+- **商业化与合规基线**：重写面向终端/运维软件的 Open-Core + 云/企业服务授权文档（`COMMERCIAL-LICENSE.md`、`EULA.md`、`EULA.txt`、`CLA.md`、`CONTRIBUTING.md`、`SECURITY.md`）、自动生成第三方开源声明 `THIRD-PARTY-NOTICES.md` 与 `deny.toml` 许可证门禁，新增 `docs/ENTERPRISE_DEPLOYMENT.md` 企业内网与信创部署指南及 GitHub Issue/Dependabot 模板。
+- **本地滚动诊断日志与崩溃捕获**：新增 `arcshell-core::diagnostics` 模块（2 MiB 自动轮转 `arcshell.log`、接入全局 `log` 后端、内置敏感凭据自动脱敏与全局 `panic` 崩溃报告落盘，并将 release 剖面调整为 `panic = "unwind"`），提供桌面与鸿蒙一键导出脱敏诊断包与打开日志目录。
+- **关于页、国内优先更新检查与首次启动隐私弹窗**：新增「关于与诊断」弹窗（展示版本、运行模式、授权说明、国内镜像 `fwpt.cn` + GitHub Releases 双源 `stable`/`beta` 更新检测及脱敏诊断导出）与首次启动隐私协议/用户协议同意弹窗。
+- **工程与发版流水线升级**：新增 `scripts/bump_version.py`（7 端版本一键同步，修复 `tauri.ohos.conf.json` 版本滞后）、`scripts/extract_changelog.py`、`scripts/generate_notices.py`、前端单元测试套件 (`npm test`)、三平台 CI（Ubuntu / Windows / macOS + HarmonyOS）与支持 prerelease 自动识别及条件签名钩子的多平台 Release 流水线。
+
+### Changed
+- **去除第三方商标风险与统一包名**：全栈移除 `Xftp` / `Xshell` 竞品商标称谓（重构为 `SftpWorkspace`、`SftpAbility`、`SftpPage`、`open_sftp_window` 与「SFTP 双栏文件传输」工作区）；桌面端 Tauri identifier 与鸿蒙 `bundleName` 统一迁移至 `cn.fwpt.arcshell`（完整保留 `com.arcshell.workbench` 历史配置无损自动迁移）。
+- **安装版与便携版数据目录隔离**：NSIS 安装模式升级为 `both`（支持当前用户/所有用户并附带 `EULA.txt`），安装版默认将配置固定存放于系统标准 AppData 目录；绿色便携版（文件名含 `portable`、存在 `.arcshell-portable` 标记或已存在历史 `<exe_dir>/config/`）继续使用程序旁 `config/` 目录。
+
+---
+
+## [0.4.3] - 2026-12-06
+
+### Added
+- **完整 HarmonyOS 鸿蒙全端原生深度适配**：真异步无阻塞 `bridge_runtime`、`DocumentViewPicker` 沙箱暂存机制、`pasteboard` 剪贴板读写、`startAbility` 外链跳转、独立 SFTP 双栏窗口（单窗口设备自动回退标签页）、窄屏滑出抽屉、手势返回与触控虚拟扩展键盘。
+
+---
+
+## [0.4.2] - 2026-12-04
+
+### Security & Stability
+- 修复首次初始化密钥库竞态、异常 UTF-8 路径敏感内存清零、`known_hosts` 域名大小写归一化、`export_ssh_config` 跳板机传递导出、本地磁盘受保护根目录与符号链接防护；代理凭据严格脱敏。
+- 高并发 SSH / SFTP / Telnet / MCP 生命周期加固：无锁 `Handle` 复用、10 MiB 命令输出上限、SFTP 断连一键取消传输与 `.part` 原子下载、MCP HTTP 服务即时中断活跃连接。
+- 新增 `Ctrl+/` 快捷键一览弹窗、主机列表右键菜单与二次删除确认、Light 模式 WCAG 对比度与 IME 组合输入防护。
+
+---
+
+## [0.4.1] - 2026-12-02
+
+### Added
+- 独立桌面双栏 SFTP 窗口，与主终端窗口实时共享活跃 SSH 会话。
+- 全面配置导出与跨机迁移：OpenSSH `~/.ssh/config`、`.xsh` 会话文件与可选 AES-256-GCM 加密 `.arcshell.json` 全量迁移包。
+
+---
+
+## [0.4.0] - 2026-11-29
+
+### Added
+- 默认切换为 Nordic Paper 明亮外观与 Nord Light 终端配色。
+- 新增全屏双栏 SFTP 文件传输工作区（同步浏览、目录对比、键盘导航与传输队列 Dock）。
+- 内置 AI / MCP 大模型接口（本地回环 Streamable HTTP 服务端 + `arcshell-mcp` Stdio CLI，提供 15 项工具与调用审计）。
+
+---
+
+## [0.3.0] - 2026-11-20
+
+### Added
+- 新增多会话效率工具栏（命令行编排栏 `ComposeBar` 与快捷命令栏 `QuickCommandBar`）、TUI 安全关键字高亮引擎、终端 `cd` 联动 SFTP (`Follow CWD`)、SSH 端口转发隧道 (`-L`/`-R`/`-D`) 与用户密钥管理器 (`ssh-copy-id`)。

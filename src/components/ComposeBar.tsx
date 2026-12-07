@@ -34,10 +34,10 @@ export const ComposeBar: React.FC = () => {
   const popoverRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const totalSessions = tabs.filter((t) => t.viewMode !== "xftp").length;
+  const totalSessions = tabs.filter((t) => t.viewMode !== "sftp").length;
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeTabPanes =
-    activeTab && activeTab.viewMode !== "xftp" ? collectLeafPanes(activeTab.root).length : 0;
+    activeTab && activeTab.viewMode !== "sftp" ? collectLeafPanes(activeTab.root).length : 0;
 
   useEffect(() => {
     if (!histOpen) return;

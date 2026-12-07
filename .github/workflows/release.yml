@@ -7,16 +7,95 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (optional for manual run)"
+        description: "Release tag (optional; defaults to package.json version)"
         required: false
-        default: "v0.4.3"
+        default: ""
+      include_offline_installer:
+        description: "Also build Windows offline WebView2 enterprise installers (+~127 MB)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  verify:
+    name: Verify Versions, UI Tests, Rust Tests & Clippy
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release version, tag & channel
+        id: meta
+        shell: bash
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="v${VER}"
+          fi
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRE="true"
+          else
+            IS_PRE="false"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+
+      - name: Verify version synchronization across all 7 targets
+        run: python3 scripts/bump_version.py --check
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install, Unit Test & Build Frontend
+        run: |
+          npm ci
+          npm test
+          npx tsc --noEmit
+          npm run build
+
+      - name: Install Linux Tauri system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: arcshell-verify
+
+      - name: Run Rust Workspace Tests
+        run: cargo test --workspace
+
+      - name: Run Rust Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
   build-desktop:
     name: Desktop (${{ matrix.label }})
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -31,11 +110,15 @@ jobs:
             rust_targets: aarch64-pc-windows-msvc
             build_cmds: |
               npx tauri build --target aarch64-pc-windows-msvc --bundles nsis
-          - label: macos-universal
+          - label: macos-arm64
             os: macos-15
-            rust_targets: "aarch64-apple-darwin x86_64-apple-darwin"
+            rust_targets: aarch64-apple-darwin
             build_cmds: |
               npx tauri build --target aarch64-apple-darwin
+          - label: macos-x64
+            os: macos-15
+            rust_targets: x86_64-apple-darwin
+            build_cmds: |
               npx tauri build --target x86_64-apple-darwin
           - label: linux-x64
             os: ubuntu-22.04
@@ -51,6 +134,8 @@ jobs:
               npx tauri build --target aarch64-unknown-linux-gnu --bundles appimage || echo "::warning::AppImage bundle failed on linux-arm64; deb/rpm artifacts preserved"
 
     runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
 
     steps:
       - name: Checkout
@@ -69,12 +154,14 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: arcshell-${{ matrix.label }}
 
       - name: Install Linux Tauri Dependencies
         if: startsWith(matrix.os, 'ubuntu')
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
@@ -84,7 +171,7 @@ jobs:
             squashfs-tools \
             libssl-dev \
             libgtk-3-dev
-          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
+          sudo apt-get install -y -qq libfuse2t64 || sudo apt-get install -y -qq libfuse2
 
       - name: Cache Linux Tauri AppImage Tools
         if: startsWith(matrix.os, 'ubuntu')
@@ -101,9 +188,26 @@ jobs:
         env:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -e
           ${{ matrix.build_cmds }}
+
+      - name: Build Optional Windows Offline WebView2 Enterprise Installers
+        if: matrix.label == 'windows-x64' && inputs.include_offline_installer == true
+        shell: bash
+        run: |
+          set -e
+          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi -c src-tauri/tauri.enterprise-offline.conf.json
+          mkdir -p upload-offline
+          find target/x86_64-pc-windows-msvc/release/bundle/nsis -name "*.exe" -exec cp -v {} "upload-offline/ArcShell-${VERSION}-windows-x64-offline-setup.exe" \;
+          find target/x86_64-pc-windows-msvc/release/bundle/msi -name "*.msi" -exec cp -v {} "upload-offline/ArcShell-${VERSION}-windows-x64-offline.msi" \;
 
       - name: Build MCP Stdio CLI (${{ matrix.label }})
         shell: bash
@@ -125,24 +229,55 @@ jobs:
               \) -exec cp -v {} upload-bundle/ \;
             fi
             if [[ "${{ matrix.label }}" == windows-* ]] && [ -f "target/$t/release/arcshell.exe" ]; then
-              cp "target/$t/release/arcshell.exe" "upload-bundle/ArcShell-${{ matrix.label }}.exe"
+              cp "target/$t/release/arcshell.exe" "upload-bundle/ArcShell-${VERSION}-${{ matrix.label }}-portable.exe"
             fi
             if [[ "${{ matrix.label }}" == windows-* ]] && [ -f "target/$t/release/arcshell-mcp.exe" ]; then
-              cp "target/$t/release/arcshell-mcp.exe" "upload-bundle/arcshell-mcp-${{ matrix.label }}.exe"
+              cp "target/$t/release/arcshell-mcp.exe" "upload-bundle/arcshell-mcp-${VERSION}-${{ matrix.label }}.exe"
             elif [ -f "target/$t/release/arcshell-mcp" ]; then
-              cp "target/$t/release/arcshell-mcp" "upload-bundle/arcshell-mcp-${t}"
+              cp "target/$t/release/arcshell-mcp" "upload-bundle/arcshell-mcp-${VERSION}-${t}"
             fi
           done
+          if [ -d "upload-offline" ]; then
+            cp -v upload-offline/* upload-bundle/
+          fi
+
+      - name: Optional Windows Authenticode Code Signing
+        if: startsWith(matrix.label, 'windows-')
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CERT_B64)) {
+            Write-Host "No WINDOWS_CERT_PFX_BASE64 secret configured; skipping Authenticode signing."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "arcshell-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          try {
+            Get-ChildItem upload-bundle -Include *.exe,*.msi -Recurse | ForEach-Object {
+              Write-Host "Signing $($_.Name)..."
+              & $signtool sign /f $pfxPath /p $env:CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
+            }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
+          }
 
       - name: Upload Desktop Artifact
         uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.label }}
           path: upload-bundle/*
+          if-no-files-found: error
 
   build-harmonyos-pc:
     name: HarmonyOS (arm64 HAP - PC/Tablet/Phone)
+    needs: verify
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
 
     steps:
       - name: Checkout
@@ -150,8 +285,8 @@ jobs:
 
       - name: Install System Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl1-mesa-dev
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -184,7 +319,6 @@ jobs:
 
       - name: Compile Rust N-API Core (libarcshell_ohos.so)
         run: |
-          echo "OHOS_NDK_HOME=$OHOS_NDK_HOME"
           WRAPPER_DIR="$PWD/.ohos-cc"
           mkdir -p "$WRAPPER_DIR"
           cat > "$WRAPPER_DIR/ohos-clang" <<EOF
@@ -205,7 +339,7 @@ jobs:
              harmonyos/entry/libs/arm64-v8a/libarcshell_ohos.so
           ls -lh harmonyos/entry/libs/arm64-v8a/libarcshell_ohos.so
 
-      - name: Build HarmonyOS PC HAP Package
+      - name: Build HarmonyOS HAP Package
         run: |
           cd harmonyos
           ohpm install --all || true
@@ -214,7 +348,7 @@ jobs:
       - name: Collect HarmonyOS HAP Artifact
         run: |
           mkdir -p upload-ohos
-          find harmonyos/entry/build -type f -name "*.hap" -exec cp -v {} upload-ohos/ArcShell-harmonyos-arm64-unsigned.hap \;
+          find harmonyos/entry/build -type f -name "*.hap" -exec cp -v {} "upload-ohos/ArcShell-${VERSION}-harmonyos-arm64-unsigned.hap" \;
           ls -lh upload-ohos/
 
       - name: Upload HarmonyOS Artifact
@@ -222,32 +356,75 @@ jobs:
         with:
           name: harmonyos-pc-hap
           path: upload-ohos/*.hap
+          if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-desktop, build-harmonyos-pc]
+    needs: [verify, build-desktop, build-harmonyos-pc]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      IS_PRE: ${{ needs.verify.outputs.is_prerelease }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
 
-      - name: Flatten & Generate SHA256 Checksums
+      - name: Flatten, Include Legal Docs & Generate SHA256 Checksums
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p final-assets
           find release-assets -type f -exec mv -v {} final-assets/ \;
+          cp LICENSE EULA.md COMMERCIAL-LICENSE.md THIRD-PARTY-NOTICES.md final-assets/
           cd final-assets
           sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
           ls -lh
 
+      - name: Build Dynamic Release Body from CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          HIGHLIGHTS=$(python3 scripts/extract_changelog.py "$VERSION")
+          cat <<EOF > release-body.md
+          ## ArcShell \`${TAG}\` — 跨平台 SSH / Telnet 终端、SFTP 双栏文件传输与服务器实时监控工作台
+
+          由 **包头市青山区精诚科创网络科技工作室（FWPT.CN）** 独立研发与维护，基于 **Rust + Tauri v2 + React 19 + HarmonyOS ArkTS**，覆盖 **Windows / macOS / Linux / 鸿蒙全端** 与 \`arcshell-mcp\` CLI。
+
+          > 产品官网与国内镜像：https://fwpt.cn/arcshell.html ｜ 隐私政策：https://fwpt.cn/arcshell-privacy.html ｜ 许可协议：\`EULA.md\` / \`COMMERCIAL-LICENSE.md\`
+
+          ### ${TAG} 更新亮点 / Highlights
+
+          ${HIGHLIGHTS}
+
+          ### 安装包与校验说明 / Downloads & Integrity
+          - **Windows 安装版**：\`*_setup.exe\`（NSIS 双模式向导，含 EULA）与 \`.msi\`（企业静默部署），数据自动存放在系统标准 AppData（\`cn.fwpt.arcshell\`）。
+          - **Windows 绿色便携版**：\`ArcShell-*-portable.exe\`，免安装单文件，数据自动保存于程序旁 \`config/\`。
+          - **macOS**：原生 \`aarch64\` (Apple Silicon) 与 \`x86_64\` (Intel) 镜像（社区未公证版首次运行可执行 \`xattr -cr /Applications/ArcShell.app\`）。
+          - **Linux**：\`.deb\` / \`.rpm\` / \`.AppImage\`（Ubuntu 22.04+ / \`glibc >= 2.35\` / \`libwebkit2gtk-4.1\`）。
+          - **HarmonyOS**：\`ArcShell-*-harmonyos-arm64-unsigned.hap\`（AGC 正式签名上架包请从华为应用市场获取）。
+          - **完整性校验与开源合规**：随包附带 \`SHA256SUMS.txt\`、\`LICENSE\`、\`EULA.md\`、\`COMMERCIAL-LICENSE.md\` 与 \`THIRD-PARTY-NOTICES.md\`。
+
+          > 完整更新日志见 [CHANGELOG.md](https://github.com/wmsir/ArcShell/blob/main/CHANGELOG.md)；企业内网与信创部署指南见 [docs/ENTERPRISE_DEPLOYMENT.md](https://github.com/wmsir/ArcShell/blob/main/docs/ENTERPRISE_DEPLOYMENT.md)。
+          EOF
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name != '' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
-          name: ArcShell ${{ github.ref_name != '' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+          tag_name: ${{ env.TAG }}
+          name: "ArcShell ${{ env.TAG }} (Windows / macOS / Linux / HarmonyOS)"
           draft: false
-          prerelease: false
+          prerelease: ${{ env.IS_PRE == 'true' }}
+          make_latest: ${{ env.IS_PRE != 'true' }}
           generate_release_notes: true
           files: final-assets/*
+          body_path: release-body.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

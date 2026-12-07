@@ -402,7 +402,7 @@ export const SettingsModal: React.FC = () => {
 
               <div>
                 <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                  默认 SFTP / Xftp 本地下载目录
+                  默认 SFTP 双栏本地下载目录
                 </label>
                 <input
                   type="text"
@@ -555,7 +555,7 @@ export const SettingsModal: React.FC = () => {
                     }
                     className="accent-[var(--accent)]"
                   />
-                  <span>终端 cd 自动同步 SFTP / Xftp 目录</span>
+                  <span>终端 cd 自动同步 SFTP 目录</span>
                 </label>
 
                 <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
@@ -901,10 +901,10 @@ export const SettingsModal: React.FC = () => {
                 )}
               </div>
 
-              {/* 2. Xshell .xsh Export */}
+              {/* 2. .xsh Session Export */}
               <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2">
                 <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                  Xshell 会话文件 (.xsh) 导出
+                  会话文件 (.xsh) 导出
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <select
@@ -931,7 +931,7 @@ export const SettingsModal: React.FC = () => {
                       const run = async () => {
                         const xsh = await exportXshellXsh(selectedXshHostId);
                         const saved = await bridge.saveTextWithPicker(`${base}.xsh`, xsh, [
-                          { name: "Xshell Session", extensions: ["xsh"] },
+                          { name: "Session File (.xsh)", extensions: ["xsh"] },
                         ]);
                         if (saved) toast.success(`已导出 .xsh 会话 → ${saved}`);
                       };
@@ -944,7 +944,7 @@ export const SettingsModal: React.FC = () => {
                   </button>
                 </div>
                 <p className="text-[10.5px] text-[var(--text-muted)]">
-                  兼容 Xshell 7+ INI 格式；为防止明文泄露，.xsh 导出仅包含主机地址、端口、用户名、公钥路径与 KeepAlive 参数，不包含明文密码。
+                  兼容常见 .xsh (INI) 会话格式；为防止明文泄露，.xsh 导出仅包含主机地址、端口、用户名、公钥路径与 KeepAlive 参数，不包含明文密码。
                 </p>
               </div>
 

@@ -1,0 +1,43 @@
+ArcShell End-User License Agreement (EULA) / 最终用户许可协议
+======================================================================
+Effective Date / 生效日期: 2026-12-07
+Licensor / 版权与运营主体: 包头市青山区精诚科创网络科技工作室 (FWPT.CN)
+USCC / 统一社会信用代码: 92150204MA7N301753
+Website / 官网: https://fwpt.cn/arcshell.html
+Privacy / 隐私政策: https://fwpt.cn/arcshell-privacy.html
+Support / 商务与支持: admin@fwpt.cn
+
+[中文摘要]
+1. 授权边界：个人学习、学术研究、非营利机构及严格无商业目的的个人自用可依据
+   PolyForm Noncommercial License 1.0.0 (LICENSE) 免费使用。企业内部运维研发、
+   商业项目交付、商业分发、OEM/白标集成或云服务变现须取得书面商业授权
+   (COMMERCIAL-LICENSE.md)。
+2. 席位与转让：商业单用户授权按具名自然人计费，不可多人共用，未经书面同意
+   不可转让给其他主体。
+3. 运维风险与免责：通过 SSH/Telnet/SFTP/广播输入或本地 MCP 执行的命令与文件
+   变更会直接影响目标主机与本地数据，请妥善保管凭据并提前备份。本软件按
+   “现状 (AS IS)”提供，商业客户累计赔偿上限不超过当前授权周期实付费用。
+4. 升级与退款：同主版本修复与安全更新免费；自商业订单付款之日起 14 日内，若
+   在官方支持系统上存在无法修复的重大核心缺陷，可申请全额退款。
+5. 隐私保护：单机模式下零凭据上传、零遥测追踪；桌面更新检查仅访问公开版本
+   元数据并可在设置中关闭。完整条款见 EULA.md 与 THIRD-PARTY-NOTICES.md。
+6. 法律适用：适用中华人民共和国法律，争议由内蒙古自治区包头市青山区人民法院管辖。
+
+[English Summary]
+1. License Scope: Strictly noncommercial personal, academic, and nonprofit use
+   is free under PolyForm Noncommercial License 1.0.0 (LICENSE). Any commercial,
+   enterprise, OEM, or monetized use requires a written Commercial License
+   (COMMERCIAL-LICENSE.md).
+2. Seats & Transfer: Commercial single-user licenses are per named individual
+   and non-transferable without prior written consent.
+3. Operational Risk & Liability: Remote SSH/Telnet commands, SFTP writes, and
+   optional local MCP tools act directly on your target systems. The software is
+   provided "AS IS". Aggregate liability for paid licenses is capped at fees
+   paid for the current term.
+4. Upgrades & Refunds: Minor/patch updates within the same major version are
+   free. A 14-day refund policy covers verified critical defects unresolved
+   within 7 business days on supported OS baselines.
+5. Privacy & Notices: Local-first design with zero credential upload or
+   telemetry. Update checks are opt-out in Settings. Full terms: EULA.md and
+   THIRD-PARTY-NOTICES.md.
+6. Governing Law: Laws of the People's Republic of China.

@@ -109,7 +109,7 @@ export const QuickCommandBar: React.FC = () => {
                 ? "bg-[var(--sig-amber)] text-white font-semibold"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
-            title={`全部终端会话 (${tabs.filter((t) => t.viewMode !== "xftp").length})`}
+            title={`全部终端会话 (${tabs.filter((t) => t.viewMode !== "sftp").length})`}
           >
             全部
           </button>

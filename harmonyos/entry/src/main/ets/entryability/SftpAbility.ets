@@ -14,18 +14,18 @@ function extractSessionId(want: Want): string {
   return '';
 }
 
-export default class XftpAbility extends UIAbility {
+export default class SftpAbility extends UIAbility {
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     ensureNativeInitialized(this.context, true);
-    ohosHostState.initialXftpSession = extractSessionId(want);
+    ohosHostState.initialSftpSession = extractSessionId(want);
   }
 
   onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     const sid: string = extractSessionId(want);
-    ohosHostState.initialXftpSession = sid;
+    ohosHostState.initialSftpSession = sid;
     if (sid) {
       try {
-        nativeCore.emitClientEvent('xftp', 'xftp-select-session', JSON.stringify(sid));
+        nativeCore.emitClientEvent('sftp', 'sftp-select-session', JSON.stringify(sid));
       } catch {
         // Ignore if native runtime unavailable
       }
@@ -34,13 +34,13 @@ export default class XftpAbility extends UIAbility {
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     ensureNativeInitialized(this.context, true);
-    windowStage.loadContent('pages/XftpPage', (err) => {
+    windowStage.loadContent('pages/SftpPage', (err) => {
       if (err && err.code) {
         return;
       }
       try {
         const win: window.Window = windowStage.getMainWindowSync();
-        ohosHostState.xftpWindow = win;
+        ohosHostState.sftpWindow = win;
         win.setWindowLayoutFullScreen(false);
         applyWindowTheme(win, ohosHostState.currentTheme);
       } catch {

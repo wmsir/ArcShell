@@ -20,6 +20,7 @@ import { DEFAULT_HIGHLIGHT_RULES } from "./highlightEngine";
 import { decodeBase64ToBytes } from "./terminalRegistry";
 import type {
   ActiveSessionSummary,
+  AppMeta,
   AppSettings,
   ConfigBundleExportOptions,
   ConfigBundleImportResult,
@@ -48,7 +49,7 @@ import type {
 export interface OhosPlatformInfo {
   platform: "harmonyos";
   deviceType: string;
-  launchMode: "main" | "xftp" | string;
+  launchMode: "main" | "sftp" | string;
   initialSession: string;
   clientId: string;
   dataDir: string;
@@ -68,7 +69,7 @@ declare global {
       copyText?: (text: string) => boolean;
       startReadClipboard?: (requestId: string) => string;
       openUrl?: (url: string) => boolean;
-      openXftpWindow?: (sessionId: string) => boolean;
+      openSftpWindow?: (sessionId: string) => boolean;
       closeWindow?: () => void;
       setCanConsumeBack?: (canConsume: boolean) => void;
       startPickFiles?: (requestId: string, optionsJson: string) => string;
@@ -305,6 +306,10 @@ const DEFAULT_WEB_SETTINGS: AppSettings = {
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
   autoReconnect: false,
   mcp: DEFAULT_WEB_MCP_SETTINGS,
+  checkUpdates: true,
+  updateChannel: "stable",
+  privacyConsentAccepted: false,
+  privacyConsentVersion: "",
 };
 
 const WEB_MCP_TOOL_CATALOG: Array<{ name: string; description: string }> = [
@@ -427,7 +432,7 @@ export const bridge = {
       const selected = await openDialog({
         multiple: true,
         directory: false,
-        filters: [{ name: "Xshell Session", extensions: ["xsh"] }],
+        filters: [{ name: "Session File (.xsh)", extensions: ["xsh"] }],
       });
       if (!selected) return null;
       return Array.isArray(selected) ? selected : [selected];
@@ -1220,6 +1225,45 @@ export const bridge = {
     throw new Error("打开本地配置文件夹仅在桌面客户端中可用");
   },
 
+  async getAppMeta(): Promise<AppMeta> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<AppMeta>("get_app_meta");
+    }
+    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.3";
+    return {
+      version: ver,
+      identifier: "cn.fwpt.arcshell",
+      os: "browser",
+      arch: "web",
+      portable: false,
+      dataDir: "Browser localStorage (Demo Preview)",
+      logsDir: "Browser Console",
+    };
+  },
+
+  async openLogsDir(): Promise<void> {
+    if (isTauriRuntime()) {
+      return callBackend<void>("open_logs_dir");
+    }
+    throw new Error("打开本地日志目录仅在桌面客户端中可用");
+  },
+
+  async exportDiagnosticsReport(): Promise<string> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("export_diagnostics_report");
+    }
+    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.3";
+    return [
+      "======================================================================",
+      "ArcShell 浏览器预览模式诊断报告 / Browser Preview Diagnostics Report",
+      "======================================================================",
+      `Generated (UTC): ${new Date().toISOString()}`,
+      `App Version:     ${ver}`,
+      `User-Agent:      ${typeof navigator !== "undefined" ? navigator.userAgent : "unknown"}`,
+      "Note: Desktop/HarmonyOS native builds include rolling logs and crash reports.",
+    ].join("\n");
+  },
+
   async listActiveSshSessions(): Promise<ActiveSessionSummary[]> {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<ActiveSessionSummary[]>("list_active_ssh_sessions");
@@ -1227,28 +1271,28 @@ export const bridge = {
     return [];
   },
 
-  async openXftpWindow(sessionId?: string): Promise<string> {
+  async openSftpWindow(sessionId?: string): Promise<string> {
     if (isTauriRuntime()) {
-      return callBackend<string>("open_xftp_window", { sessionId: sessionId ?? null });
+      return callBackend<string>("open_sftp_window", { sessionId: sessionId ?? null });
     }
     if (isOhosRuntime()) {
-      const launched = window.__ARCSHELL_OHOS__?.openXftpWindow?.(sessionId ?? "") ?? false;
-      return launched ? "xftp-ohos" : "fallback-tab";
+      const launched = window.__ARCSHELL_OHOS__?.openSftpWindow?.(sessionId ?? "") ?? false;
+      return launched ? "sftp-ohos" : "fallback-tab";
     }
     const url = new URL(window.location.href);
-    url.searchParams.set("mode", "xftp");
+    url.searchParams.set("mode", "sftp");
     if (sessionId) url.searchParams.set("session", sessionId);
     else url.searchParams.delete("session");
     window.open(url.toString(), "_blank", "noopener,noreferrer");
-    return "xftp-browser";
+    return "sftp-browser";
   },
 
-  async subscribeXftpSelectSession(cb: (sessionId: string) => void): Promise<UnlistenFn> {
+  async subscribeSftpSelectSession(cb: (sessionId: string) => void): Promise<UnlistenFn> {
     if (isTauriRuntime()) {
-      return listen<string>("xftp-select-session", (e) => cb(e.payload));
+      return listen<string>("sftp-select-session", (e) => cb(e.payload));
     }
     if (isOhosRuntime()) {
-      return subscribeOhosEvent<string>("xftp-select-session", (payload) => {
+      return subscribeOhosEvent<string>("sftp-select-session", (payload) => {
         cb(typeof payload === "string" ? payload : "");
       });
     }

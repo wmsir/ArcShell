@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { HardDrive, Minus, Settings, Square, SunMoon, X } from "lucide-react";
-import { Toaster } from "sonner";
+import { Toaster, toast } from "sonner";
 import { ActivityRail } from "./components/ActivityRail";
 import { ComposeBar } from "./components/ComposeBar";
 import { HostSidebar } from "./components/HostSidebar";
@@ -16,9 +16,11 @@ import { TunnelsPanel } from "./components/TunnelsPanel";
 import {
   bridge,
   getOhosPlatformInfo,
+  isOhosRuntime,
   isOhosTouchDevice,
   isTauriRuntime,
 } from "./lib/bridge";
+import { checkForUpdates } from "./lib/updater";
 import { writeToPaneTerminal } from "./lib/terminalRegistry";
 import { collectLeafPanes, useAppStore, type SidebarView } from "./store/useAppStore";
 import type { TabItem } from "./types";
@@ -47,11 +49,17 @@ const KeyManagerModal = lazy(() =>
 const PasteConfirmModal = lazy(() =>
   import("./components/PasteConfirmModal").then((m) => ({ default: m.PasteConfirmModal }))
 );
-const XftpWorkspace = lazy(() =>
-  import("./components/XftpWorkspace").then((m) => ({ default: m.XftpWorkspace }))
+const SftpWorkspace = lazy(() =>
+  import("./components/SftpWorkspace").then((m) => ({ default: m.SftpWorkspace }))
 );
 const ShortcutsModal = lazy(() =>
   import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal }))
+);
+const AboutModal = lazy(() =>
+  import("./components/AboutModal").then((m) => ({ default: m.AboutModal }))
+);
+const PrivacyConsentModal = lazy(() =>
+  import("./components/PrivacyConsentModal").then((m) => ({ default: m.PrivacyConsentModal }))
 );
 
 export const App: React.FC = () => {
@@ -67,6 +75,7 @@ export const App: React.FC = () => {
     setCommandPaletteOpen,
     setSettingsOpen,
     setShortcutsOpen,
+    setAboutOpen,
     cycleUiTheme,
     pushTransferEvent,
     markPaneClosed,
@@ -76,7 +85,7 @@ export const App: React.FC = () => {
     updateSettings,
     openHostModal,
     closeHostModal,
-    openXftpTab,
+    openSftpTab,
     setActiveTab,
     togglePaneLock,
     setKeyManagerOpen,
@@ -84,6 +93,7 @@ export const App: React.FC = () => {
     setChmodState,
     setPendingMultilinePaste,
     closeSnippetModal,
+    initialized,
     tabs,
     sessions,
     activeTabId,
@@ -93,6 +103,7 @@ export const App: React.FC = () => {
     commandPaletteOpen,
     settingsOpen,
     shortcutsOpen,
+    aboutOpen,
     keyManagerOpen,
     pendingMultilinePaste,
     editorState,
@@ -101,9 +112,15 @@ export const App: React.FC = () => {
   } = useAppStore();
 
   const ohosInfo = useMemo(() => getOhosPlatformInfo(), []);
-  const isStandaloneXftp = useMemo(() => {
+  const isStandaloneSftp = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get("mode") === "xftp" || ohosInfo?.launchMode === "xftp";
+    const mode = params.get("mode");
+    return (
+      mode === "sftp" ||
+      mode === "xftp" ||
+      ohosInfo?.launchMode === "sftp" ||
+      ohosInfo?.launchMode === "xftp"
+    );
   }, [ohosInfo]);
   const initialStandaloneSession = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
@@ -155,6 +172,7 @@ export const App: React.FC = () => {
         editorState ||
         commandPaletteOpen ||
         shortcutsOpen ||
+        aboutOpen ||
         settingsOpen ||
         keyManagerOpen ||
         hostModalOpen ||
@@ -181,6 +199,10 @@ export const App: React.FC = () => {
       }
       if (shortcutsOpen) {
         setShortcutsOpen(false);
+        return true;
+      }
+      if (aboutOpen) {
+        setAboutOpen(false);
         return true;
       }
       if (settingsOpen) {
@@ -215,6 +237,7 @@ export const App: React.FC = () => {
     editorState,
     commandPaletteOpen,
     shortcutsOpen,
+    aboutOpen,
     settingsOpen,
     keyManagerOpen,
     hostModalOpen,
@@ -226,6 +249,7 @@ export const App: React.FC = () => {
     setEditorState,
     setCommandPaletteOpen,
     setShortcutsOpen,
+    setAboutOpen,
     setSettingsOpen,
     setKeyManagerOpen,
     closeHostModal,
@@ -234,17 +258,17 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void bootstrap().then(() => {
-      if (isStandaloneXftp) {
+      if (isStandaloneSftp) {
         void syncActiveBackendSessions();
       }
     });
-  }, [bootstrap, isStandaloneXftp, syncActiveBackendSessions]);
+  }, [bootstrap, isStandaloneSftp, syncActiveBackendSessions]);
 
   useEffect(() => {
-    if (!isStandaloneXftp) return;
+    if (!isStandaloneSftp) return;
     let unsub: (() => void) | undefined;
     void bridge
-      .subscribeXftpSelectSession((sid) => {
+      .subscribeSftpSelectSession((sid) => {
         if (sid) setStandaloneSessionId(sid);
         void syncActiveBackendSessions();
       })
@@ -259,7 +283,57 @@ export const App: React.FC = () => {
       unsub?.();
       window.removeEventListener("focus", onFocus);
     };
-  }, [isStandaloneXftp, syncActiveBackendSessions]);
+  }, [isStandaloneSftp, syncActiveBackendSessions]);
+
+  // Optional quiet startup update check on desktop after privacy consent
+  const updateCheckedRef = useRef(false);
+  useEffect(() => {
+    if (
+      updateCheckedRef.current ||
+      isStandaloneSftp ||
+      isOhosRuntime() ||
+      !isTauriRuntime() ||
+      !initialized ||
+      !settings.privacyConsentAccepted ||
+      settings.checkUpdates === false
+    ) {
+      return;
+    }
+    updateCheckedRef.current = true;
+    const currentVer = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.3";
+    const channel = settings.updateChannel === "beta" ? "beta" : "stable";
+    const timer = window.setTimeout(() => {
+      void checkForUpdates(currentVer, channel, 6000)
+        .then((res) => {
+          if (res.mandatoryUpgrade) {
+            toast.warning(`ArcShell 安全更新 v${res.latestVersion} 已发布，建议立即升级`, {
+              action: {
+                label: "查看详情",
+                onClick: () => setAboutOpen(true),
+              },
+            });
+          } else if (res.hasUpdate) {
+            toast.info(`发现 ArcShell 新版本 v${res.latestVersion}`, {
+              action: {
+                label: "前往更新",
+                onClick: () => setAboutOpen(true),
+              },
+            });
+          }
+        })
+        .catch(() => {
+          // Silent on offline / air-gapped networks
+        });
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [
+    initialized,
+    isStandaloneSftp,
+    settings.privacyConsentAccepted,
+    settings.checkUpdates,
+    settings.updateChannel,
+    setAboutOpen,
+  ]);
 
   // Suppress WebView2 / Chromium default browser context menu ("Web capture", "Save as", "Print", "Inspect")
   // outside editable text inputs while keeping native Copy/Cut/Paste inside form fields and custom menus.
@@ -379,7 +453,7 @@ export const App: React.FC = () => {
     syncActiveBackendSessions,
   ]);
 
-  // Global Xshell & App shortcuts
+  // Global Workbench & App shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Ctrl+K / Cmd+K -> Command Palette
@@ -453,10 +527,10 @@ export const App: React.FC = () => {
         return;
       }
 
-      // Alt+F -> Open Xftp full-workspace transfer tab
+      // Alt+F -> Open SFTP full-workspace transfer tab
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        openXftpTab();
+        openSftpTab();
         return;
       }
 
@@ -487,7 +561,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     openHostModal,
-    openXftpTab,
+    openSftpTab,
     setActiveTab,
     setCommandPaletteOpen,
     setShortcutsOpen,
@@ -496,33 +570,33 @@ export const App: React.FC = () => {
   ]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
-  const isXftpActive = activeTab?.viewMode === "xftp";
+  const isSftpActive = activeTab?.viewMode === "sftp";
 
   const standaloneTab: TabItem = useMemo(() => {
     const meta = standaloneSessionId ? sessions[standaloneSessionId] : undefined;
     return {
-      id: "xftp-standalone",
-      title: meta ? `Xftp · ${meta.label}` : "Xftp · 独立文件传输",
+      id: "sftp-standalone",
+      title: meta ? `SFTP · ${meta.label}` : "SFTP · 独立文件传输",
       colorTag: meta?.colorTag || "#0284C7",
       kind: meta?.kind || "ssh",
       protocol: "ssh",
-      viewMode: "xftp",
+      viewMode: "sftp",
       primarySessionId: standaloneSessionId,
       root: {
         type: "leaf",
-        paneId: "xftp-standalone-pane",
+        paneId: "sftp-standalone-pane",
         sessionId: standaloneSessionId,
         kind: meta?.kind || "ssh",
-        title: "Xftp",
+        title: "SFTP",
         status: meta?.status || "connected",
       },
-      activePaneId: "xftp-standalone-pane",
+      activePaneId: "sftp-standalone-pane",
       maximizedPaneId: null,
       broadcastMode: false,
     };
   }, [standaloneSessionId, sessions]);
 
-  if (isStandaloneXftp) {
+  if (isStandaloneSftp) {
     return (
       <div
         ref={rootRef}
@@ -535,7 +609,7 @@ export const App: React.FC = () => {
           <div data-tauri-drag-region className="flex items-center gap-2 px-3 min-w-0">
             <HardDrive className="w-4 h-4 text-[var(--accent)] shrink-0" />
             <span className="text-[12.5px] font-semibold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-              ArcShell Xftp
+              ArcShell SFTP
             </span>
             <span className="text-[11px] text-[var(--text-muted)] truncate">
               独立双栏文件传输工作区
@@ -595,7 +669,7 @@ export const App: React.FC = () => {
 
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           <Suspense fallback={null}>
-            <XftpWorkspace
+            <SftpWorkspace
               tab={standaloneTab}
               standalone
               onSwitchStandaloneSession={setStandaloneSessionId}
@@ -709,11 +783,11 @@ export const App: React.FC = () => {
           )
         )}
 
-        {/* Center Stage: Split Terminal / Xftp + Quick Command Bar + Compose Bar + Server Load Telemetry */}
+        {/* Center Stage: Split Terminal / SFTP + Quick Command Bar + Compose Bar + Server Load Telemetry */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           <TerminalStage />
-          {!isXftpActive && <QuickCommandBar />}
-          {!isXftpActive && <ComposeBar />}
+          {!isSftpActive && <QuickCommandBar />}
+          {!isSftpActive && <ComposeBar />}
           <TelemetryPanel />
         </main>
 
@@ -721,7 +795,7 @@ export const App: React.FC = () => {
         <SnippetsPanel />
       </div>
 
-      {virtualKeysOpen && activeTab && !isXftpActive && (
+      {virtualKeysOpen && activeTab && !isSftpActive && (
         <TerminalVirtualKeys onClose={() => setVirtualKeysOpen(false)} />
       )}
 
@@ -736,11 +810,13 @@ export const App: React.FC = () => {
         {commandPaletteOpen && <CommandPalette />}
         {settingsOpen && <SettingsModal />}
         {shortcutsOpen && <ShortcutsModal />}
+        {aboutOpen && <AboutModal />}
         {keyManagerOpen && <KeyManagerModal />}
         {pendingMultilinePaste && <PasteConfirmModal />}
         {editorState && <FileEditorModal />}
         {chmodState && <ChmodModal />}
         {hostKeyPrompt && <HostKeyModal />}
+        <PrivacyConsentModal />
       </Suspense>
       <Toaster
         position="bottom-right"

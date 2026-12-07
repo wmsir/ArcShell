@@ -15,7 +15,7 @@ export const TerminalVirtualKeys: React.FC<TerminalVirtualKeysProps> = ({ onClos
   const [altArmed, setAltArmed] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
-  if (!activeTab || activeTab.viewMode === "xftp") {
+  if (!activeTab || activeTab.viewMode === "sftp") {
     return null;
   }
 

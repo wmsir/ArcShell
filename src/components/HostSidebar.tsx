@@ -44,7 +44,7 @@ export const HostSidebar: React.FC = () => {
     importHostsJson,
     openDemoSession,
     openLocalSession,
-    openXftpTab,
+    openSftpTab,
     exportSshConfig,
     exportXshellXsh,
     openSettingsTab,
@@ -212,7 +212,7 @@ export const HostSidebar: React.FC = () => {
             type="button"
             onClick={() => void handleImportXshClick()}
             className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="导入 Xshell (.xsh) 会话文件 (支持多选)"
+            title="导入 .xsh 会话文件 (兼容 Xshell INI 格式，支持多选)"
           >
             <FileInput className="w-3.5 h-3.5" />
           </button>
@@ -466,11 +466,11 @@ export const HostSidebar: React.FC = () => {
         {isOhosRuntime() ? (
           <button
             type="button"
-            onClick={() => openXftpTab()}
+            onClick={() => openSftpTab()}
             className="h-7 px-2 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] hover:brightness-110 text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
           >
             <ArrowLeftRight className="w-3 h-3" />
-            <span>Xftp 传输</span>
+            <span>SFTP 双栏</span>
           </button>
         ) : (
           <button
@@ -511,12 +511,12 @@ export const HostSidebar: React.FC = () => {
                 const created = Object.values(useAppStore.getState().sessions).find(
                   (s) => !before.has(s.sessionId) && s.protocol !== "telnet"
                 );
-                if (created) openXftpTab(created.sessionId);
+                if (created) openSftpTab(created.sessionId);
               }}
               className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
             >
               <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>连接并打开 Xftp</span>
+              <span>连接并打开 SFTP 双栏</span>
             </button>
           )}
           <button
@@ -556,7 +556,7 @@ export const HostSidebar: React.FC = () => {
                 .then(async (xsh) => {
                   const defaultName = `${target.name || target.host}.xsh`;
                   const saved = await bridge.saveTextWithPicker(defaultName, xsh, [
-                    { name: "Xshell Session", extensions: ["xsh"] },
+                    { name: "Session File (.xsh)", extensions: ["xsh"] },
                   ]);
                   if (saved) toast.success(`已导出 .xsh → ${saved}`);
                 })
@@ -565,7 +565,7 @@ export const HostSidebar: React.FC = () => {
             className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer text-left"
           >
             <FileDown className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
-            <span>导出为 Xshell (.xsh)</span>
+            <span>导出为 .xsh 会话</span>
           </button>
           <div className="my-1 h-px bg-[var(--border-hairline)]" />
           <button

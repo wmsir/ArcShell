@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私密披露 (Security Policy)
+    url: https://github.com/wmsir/ArcShell/blob/main/SECURITY.md
+    about: 请勿公开提交安全漏洞，请查看安全披露流程并邮件联系 admin@fwpt.cn
+  - name: 商业授权与企业采购咨询
+    url: https://fwpt.cn/arcshell.html
+    about: 企业离线授权、站点许可、信创适配与技术支持（admin@fwpt.cn）
