@@ -266,7 +266,7 @@ jobs:
           }
 
       - name: Upload Desktop Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.label }}
           path: upload-bundle/*
@@ -352,7 +352,7 @@ jobs:
           ls -lh upload-ohos/
 
       - name: Upload HarmonyOS Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: harmonyos-pc-hap
           path: upload-ohos/*.hap
