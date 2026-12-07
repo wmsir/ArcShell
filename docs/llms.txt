@@ -1,0 +1,46 @@
+# ArcShell MCP
+
+> ArcShell is a cross-platform SSH/SFTP workbench with a security-first Model Context Protocol (MCP) server. Credentials stay inside ArcShell's vault, mutating operations are guarded by risk analysis and human approval, secrets are redacted from output, and every call is recorded in a SHA-256 hash-chained audit log.
+
+## Overview & Setup
+
+- [MCP Reference & Quickstart](https://github.com/wmsir/ArcShell/blob/main/docs/mcp-reference.md): Streamable HTTP & Stdio setup, 15 tools overview, built-in prompts, and error codes.
+- [MCP Security Model](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/security-model.md): Credential isolation, risk engine, approval scopes, output redaction, and hash-chained audit.
+- [Full Single-File Reference for LLMs](https://github.com/wmsir/ArcShell/blob/main/docs/llms-full.txt): Complete self-contained Markdown reference of server instructions, security rules, all 15 tools, and 4 runbook prompts.
+- [Agent Skill Package (arcshell-ops)](https://github.com/wmsir/ArcShell/blob/main/skills/arcshell-ops/SKILL.md): Drop-in Agent Skill for Claude Code, Cursor, Codex, Trae, and Antigravity.
+
+## Tool References (English)
+
+- [list_hosts](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/list_hosts.md): List saved SSH hosts (read-only).
+- [list_sessions](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/list_sessions.md): List active SSH sessions (read-only).
+- [ssh_connect](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/ssh_connect.md): Connect to a saved SSH host (risk=low).
+- [ssh_disconnect](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/ssh_disconnect.md): Disconnect an SSH session (risk=low).
+- [ssh_exec](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/ssh_exec.md): Run a shell command (risk=high).
+- [ssh_exec_script](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/ssh_exec_script.md): Run a multi-line script (risk=high).
+- [list_snippets](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/list_snippets.md): List saved command snippets (read-only).
+- [run_snippet](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/run_snippet.md): Execute a saved command snippet (risk=high).
+- [sftp_list_dir](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/sftp_list_dir.md): List remote directory over SFTP (read-only).
+- [sftp_read_file](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/sftp_read_file.md): Read a remote text file (read-only).
+- [sftp_write_file](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/sftp_write_file.md): Write or overwrite a remote text file (risk=high).
+- [sftp_upload](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/sftp_upload.md): Upload local files or folders via SFTP (risk=medium).
+- [sftp_download](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/sftp_download.md): Download remote files or folders via SFTP (risk=low).
+- [sftp_manage](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/sftp_manage.md): Manage remote files (mkdir/rename/chmod/delete) (risk=high).
+- [server_telemetry](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/en/tools/server_telemetry.md): Collect live Linux server telemetry (read-only).
+
+## Tool References (Chinese / 中文)
+
+- [list_hosts — 列出已保存主机](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/list_hosts.md): 查看 ArcShell 中已保存的主机别名、分组与标签（绝不暴露密码或私钥）
+- [list_sessions — 查看活跃 SSH 会话](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/list_sessions.md): 查看当前已建立的活跃 SSH 会话列表与对应主机名
+- [ssh_connect — 连接已保存的 SSH 主机](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_connect.md): 使用 ArcShell 密库凭据连接已保存的 SSH 主机（AI 不可见密码与私钥）
+- [ssh_disconnect — 断开 SSH 会话](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_disconnect.md): 主动断开指定的 SSH 连接会话
+- [ssh_exec — 在服务器上执行单条命令](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_exec.md): 让 AI 在目标服务器上执行一条非交互式 Shell 命令并返回标准输出与退出码
+- [ssh_exec_script — 在服务器上执行多行脚本](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_exec_script.md): 通过 stdin 流式向远程解释器投递并执行多行脚本（避免引号转义问题）
+- [list_snippets — 查看已保存的运维命令片段](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/list_snippets.md): 查看用户预先整理并保存在 ArcShell 中的常用运维命令片段库
+- [run_snippet — 执行已保存的运维命令片段](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/run_snippet.md): 渲染模板变量并在目标服务器上执行已保存的命令片段
+- [sftp_list_dir — 浏览远程 SFTP 目录](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_list_dir.md): 以只读方式列出远程服务器指定目录下的文件、大小与权限信息
+- [sftp_read_file — 读取远程文本文件](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_read_file.md): 只读读取远程服务器上的 UTF-8 文本文件（上限 2 MiB，自动脱敏敏感凭据）
+- [sftp_write_file — 写入或覆盖远程文本文件](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_write_file.md): 在远程服务器上新建或覆盖写入文本文件（可能覆盖原有配置，需谨慎审批）
+- [sftp_upload — 上传本地文件或目录到服务器](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_upload.md): 将本机文件或文件夹批量上传至远程服务器的指定目录
+- [sftp_download — 从服务器下载文件或目录到本地](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_download.md): 将远程服务器上的文件或文件夹下载到本机指定目录（不修改远端）
+- [sftp_manage — 管理远程文件（新建目录/重命名/权限/删除）](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_manage.md): 对远程文件或目录执行创建目录、重命名、修改权限（chmod）或删除操作
+- [server_telemetry — 采集服务器实时健康与负载指标](https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/server_telemetry.md): 一键只读采集 Linux 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标

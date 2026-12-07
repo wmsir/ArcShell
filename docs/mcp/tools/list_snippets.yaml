@@ -1,0 +1,35 @@
+name: list_snippets
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: false
+title:
+  zh: 查看已保存的运维命令片段
+  en: List saved command snippets
+agent:
+  description: >
+    List reusable command snippets saved by the user in ArcShell (id, title, category, command, description).
+    Call before run_snippet to inspect exact snippet_id, title, and {{variable}} placeholders.
+    Prefer saved snippets over inventing ad-hoc commands when the user has standardized workflows.
+    Returns snippets array and count.
+  params:
+    category: Optional case-insensitive category filter, e.g. "Docker" or "System".
+    query: Optional substring filter matching title, command, or description.
+  required: []
+  param_types:
+    category: string
+    query: string
+  examples:
+    - category: System
+human:
+  summary:
+    zh: 查看用户预先整理并保存在 ArcShell 中的常用运维命令片段库
+    en: List reusable operational command snippets saved in ArcShell
+  approval:
+    zh: "AI（{client}）请求查看已保存的命令片段列表"
+    en: "AI ({client}) requested to list saved command snippets"
+  docs_md: mcp/zh/tools/list_snippets.md
+errors:
+  EMPTY_SNIPPETS: "No matching snippets found. Broaden the filter or use ssh_exec directly if appropriate."

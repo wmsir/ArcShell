@@ -39,6 +39,14 @@ jobs:
         if: runner.os == 'Windows'
         run: python scripts/bump_version.py --check
 
+      - name: Lint MCP specs & verify generated catalog zero-drift
+        if: runner.os != 'Windows'
+        run: python3 scripts/generate_mcp_catalog.py --check
+
+      - name: Lint MCP specs & verify generated catalog zero-drift (Windows)
+        if: runner.os == 'Windows'
+        run: python scripts/generate_mcp_catalog.py --check
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

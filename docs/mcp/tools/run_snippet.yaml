@@ -1,0 +1,47 @@
+name: run_snippet
+risk: high
+annotations:
+  readOnlyHint: false
+  destructiveHint: true
+  idempotentHint: false
+  openWorldHint: true
+title:
+  zh: 执行已保存的运维命令片段
+  en: Execute a saved command snippet
+agent:
+  description: >
+    Render and execute a saved ArcShell command snippet by snippet_id or title with {{var}} substitutions; returns hostLabel, executedCommand, exitCode, stdout, stderr.
+    Call list_snippets first to confirm the exact snippet title/id and required variables.
+    Do NOT guess snippet names; if no snippet matches, use ssh_exec.
+    Subject to ArcShell command risk analysis and human approval before running.
+  params:
+    session_id: Active SSH session ID (optional if host_name or host_id is provided).
+    host_id: Saved ArcShell host ID from list_hosts.
+    host_name: Exact host display name from list_hosts.
+    snippet_id: Exact snippet ID returned by list_snippets.
+    title: Exact or substring snippet title from list_snippets (if snippet_id omitted).
+    variables: Optional key-value map filling {{var}} template placeholders in the snippet.
+    timeout_sec: Timeout in seconds; default 60, max 600.
+  required: []
+  param_types:
+    session_id: string
+    host_id: string
+    host_name: string
+    snippet_id: string
+    title: string
+    variables: object_string_map
+    timeout_sec: integer
+  examples:
+    - host_name: prod-web-01
+      title: Check Nginx Status
+human:
+  summary:
+    zh: 渲染模板变量并在目标服务器上执行已保存的命令片段
+    en: Render template variables and run a saved ArcShell snippet on a host
+  approval:
+    zh: "AI（{client}）请求在 {host} 上运行命令片段：{summary}"
+    en: "AI ({client}) requested to run snippet on {host}: {summary}"
+  docs_md: mcp/zh/tools/run_snippet.md
+errors:
+  SNIPPET_NOT_FOUND: "No matching snippet found. Call list_snippets first to inspect available snippet IDs and titles."
+  POLICY_DENIED: "Snippet execution was blocked by ArcShell policy. Explain to the user without retrying variants."

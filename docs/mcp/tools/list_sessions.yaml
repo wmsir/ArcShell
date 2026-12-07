@@ -1,0 +1,30 @@
+name: list_sessions
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: false
+title:
+  zh: 查看活跃 SSH 会话
+  en: List active SSH sessions
+agent:
+  description: >
+    List currently connected SSH sessions in ArcShell with sessionId, hostLabel, host, port, username, and homeDir.
+    Use to reuse an existing session_id for SFTP or telemetry calls instead of opening duplicate connections.
+    Returns active sessions array and count.
+  params: {}
+  required: []
+  param_types: {}
+  examples:
+    - {}
+human:
+  summary:
+    zh: 查看当前已建立的活跃 SSH 会话列表与对应主机名
+    en: List currently active SSH sessions and their host labels
+  approval:
+    zh: "AI（{client}）请求查看当前活跃 SSH 会话"
+    en: "AI ({client}) requested to list active SSH sessions"
+  docs_md: mcp/zh/tools/list_sessions.md
+errors:
+  NO_ACTIVE_SESSIONS: "No active SSH sessions. Call list_hosts then ssh_connect(host_name=...) to open one."

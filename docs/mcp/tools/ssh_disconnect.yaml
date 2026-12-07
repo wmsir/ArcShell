@@ -1,0 +1,33 @@
+name: ssh_disconnect
+risk: low
+annotations:
+  readOnlyHint: false
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: false
+title:
+  zh: 断开 SSH 会话
+  en: Disconnect an SSH session
+agent:
+  description: >
+    Close an active SSH session by session_id.
+    Use only to clean up temporary sessions you opened when finished; avoid disconnecting sessions actively used by the user unless requested.
+    Returns disconnected=true and sessionId.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+  required:
+    - session_id
+  param_types:
+    session_id: string
+  examples:
+    - session_id: sess-01
+human:
+  summary:
+    zh: 主动断开指定的 SSH 连接会话
+    en: Disconnect a specified active SSH session
+  approval:
+    zh: "AI（{client}）请求断开 {host} 的 SSH 会话"
+    en: "AI ({client}) requested to disconnect SSH session on {host}"
+  docs_md: mcp/zh/tools/ssh_disconnect.md
+errors:
+  SESSION_NOT_FOUND: "No active session '{id}'. Call list_sessions to verify active session IDs."

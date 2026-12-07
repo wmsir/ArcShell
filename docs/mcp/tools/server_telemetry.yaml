@@ -1,0 +1,34 @@
+name: server_telemetry
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 采集服务器实时健康与负载指标
+  en: Collect live Linux server telemetry
+agent:
+  description: >
+    Collect structured real-time Linux server metrics in ONE read-only call: CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports.
+    Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval.
+    Requires an active session_id connected to a Linux host.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+  required:
+    - session_id
+  param_types:
+    session_id: string
+  examples:
+    - session_id: sess-01
+human:
+  summary:
+    zh: 一键只读采集 Linux 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标
+    en: Collect structured real-time CPU, memory, disk, network, process, and port metrics
+  approval:
+    zh: "AI（{client}）请求采集 {host} 的实时负载指标"
+    en: "AI ({client}) requested live server telemetry on {host}"
+  docs_md: mcp/zh/tools/server_telemetry.md
+errors:
+  SESSION_NOT_FOUND: "Session not found. Call ssh_connect(host_name=...) first."
+  NON_LINUX_HOST: "Telemetry probe reads Linux /proc. For non-Linux hosts, use read-only ssh_exec commands instead."

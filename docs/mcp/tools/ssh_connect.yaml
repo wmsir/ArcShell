@@ -1,0 +1,37 @@
+name: ssh_connect
+risk: low
+annotations:
+  readOnlyHint: false
+  destructiveHint: false
+  idempotentHint: false
+  openWorldHint: true
+title:
+  zh: 连接已保存的 SSH 主机
+  en: Connect to a saved SSH host
+agent:
+  description: >
+    Open an SSH session to a saved ArcShell host using host_name or host_id; credentials stay inside ArcShell.
+    Call list_hosts first to obtain exact host_name or host_id. Never ask the user for passwords or private keys.
+    Returns sessionId, hostLabel, and homeDir for subsequent SFTP or telemetry tools.
+    If denied by per-host policy, stop and inform the user.
+  params:
+    host_id: Saved ArcShell host ID returned by list_hosts.
+    host_name: Saved ArcShell host display name or hostname from list_hosts, e.g. "prod-web-01".
+  required: []
+  param_types:
+    host_id: string
+    host_name: string
+  examples:
+    - host_name: prod-web-01
+human:
+  summary:
+    zh: 使用 ArcShell 密库凭据连接已保存的 SSH 主机（AI 不可见密码与私钥）
+    en: Open an SSH session to a saved host using credentials stored inside ArcShell
+  approval:
+    zh: "AI（{client}）请求建立 SSH 连接：{host}"
+    en: "AI ({client}) requested to connect via SSH to {host}"
+  docs_md: mcp/zh/tools/ssh_connect.md
+errors:
+  HOST_NOT_FOUND: "Saved host not found. Call list_hosts and pass an exact host_name or host_id."
+  ADHOC_DISABLED: "Ad-hoc connections to unsaved hosts are disabled. Pass a saved host_name or host_id from list_hosts."
+  POLICY_DENIED: "Connection to this host is denied by ArcShell per-host policy. Inform the user."

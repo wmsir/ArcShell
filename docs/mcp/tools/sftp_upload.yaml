@@ -1,0 +1,43 @@
+name: sftp_upload
+risk: medium
+annotations:
+  readOnlyHint: false
+  destructiveHint: true
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 上传本地文件或目录到服务器
+  en: Upload local files or folders via SFTP
+agent:
+  description: >
+    Upload one or more local files or directories to remote_dir over SFTP and wait for completion (timeout 600s); returns completed/failed counts and task summaries.
+    Use for binary artifacts, archives, or directory trees instead of sftp_write_file.
+    Requires SFTP write permission and may require user approval before transferring.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    local_paths: Non-empty array of absolute local file or directory paths on the user's machine.
+    remote_dir: Destination directory path on the remote server, e.g. "/opt/releases".
+  required:
+    - session_id
+    - local_paths
+    - remote_dir
+  param_types:
+    session_id: string
+    local_paths: array_string
+    remote_dir: string
+  examples:
+    - session_id: sess-01
+      local_paths:
+        - /tmp/app.tar.gz
+      remote_dir: /opt/releases
+human:
+  summary:
+    zh: 将本机文件或文件夹批量上传至远程服务器的指定目录
+    en: Upload local files or directories to a remote directory over SFTP
+  approval:
+    zh: "AI（{client}）请求上传本地文件到 {host}：{summary}"
+    en: "AI ({client}) requested to upload local files to {host}: {summary}"
+  docs_md: mcp/zh/tools/sftp_upload.md
+errors:
+  SFTP_WRITE_DISABLED: "SFTP uploads are disabled in ArcShell settings (allowSftpWrite=false)."
+  TRANSFER_TIMEOUT: "Upload timed out after 600s. Check network connectivity or upload smaller batches."

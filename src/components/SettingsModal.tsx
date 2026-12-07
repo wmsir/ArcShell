@@ -5,6 +5,7 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
@@ -24,6 +25,13 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  formatAuditHumanSummary,
+  getMcpToolMeta,
+  MCP_PROMPTS,
+  MCP_SERVER_META,
+  MCP_TOOL_CATALOG,
+} from "../generated/mcpCatalog";
 import { bridge, DEFAULT_WEB_MCP_SETTINGS, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { formatDateShort } from "../lib/format";
 import { DEFAULT_HIGHLIGHT_RULES, validateHighlightPattern } from "../lib/highlightEngine";
@@ -80,7 +88,6 @@ export const SettingsModal: React.FC = () => {
   const [showToken, setShowToken] = useState(false);
   const [clientMode, setClientMode] = useState<"http" | "stdio">("http");
   const [clientPreset, setClientPreset] = useState<McpClientPresetId>("cursor");
-  const [toolsList, setToolsList] = useState<Array<{ name: string; description: string }>>([]);
   const [portDraft, setPortDraft] = useState("17890");
   const [pinging, setPinging] = useState(false);
 
@@ -108,10 +115,6 @@ export const SettingsModal: React.FC = () => {
     void bridge
       .getDataDir()
       .then((dir) => setDataDir(dir))
-      .catch(() => {});
-    void bridge
-      .mcpListTools()
-      .then((list) => setToolsList(list))
       .catch(() => {});
   }, [settingsOpen, settingsInitialTab, loadKnownHosts, refreshMcpState]);
 
@@ -1154,8 +1157,29 @@ export const SettingsModal: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    支持 Claude Desktop / Antigravity / Cursor / Cline 通过 Streamable HTTP 或 Stdio 桥接程序直接登录主机、执行脚本与传输文件。
+                    支持 Claude Desktop / Antigravity / Cursor / Trae / 通义灵码 / Cline 通过 Streamable HTTP 或 Stdio 接入（协议默认 {MCP_SERVER_META.defaultProtocolVersion}，兼容 2024-11-05 ~ 2026-07-28）。
                   </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => void bridge.openUrl(MCP_SERVER_META.referenceUrl)}
+                      className="inline-flex items-center gap-0.5 text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      <span>MCP 使用手册</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void bridge.openUrl(MCP_SERVER_META.securityModelUrl)}
+                      className="inline-flex items-center gap-0.5 text-[var(--sig-emerald)] hover:underline cursor-pointer"
+                    >
+                      <span>安全模型白皮书</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </button>
+                    <span className="text-[var(--text-muted)]">
+                      内置 {MCP_PROMPTS.length} 套只读排障剧本（prompts/list）
+                    </span>
+                  </div>
                   {mcpStatus?.lastError && (
                     <div className="text-[11px] text-[var(--sig-crimson)] font-mono-code">
                       {mcpStatus.lastError}
@@ -1497,21 +1521,82 @@ export const SettingsModal: React.FC = () => {
                 </pre>
               </div>
 
-              {/* Reserved Tools Grid + Persistent Hash-Chained Audit Log */}
+              {/* Human-Readable Tool Catalog + Persistent Hash-Chained Audit Log */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-void)] p-2.5 space-y-1.5">
-                  <div className="text-[11px] font-medium text-[var(--text-primary)]">
-                    已预留 MCP 工具 ({toolsList.length || 15})
+                  <div className="flex items-center justify-between gap-1 text-[11px]">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      MCP 工具目录 ({MCP_TOOL_CATALOG.length})
+                    </span>
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      只读自动放行 · 写操作需审批
+                    </span>
                   </div>
-                  <div className="max-h-[160px] overflow-y-auto space-y-1 pr-1">
-                    {toolsList.map((t) => (
-                      <div key={t.name} className="text-[10.5px] leading-snug">
-                        <span className="font-mono-code font-semibold text-[var(--accent)]">
-                          {t.name}
-                        </span>
-                        <span className="text-[var(--text-muted)]"> — {t.description}</span>
-                      </div>
-                    ))}
+                  <div className="max-h-[185px] overflow-y-auto space-y-1.5 pr-1">
+                    {MCP_TOOL_CATALOG.map((item) => {
+                      const riskClass =
+                        item.risk === "high" || item.risk === "critical"
+                          ? "bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]"
+                          : item.risk === "medium"
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                          : "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]";
+                      const riskText =
+                        item.risk === "critical"
+                          ? "严重"
+                          : item.risk === "high"
+                          ? "高风险"
+                          : item.risk === "medium"
+                          ? "中风险"
+                          : "低风险";
+                      return (
+                        <div
+                          key={item.name}
+                          className="p-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-0.5 text-[10.5px]"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="font-semibold text-[var(--text-primary)] truncate">
+                                {item.title.zh}
+                              </span>
+                              <code className="font-mono-code text-[9.5px] text-[var(--accent)] shrink-0">
+                                {item.name}
+                              </code>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`px-1 rounded text-[9px] font-medium ${
+                                  item.annotations.readOnlyHint
+                                    ? "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+                                    : item.annotations.destructiveHint
+                                    ? "bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]"
+                                    : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                                }`}
+                              >
+                                {item.annotations.readOnlyHint
+                                  ? "只读"
+                                  : item.annotations.destructiveHint
+                                  ? "写/变更"
+                                  : "会话"}
+                              </span>
+                              <span className={`px-1 rounded text-[9px] font-medium ${riskClass}`}>
+                                {riskText}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void bridge.openUrl(item.docsUrl)}
+                                className="text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+                                title={`查看 ${item.name} 详细文档`}
+                              >
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="text-[10px] text-[var(--text-muted)] leading-snug">
+                            {item.summary.zh}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1556,56 +1641,72 @@ export const SettingsModal: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                  <div className="max-h-[160px] overflow-y-auto space-y-1 font-mono-code text-[10px]">
+                  <div className="max-h-[185px] overflow-y-auto space-y-1 text-[10px]">
                     {mcpAuditLogs.length === 0 ? (
-                      <div className="py-6 text-center text-[var(--text-muted)]">
+                      <div className="py-6 text-center font-mono-code text-[var(--text-muted)]">
                         暂无外部 AI 工具调用记录（持久化于 mcp_audit.jsonl）
                       </div>
                     ) : (
-                      [...mcpAuditLogs].reverse().map((a) => (
-                        <div
-                          key={a.id}
-                          className="p-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-0.5"
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <div className="flex items-center gap-1 min-w-0">
-                              <span className="font-semibold text-[var(--accent)] truncate">
-                                {a.tool}
-                              </span>
-                              {a.decision && (
-                                <span
-                                  className={`px-1 rounded text-[9px] shrink-0 ${
-                                    a.decision === "denied" || a.decision === "ask_timeout"
-                                      ? "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)]"
-                                      : a.decision === "approved"
-                                      ? "bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]"
-                                      : "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
-                                  }`}
-                                >
-                                  {a.decision}
+                      [...mcpAuditLogs].reverse().map((a) => {
+                        const toolMeta = getMcpToolMeta(a.tool);
+                        const humanLine = formatAuditHumanSummary(
+                          a.tool,
+                          a.hostLabel || "",
+                          a.summary,
+                          "zh"
+                        );
+                        return (
+                          <div
+                            key={a.id}
+                            className="p-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span className="font-semibold text-[var(--text-primary)] truncate">
+                                  {toolMeta ? toolMeta.title.zh : a.tool}
                                 </span>
-                              )}
+                                <code className="font-mono-code text-[9.5px] text-[var(--accent)] shrink-0">
+                                  {a.tool}
+                                </code>
+                                {a.decision && (
+                                  <span
+                                    className={`px-1 rounded text-[9px] font-mono-code shrink-0 ${
+                                      a.decision === "denied" || a.decision === "ask_timeout"
+                                        ? "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)]"
+                                        : a.decision === "approved"
+                                        ? "bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]"
+                                        : "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+                                    }`}
+                                  >
+                                    {a.decision}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`flex items-center gap-0.5 font-mono-code shrink-0 ${
+                                  a.ok ? "text-[var(--sig-emerald)]" : "text-[var(--sig-crimson)]"
+                                }`}
+                              >
+                                {a.ok && <Check className="w-2.5 h-2.5" />}
+                                {a.ok ? `${a.durationMs}ms` : "ERR"}
+                              </span>
                             </div>
-                            <span
-                              className={`flex items-center gap-0.5 shrink-0 ${
-                                a.ok ? "text-[var(--sig-emerald)]" : "text-[var(--sig-crimson)]"
-                              }`}
-                            >
-                              {a.ok && <Check className="w-2.5 h-2.5" />}
-                              {a.ok ? `${a.durationMs}ms` : "ERR"}
-                            </span>
+                            <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
+                              {humanLine}
+                            </div>
+                            {(a.clientName || a.hostLabel) && (
+                              <div className="text-[9.5px] font-mono-code text-[var(--text-muted)] truncate">
+                                {a.clientName || "mcp"} → {a.hostLabel || "local"}
+                              </div>
+                            )}
+                            {a.error && (
+                              <div className="font-mono-code text-[var(--sig-crimson)] truncate">
+                                {a.error}
+                              </div>
+                            )}
                           </div>
-                          {(a.clientName || a.hostLabel) && (
-                            <div className="text-[9.5px] text-[var(--text-muted)] truncate">
-                              {a.clientName || "mcp"} → {a.hostLabel || "local"}
-                            </div>
-                          )}
-                          <div className="text-[var(--text-secondary)] truncate">{a.summary}</div>
-                          {a.error && (
-                            <div className="text-[var(--sig-crimson)] truncate">{a.error}</div>
-                          )}
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>

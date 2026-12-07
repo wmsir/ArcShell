@@ -26,6 +26,7 @@ const updater = await loadTsModule("src/lib/updater.ts");
 const fmt = await loadTsModule("src/lib/format.ts");
 const hl = await loadTsModule("src/lib/highlightEngine.ts");
 const mcpPresets = await loadTsModule("src/lib/mcpPresets.ts");
+const mcpCatalog = await loadTsModule("src/generated/mcpCatalog.ts");
 
 test("updater: semver parsing and comparison", () => {
   assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
@@ -169,4 +170,51 @@ test("mcpPresets: generates valid JSON configs for domestic and international cl
     )
   );
   assert.equal(stdioCfg.mcpServers.arcshell.command, "arcshell-mcp");
+});
+
+test("mcpCatalog: single-source generated catalog integrity and human formatters", () => {
+  assert.equal(mcpCatalog.MCP_TOOL_CATALOG.length, 15);
+  assert.equal(mcpCatalog.MCP_PROMPTS.length, 4);
+  assert.equal(mcpCatalog.MCP_SERVER_META.defaultProtocolVersion, "2025-06-18");
+  assert.equal(
+    mcpCatalog.MCP_SERVER_META.supportedProtocolVersions.includes("2026-07-28"),
+    true
+  );
+
+  // Verify read-only vs mutating annotations & ssh_connect credential isolation
+  const listHosts = mcpCatalog.getMcpToolMeta("list_hosts");
+  assert.ok(listHosts);
+  assert.equal(listHosts.annotations.readOnlyHint, true);
+  assert.equal(listHosts.annotations.destructiveHint, false);
+
+  const sshExec = mcpCatalog.getMcpToolMeta("ssh_exec");
+  assert.ok(sshExec);
+  assert.equal(sshExec.annotations.readOnlyHint, false);
+  assert.equal(sshExec.annotations.destructiveHint, true);
+
+  const sshConnect = mcpCatalog.getMcpToolMeta("ssh_connect");
+  assert.ok(sshConnect);
+  assert.equal("password" in sshConnect.params, false);
+  assert.equal("private_key_path" in sshConnect.params, false);
+
+  const headline = mcpCatalog.formatApprovalHeadline(
+    "ssh_exec",
+    "cursor 0.49",
+    "Prod Web (root@10.0.1.5)",
+    "systemctl restart nginx",
+    "zh"
+  );
+  assert.equal(headline.includes("cursor 0.49"), true);
+  assert.equal(headline.includes("Prod Web"), true);
+  assert.equal(headline.includes("systemctl restart nginx"), true);
+
+  const auditLine = mcpCatalog.formatAuditHumanSummary(
+    "sftp_write_file",
+    "Prod Web",
+    "/etc/nginx/nginx.conf",
+    "zh"
+  );
+  assert.equal(auditLine.includes("Prod Web"), true);
+  assert.equal(auditLine.includes("写入或覆盖远程文本文件"), true);
+  assert.equal(auditLine.includes("/etc/nginx/nginx.conf"), true);
 });

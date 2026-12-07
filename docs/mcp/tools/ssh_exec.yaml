@@ -1,0 +1,49 @@
+name: ssh_exec
+risk: high
+annotations:
+  readOnlyHint: false
+  destructiveHint: true
+  idempotentHint: false
+  openWorldHint: true
+title:
+  zh: 在服务器上执行单条命令
+  en: Run a shell command
+agent:
+  description: >
+    Run ONE non-interactive shell command on a host; returns hostLabel, exitCode, stdout, stderr, and rttMs.
+    Use for targeted checks (df -h, systemctl status nginx, tail -n 100 <log>).
+    Do NOT use for multi-line scripts (use ssh_exec_script) or interactive TUI programs (vim, top, less).
+    Pass host_name from list_hosts (auto-connects) or an active session_id.
+    Output over 10 MiB is truncated and secrets are redacted: narrow with grep/tail/head.
+    May require user approval; if denied, stop and explain to the user without retrying variants.
+  params:
+    session_id: Active SSH session ID from list_sessions or ssh_connect (optional if host_name/host_id given).
+    host_id: Saved ArcShell host ID from list_hosts (auto-connects if no session_id).
+    host_name: Exact host display name from list_hosts, e.g. "prod-web-01".
+    command: Single non-interactive shell command. Avoid sudo unless explicitly requested.
+    cwd: Optional working directory on the remote host before executing command.
+    timeout_sec: Timeout in seconds; default 60, max 600.
+  required:
+    - command
+  param_types:
+    session_id: string
+    host_id: string
+    host_name: string
+    command: string
+    cwd: string
+    timeout_sec: integer
+  examples:
+    - host_name: prod-web-01
+      command: "df -h /"
+human:
+  summary:
+    zh: 让 AI 在目标服务器上执行一条非交互式 Shell 命令并返回标准输出与退出码
+    en: Execute a single non-interactive shell command on a remote server
+  approval:
+    zh: "AI（{client}）请求在 {host} 上执行命令：{summary}"
+    en: "AI ({client}) requested to run a command on {host}: {summary}"
+  docs_md: mcp/zh/tools/ssh_exec.md
+errors:
+  SESSION_NOT_FOUND: "No active session '{id}'. Call list_sessions or pass host_name from list_hosts to auto-connect."
+  POLICY_DENIED: "Blocked by ArcShell policy. Do not retry with a variant; tell the user what you wanted to run and why."
+  APPROVAL_REJECTED: "The user rejected this command. Stop and ask how to proceed."

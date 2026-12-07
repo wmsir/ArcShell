@@ -14,7 +14,7 @@ use anyhow::{anyhow, Result};
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{oneshot, Mutex, Notify};
@@ -24,6 +24,16 @@ const MCP_TRANSFER_WAIT_SECS: u64 = 600;
 const MCP_APPROVAL_TIMEOUT_SECS: u64 = 120;
 const HOST_TEMP_GRANT_MS: i64 = 30 * 60 * 1000;
 const MAX_LOCAL_SCRIPT_BYTES: u64 = 2 * 1024 * 1024;
+const OUTPUT_TRUNCATION_WARN_BYTES: usize = 9_500_000;
+const MCP_CATALOG_RAW: &str = include_str!("generated/mcp_catalog.json");
+
+fn catalog() -> &'static Value {
+    static CATALOG: OnceLock<Value> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(MCP_CATALOG_RAW)
+            .expect("generated/mcp_catalog.json must be valid JSON")
+    })
+}
 
 pub type McpAuditCallback = Arc<dyn Fn(McpAuditEntry) + Send + Sync>;
 pub type McpApprovalCallback = Arc<dyn Fn(McpApprovalPromptEvent) + Send + Sync>;
@@ -151,208 +161,119 @@ impl McpEngine {
         }
     }
 
+    pub fn default_protocol_version() -> &'static str {
+        catalog()["server"]["defaultProtocolVersion"]
+            .as_str()
+            .unwrap_or("2025-06-18")
+    }
+
+    pub fn supported_protocol_versions() -> Vec<String> {
+        catalog()["server"]["supportedProtocolVersions"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
+                    .collect()
+            })
+            .unwrap_or_else(|| vec![Self::default_protocol_version().to_string()])
+    }
+
+    pub fn negotiate_protocol_version(requested: Option<&str>) -> String {
+        if let Some(req) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+            let supported = Self::supported_protocol_versions();
+            if supported.iter().any(|v| v == req) {
+                return req.to_string();
+            }
+        }
+        Self::default_protocol_version().to_string()
+    }
+
+    pub fn server_instructions() -> &'static str {
+        catalog()["instructions"].as_str().unwrap_or("")
+    }
+
+    pub fn common_error_hint(code: &str) -> Option<&'static str> {
+        catalog()["commonErrors"].get(code).and_then(|v| v.as_str())
+    }
+
     pub fn tool_definitions() -> Vec<Value> {
-        vec![
-            json!({
-                "name": "list_hosts",
-                "description": "List saved SSH/Telnet hosts stored in ArcShell (credentials are never exposed).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "group": { "type": "string", "description": "Optional group name filter" },
-                        "query": { "type": "string", "description": "Optional substring filter on name, host, username, or group" }
+        catalog()["tools"].as_array().cloned().unwrap_or_default()
+    }
+
+    pub fn prompt_definitions() -> Vec<Value> {
+        catalog()["prompts"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .map(|p| {
+                        json!({
+                            "name": p["name"],
+                            "title": p["title"],
+                            "description": p["description"],
+                            "arguments": p["arguments"]
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn render_prompt(name: &str, args: &serde_json::Map<String, Value>) -> Result<Value> {
+        let prompts = catalog()["prompts"]
+            .as_array()
+            .ok_or_else(|| anyhow!("MCP prompt catalog is unavailable"))?;
+        let prompt = prompts
+            .iter()
+            .find(|p| p.get("name").and_then(|v| v.as_str()) == Some(name))
+            .ok_or_else(|| {
+                anyhow!("unknown prompt '{name}'. Call prompts/list to see available prompts.")
+            })?;
+
+        let mut rendered = prompt
+            .get("template")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        if let Some(arg_defs) = prompt.get("arguments").and_then(|v| v.as_array()) {
+            for def in arg_defs {
+                let Some(arg_name) = def.get("name").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let required = def
+                    .get("required")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let val = args
+                    .get(arg_name)
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let resolved = match val {
+                    Some(v) => v,
+                    None if required => {
+                        return Err(anyhow!(
+                            "missing required prompt argument '{arg_name}' for prompt '{name}'"
+                        ));
                     }
+                    None if arg_name == "mount_point" => "/",
+                    None => "",
+                };
+                let placeholder = format!("{{{{{arg_name}}}}}");
+                rendered = rendered.replace(&placeholder, resolved);
+            }
+        }
+
+        Ok(json!({
+            "description": prompt.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            "messages": [{
+                "role": "user",
+                "content": {
+                    "type": "text",
+                    "text": rendered
                 }
-            }),
-            json!({
-                "name": "list_sessions",
-                "description": "List currently connected SSH sessions in ArcShell.",
-                "inputSchema": { "type": "object", "properties": {} }
-            }),
-            json!({
-                "name": "ssh_connect",
-                "description": "Open an SSH session by saved host_id/host_name or ad-hoc host+username+auth credentials. Returns sessionId and homeDir.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "host_id": { "type": "string", "description": "Saved ArcShell host ID" },
-                        "host_name": { "type": "string", "description": "Saved ArcShell host display name or hostname" },
-                        "host": { "type": "string", "description": "Target hostname or IP for ad-hoc connection" },
-                        "port": { "type": "integer", "description": "SSH port (default 22)" },
-                        "username": { "type": "string", "description": "SSH username" },
-                        "auth_type": { "type": "string", "enum": ["password", "private_key"] },
-                        "password": { "type": "string" },
-                        "private_key_path": { "type": "string" },
-                        "passphrase": { "type": "string" },
-                        "proxy_url": { "type": "string" },
-                        "jump_host_id": { "type": "string" }
-                    }
-                }
-            }),
-            json!({
-                "name": "ssh_disconnect",
-                "description": "Disconnect an active SSH session by session_id.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" }
-                    },
-                    "required": ["session_id"]
-                }
-            }),
-            json!({
-                "name": "ssh_exec",
-                "description": "Execute a shell command over SSH on an active session_id (or auto-connect using host_id/host_name).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "host_id": { "type": "string" },
-                        "host_name": { "type": "string" },
-                        "command": { "type": "string" },
-                        "cwd": { "type": "string" },
-                        "timeout_sec": { "type": "integer", "description": "Timeout in seconds (default 60)" }
-                    },
-                    "required": ["command"]
-                }
-            }),
-            json!({
-                "name": "ssh_exec_script",
-                "description": "Execute a multi-line script (inline script text or local_script_path) over SSH via stdin to avoid quoting issues.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "host_id": { "type": "string" },
-                        "host_name": { "type": "string" },
-                        "script": { "type": "string", "description": "Inline script content" },
-                        "local_script_path": { "type": "string", "description": "Path to a local script file" },
-                        "interpreter": { "type": "string", "description": "Remote interpreter command (default 'bash -s')" },
-                        "cwd": { "type": "string" },
-                        "env": { "type": "object", "additionalProperties": { "type": "string" } },
-                        "timeout_sec": { "type": "integer", "description": "Timeout in seconds (default 120)" }
-                    }
-                }
-            }),
-            json!({
-                "name": "list_snippets",
-                "description": "List saved ArcShell command snippets.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "category": { "type": "string" },
-                        "query": { "type": "string" }
-                    }
-                }
-            }),
-            json!({
-                "name": "run_snippet",
-                "description": "Execute a saved ArcShell snippet by snippet_id or title with optional {{var}} substitutions.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "host_id": { "type": "string" },
-                        "host_name": { "type": "string" },
-                        "snippet_id": { "type": "string" },
-                        "title": { "type": "string" },
-                        "variables": { "type": "object", "additionalProperties": { "type": "string" } },
-                        "timeout_sec": { "type": "integer" }
-                    }
-                }
-            }),
-            json!({
-                "name": "sftp_list_dir",
-                "description": "List files and directories in a remote SFTP path.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "path": { "type": "string", "description": "Remote directory path (default '.')" }
-                    },
-                    "required": ["session_id"]
-                }
-            }),
-            json!({
-                "name": "sftp_read_file",
-                "description": "Read a UTF-8 text file (up to 2 MB) over SFTP.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "remote_path": { "type": "string" }
-                    },
-                    "required": ["session_id", "remote_path"]
-                }
-            }),
-            json!({
-                "name": "sftp_write_file",
-                "description": "Write a UTF-8 text file over SFTP (up to 2 MB).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "remote_path": { "type": "string" },
-                        "content": { "type": "string" }
-                    },
-                    "required": ["session_id", "remote_path", "content"]
-                }
-            }),
-            json!({
-                "name": "sftp_upload",
-                "description": "Upload local files or folders over SFTP to remote_dir and wait until transfer completes.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "local_paths": { "type": "array", "items": { "type": "string" } },
-                        "remote_dir": { "type": "string" }
-                    },
-                    "required": ["session_id", "local_paths", "remote_dir"]
-                }
-            }),
-            json!({
-                "name": "sftp_download",
-                "description": "Download a remote file or directory over SFTP into local_dir and wait until transfer completes.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "remote_path": { "type": "string" },
-                        "local_dir": { "type": "string" },
-                        "is_dir": { "type": "boolean" }
-                    },
-                    "required": ["session_id", "remote_path", "local_dir"]
-                }
-            }),
-            json!({
-                "name": "sftp_manage",
-                "description": "Perform remote SFTP file operations: mkdir, rename, chmod, or delete.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" },
-                        "action": { "type": "string", "enum": ["mkdir", "rename", "chmod", "delete"] },
-                        "path": { "type": "string" },
-                        "new_path": { "type": "string", "description": "Required when action is 'rename'" },
-                        "mode": { "type": "string", "description": "Octal permissions when action is 'chmod', e.g. '755'" },
-                        "is_dir": { "type": "boolean", "description": "Used when action is 'delete'" }
-                    },
-                    "required": ["session_id", "action", "path"]
-                }
-            }),
-            json!({
-                "name": "server_telemetry",
-                "description": "Collect real-time CPU, memory, disk, network, and process metrics on a connected SSH Linux server.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "session_id": { "type": "string" }
-                    },
-                    "required": ["session_id"]
-                }
-            }),
-        ]
+            }]
+        }))
     }
 
     pub async fn handle_jsonrpc(&self, req: Value) -> Option<Value> {
@@ -385,21 +306,56 @@ impl McpEngine {
                         *self.client_name.lock().await = full;
                     }
                 }
+                let negotiated = Self::negotiate_protocol_version(
+                    params.get("protocolVersion").and_then(|v| v.as_str()),
+                );
                 let res = json!({
-                    "protocolVersion": "2024-11-05",
+                    "protocolVersion": negotiated,
                     "capabilities": {
                         "tools": { "listChanged": false },
-                        "resources": { "subscribe": false, "listChanged": false }
+                        "resources": { "subscribe": false, "listChanged": false },
+                        "prompts": { "listChanged": false }
                     },
                     "serverInfo": {
-                        "name": "arcshell",
+                        "name": catalog()["server"]["name"].as_str().unwrap_or("arcshell"),
                         "version": env!("CARGO_PKG_VERSION")
-                    }
+                    },
+                    "instructions": Self::server_instructions()
                 });
                 jsonrpc_ok(id, res)
             }
+            "server/discover" => jsonrpc_ok(
+                id,
+                json!({
+                    "serverInfo": {
+                        "name": catalog()["server"]["name"].as_str().unwrap_or("arcshell"),
+                        "version": env!("CARGO_PKG_VERSION")
+                    },
+                    "defaultProtocolVersion": Self::default_protocol_version(),
+                    "supportedProtocolVersions": Self::supported_protocol_versions(),
+                    "capabilities": {
+                        "tools": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false },
+                        "prompts": { "listChanged": false }
+                    },
+                    "instructions": Self::server_instructions()
+                }),
+            ),
             "ping" => jsonrpc_ok(id, json!({})),
             "tools/list" => jsonrpc_ok(id, json!({ "tools": Self::tool_definitions() })),
+            "prompts/list" => jsonrpc_ok(id, json!({ "prompts": Self::prompt_definitions() })),
+            "prompts/get" => {
+                let prompt_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let prompt_args = params
+                    .get("arguments")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                match Self::render_prompt(prompt_name, &prompt_args) {
+                    Ok(rendered) => jsonrpc_ok(id, rendered),
+                    Err(err) => jsonrpc_err(id, -32602, &format!("{err:#}")),
+                }
+            }
             "tools/call" => {
                 let name = params
                     .get("name")
@@ -824,11 +780,12 @@ impl McpEngine {
                 Ok(v) => v,
                 Err(err) => {
                     let msg = format!("{err:#}");
+                    let formatted = classify_and_format_tool_error(name, &msg);
                     self.record_audit(
                         name,
                         summary,
                         false,
-                        Some(msg.clone()),
+                        Some(msg),
                         started,
                         AuditRecordMeta {
                             client_name,
@@ -843,7 +800,7 @@ impl McpEngine {
                     return jsonrpc_ok(
                         id,
                         json!({
-                            "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                            "content": [{ "type": "text", "text": formatted }],
                             "isError": true
                         }),
                     );
@@ -892,10 +849,11 @@ impl McpEngine {
                     },
                 )
                 .await;
+                let formatted = classify_and_format_tool_error(name, &msg);
                 return jsonrpc_ok(
                     id,
                     json!({
-                        "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                        "content": [{ "type": "text", "text": formatted }],
                         "isError": true
                     }),
                 );
@@ -976,10 +934,11 @@ impl McpEngine {
                                 },
                             )
                             .await;
+                            let formatted = classify_and_format_tool_error(name, &msg);
                             return jsonrpc_ok(
                                 id,
                                 json!({
-                                    "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                                    "content": [{ "type": "text", "text": formatted }],
                                     "isError": true
                                 }),
                             );
@@ -989,6 +948,7 @@ impl McpEngine {
             }
         };
 
+        let host_label_for_payload = target.host_label.clone();
         let audit_meta = AuditRecordMeta {
             client_name,
             host_id: target.host_id,
@@ -1007,26 +967,29 @@ impl McpEngine {
                 {
                     redact_mcp_value(&mut payload);
                 }
+                enrich_tool_payload(&mut payload, &host_label_for_payload);
                 self.record_audit(name, summary, true, None, started, audit_meta)
                     .await;
                 let text = serde_json::to_string_pretty(&payload)
                     .unwrap_or_else(|_| payload.to_string());
-                jsonrpc_ok(
-                    id,
-                    json!({
-                        "content": [{ "type": "text", "text": text }],
-                        "isError": false
-                    }),
-                )
+                let mut result_obj = json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": false
+                });
+                if payload.is_object() {
+                    result_obj["structuredContent"] = payload;
+                }
+                jsonrpc_ok(id, result_obj)
             }
             Err(err) => {
                 let msg = format!("{err:#}");
-                self.record_audit(name, summary, false, Some(msg.clone()), started, audit_meta)
+                let formatted = classify_and_format_tool_error(name, &msg);
+                self.record_audit(name, summary, false, Some(msg), started, audit_meta)
                     .await;
                 jsonrpc_ok(
                     id,
                     json!({
-                        "content": [{ "type": "text", "text": format!("Error: {msg}") }],
+                        "content": [{ "type": "text", "text": formatted }],
                         "isError": true
                     }),
                 )
@@ -1154,8 +1117,18 @@ impl McpEngine {
                         .await
                         .into_iter()
                         .find(|s| s.session_id == sid);
+                    let host_label = active
+                        .as_ref()
+                        .map(|s| s.host_label.clone())
+                        .unwrap_or_default();
+                    let home_dir = active
+                        .as_ref()
+                        .map(|s| s.home_dir.clone())
+                        .unwrap_or_default();
                     return Ok(json!({
                         "sessionId": sid,
+                        "hostLabel": host_label,
+                        "homeDir": home_dir,
                         "session": active
                     }));
                 }
@@ -1671,6 +1644,105 @@ fn summarize_tool_args(tool: &str, args: &Value) -> String {
     }
 }
 
+fn enrich_tool_payload(payload: &mut Value, host_label: &str) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    if !obj.contains_key("hostLabel") && !host_label.is_empty() && host_label != "local" {
+        obj.insert("hostLabel".to_string(), json!(host_label));
+    }
+
+    let stdout_len = obj
+        .get("stdout")
+        .and_then(|v| v.as_str())
+        .map(str::len)
+        .unwrap_or(0);
+    let stderr_len = obj
+        .get("stderr")
+        .and_then(|v| v.as_str())
+        .map(str::len)
+        .unwrap_or(0);
+    let has_marker = obj
+        .get("stdout")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.contains("[truncated") || s.contains("output truncated"))
+        || obj
+            .get("stderr")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.contains("[truncated") || s.contains("output truncated"));
+    if stdout_len >= OUTPUT_TRUNCATION_WARN_BYTES
+        || stderr_len >= OUTPUT_TRUNCATION_WARN_BYTES
+        || has_marker
+    {
+        obj.insert("truncated".to_string(), json!(true));
+        if let Some(hint) = McpEngine::common_error_hint("OUTPUT_TRUNCATED") {
+            obj.insert("hint".to_string(), json!(hint));
+        }
+    }
+}
+
+fn format_agent_error(code: &str, detail: &str) -> String {
+    if let Some(template) = McpEngine::common_error_hint(code) {
+        let hint = template
+            .replace("{detail}", detail)
+            .replace("{host}", detail)
+            .replace("{id}", detail);
+        if hint.contains(detail) || detail.is_empty() {
+            format!("[{code}] {hint}")
+        } else {
+            format!("[{code}] {detail}. Next step: {hint}")
+        }
+    } else {
+        format!("[{code}] {detail}")
+    }
+}
+
+fn classify_and_format_tool_error(tool: &str, detail: &str) -> String {
+    if detail.trim_start().starts_with('[') {
+        return detail.to_string();
+    }
+    let low = detail.to_ascii_lowercase();
+    if low.contains("allowexec") || low.contains("execution is disabled") {
+        format_agent_error("EXEC_DISABLED", detail)
+    } else if low.contains("allowsftpwrite") || low.contains("sftp write") {
+        format_agent_error("SFTP_WRITE_DISABLED", detail)
+    } else if low.contains("ad-hoc") || low.contains("allowadhocconnect") {
+        format_agent_error("ADHOC_DISABLED", detail)
+    } else if low.contains("interactive user approval") {
+        format_agent_error("APPROVAL_REQUIRED_HEADLESS", detail)
+    } else if low.contains("rejected by user") {
+        format_agent_error("APPROVAL_REJECTED", detail)
+    } else if low.contains("approval timed out") {
+        format_agent_error("APPROVAL_TIMEOUT", detail)
+    } else if low.contains("exceeds max allowed size") {
+        format!(
+            "[SCRIPT_TOO_LARGE] {detail}. Next step: Split the script or upload it via sftp_upload instead."
+        )
+    } else if low.contains("denied by") || low.contains("security policy") || low.contains("host policy") {
+        format_agent_error("POLICY_DENIED", detail)
+    } else if low.contains("saved host") && low.contains("not found") {
+        format_agent_error("HOST_NOT_FOUND", detail)
+    } else if low.contains("session") && (low.contains("not found") || low.contains("unknown")) {
+        format_agent_error("SESSION_NOT_FOUND", detail)
+    } else if low.contains("matching snippet not found") {
+        format!(
+            "[SNIPPET_NOT_FOUND] {detail}. Next step: Call list_snippets first to inspect available snippet IDs and titles."
+        )
+    } else if low.contains("missing required argument") {
+        format!(
+            "[INVALID_ARGUMENTS] {detail}. Next step: Check the tool inputSchema and retry (call list_hosts for host_name/host_id or list_sessions for session_id)."
+        )
+    } else if low.contains("timed out") {
+        format!(
+            "[TRANSFER_TIMEOUT] {detail}. Next step: Check connectivity or narrow the target scope before retrying."
+        )
+    } else {
+        format!(
+            "[TOOL_ERROR] {detail} (tool: {tool}). Inspect host state with read-only tools or confirm parameters with the user before retrying."
+        )
+    }
+}
+
 fn truncate_chars(s: &str, max_len: usize) -> String {
     let single_line = s.replace(['\r', '\n'], " ");
     if single_line.chars().count() <= max_len {
@@ -1742,8 +1814,44 @@ mod tests {
             .handle_jsonrpc(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
             .await
             .unwrap();
-        assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(init["result"]["serverInfo"]["name"], "arcshell");
+        assert!(init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("list_hosts"));
+
+        // Explicit older & newer protocol negotiation + server/discover (2026-07-28)
+        let init_old = engine
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "initialize",
+                "params": { "protocolVersion": "2024-11-05" }
+            }))
+            .await
+            .unwrap();
+        assert_eq!(init_old["result"]["protocolVersion"], "2024-11-05");
+
+        let init_2026 = engine
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "initialize",
+                "params": { "protocolVersion": "2026-07-28" }
+            }))
+            .await
+            .unwrap();
+        assert_eq!(init_2026["result"]["protocolVersion"], "2026-07-28");
+
+        let discover = engine
+            .handle_jsonrpc(json!({ "jsonrpc": "2.0", "id": 103, "method": "server/discover" }))
+            .await
+            .unwrap();
+        assert!(discover["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("never ask the user for passwords"));
 
         // Notifications must not produce a reply
         let notif = engine
@@ -1755,7 +1863,47 @@ mod tests {
             .handle_jsonrpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
             .await
             .unwrap();
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 15);
+        let tools_arr = tools["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools_arr.len(), 15);
+        // Verify annotations & stripped credential schema on ssh_connect
+        let list_hosts_tool = tools_arr.iter().find(|t| t["name"] == "list_hosts").unwrap();
+        assert_eq!(list_hosts_tool["annotations"]["readOnlyHint"], true);
+        assert_eq!(list_hosts_tool["annotations"]["destructiveHint"], false);
+        let ssh_exec_tool = tools_arr.iter().find(|t| t["name"] == "ssh_exec").unwrap();
+        assert_eq!(ssh_exec_tool["annotations"]["readOnlyHint"], false);
+        assert_eq!(ssh_exec_tool["annotations"]["destructiveHint"], true);
+        let ssh_connect_props = tools_arr
+            .iter()
+            .find(|t| t["name"] == "ssh_connect")
+            .unwrap()["inputSchema"]["properties"]
+            .as_object()
+            .unwrap();
+        assert!(!ssh_connect_props.contains_key("password"));
+        assert!(!ssh_connect_props.contains_key("private_key_path"));
+
+        // Verify built-in Runbook prompts
+        let prompts = engine
+            .handle_jsonrpc(json!({"jsonrpc": "2.0", "id": 104, "method": "prompts/list"}))
+            .await
+            .unwrap();
+        assert_eq!(prompts["result"]["prompts"].as_array().unwrap().len(), 4);
+        let rendered_prompt = engine
+            .handle_jsonrpc(json!({
+                "jsonrpc": "2.0",
+                "id": 105,
+                "method": "prompts/get",
+                "params": {
+                    "name": "diagnose_disk_full",
+                    "arguments": { "host_name": "Prod DB" }
+                }
+            }))
+            .await
+            .unwrap();
+        let prompt_text = rendered_prompt["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(prompt_text.contains("Prod DB"));
+        assert!(prompt_text.contains("\"/\""));
 
         let hosts_call = engine
             .handle_jsonrpc(json!({
@@ -1769,6 +1917,12 @@ mod tests {
         let text = hosts_call["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("Prod DB"));
         assert!(!text.contains("SuperSecret123"));
+        // Verify MCP 2025-06-18 structuredContent is also returned
+        assert_eq!(hosts_call["result"]["structuredContent"]["count"], 1);
+        assert_eq!(
+            hosts_call["result"]["structuredContent"]["hosts"][0]["name"],
+            "Prod DB"
+        );
 
         let res_hosts = engine
             .handle_jsonrpc(json!({
@@ -1800,10 +1954,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(exec_blocked["result"]["isError"], true);
-        assert!(exec_blocked["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("disabled"));
+        let exec_err = exec_blocked["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(exec_err.contains("[EXEC_DISABLED]"));
+        assert!(exec_err.contains("disabled"));
 
         let write_blocked = engine
             .handle_jsonrpc(json!({
@@ -1815,10 +1968,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(write_blocked["result"]["isError"], true);
-        assert!(write_blocked["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("disabled"));
+        let write_err = write_blocked["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(write_err.contains("[SFTP_WRITE_DISABLED]"));
+        assert!(write_err.contains("disabled"));
 
         let audit = engine.get_audit_log().await;
         assert_eq!(audit.len(), 3);
@@ -1984,10 +2136,23 @@ mod tests {
 
         let rejected = call_task.await.unwrap();
         assert_eq!(rejected["result"]["isError"], true);
-        assert!(rejected["result"]["content"][0]["text"]
+        let rejected_text = rejected["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(rejected_text.contains("[APPROVAL_REJECTED]"));
+        assert!(rejected_text.contains("rejected by user"));
+
+        // Verify hostLabel injection & truncation hint enrichment
+        let mut sample_payload = json!({
+            "exitCode": 0,
+            "stdout": "line1\n[truncated after 10 MiB]",
+            "stderr": ""
+        });
+        enrich_tool_payload(&mut sample_payload, "Dev Web (deploy@10.0.2.10:22)");
+        assert_eq!(sample_payload["hostLabel"], "Dev Web (deploy@10.0.2.10:22)");
+        assert_eq!(sample_payload["truncated"], true);
+        assert!(sample_payload["hint"]
             .as_str()
             .unwrap()
-            .contains("rejected by user"));
+            .contains("tail -n"));
 
         // 3. Audit log persisted to disk with valid SHA-256 hash chain & clientInfo
         let chain = interactive.verify_audit_chain().await;

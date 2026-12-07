@@ -1,0 +1,49 @@
+name: sftp_manage
+risk: high
+annotations:
+  readOnlyHint: false
+  destructiveHint: true
+  idempotentHint: false
+  openWorldHint: true
+title:
+  zh: 管理远程文件（新建目录/重命名/权限/删除）
+  en: Manage remote files (mkdir/rename/chmod/delete)
+agent:
+  description: >
+    Perform a single remote SFTP filesystem mutation: mkdir, rename, chmod, or delete; returns ok, action, and path.
+    Prefer this over raw shell `rm`/`mv`/`chmod` when operating on known SFTP paths.
+    delete and chmod are high risk and require explicit user approval; verify exact path with sftp_list_dir first.
+    If denied by policy or user, stop immediately and explain.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    action: Operation to perform: one of "mkdir", "rename", "chmod", or "delete".
+    path: Target remote file or directory path.
+    new_path: New destination path (required when action is "rename").
+    mode: Octal permission mode string such as "755" or "644" (required when action is "chmod").
+    is_dir: Optional boolean for action="delete" indicating whether path is a directory (auto-detected if omitted).
+  required:
+    - session_id
+    - action
+    - path
+  param_types:
+    session_id: string
+    action: enum_mkdir_rename_chmod_delete
+    path: string
+    new_path: string
+    mode: string
+    is_dir: boolean
+  examples:
+    - session_id: sess-01
+      action: mkdir
+      path: /opt/releases/v2
+human:
+  summary:
+    zh: 对远程文件或目录执行创建目录、重命名、修改权限（chmod）或删除操作
+    en: Create directories, rename, chmod, or delete entries on a remote host via SFTP
+  approval:
+    zh: "AI（{client}）请求在 {host} 执行文件管理操作：{summary}"
+    en: "AI ({client}) requested remote SFTP mutation on {host}: {summary}"
+  docs_md: mcp/zh/tools/sftp_manage.md
+errors:
+  SFTP_WRITE_DISABLED: "SFTP file management is disabled (allowSftpWrite=false). Inform the user."
+  POLICY_DENIED: "Operation blocked by ArcShell policy. Do not fall back to ssh_exec rm/chmod."

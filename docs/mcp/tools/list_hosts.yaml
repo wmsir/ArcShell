@@ -1,0 +1,36 @@
+name: list_hosts
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: false
+title:
+  zh: 列出已保存主机
+  en: List saved SSH hosts
+agent:
+  description: >
+    List saved SSH/Telnet hosts in ArcShell with name, group, tags, host, port, and username (credentials never exposed).
+    Call this FIRST to discover exact host_name or host_id values before connecting or running commands.
+    Optionally filter by group or substring query.
+    Returns JSON array of hosts and total count.
+  params:
+    group: Optional exact group name filter, e.g. "Prod" or "Dev".
+    query: Optional case-insensitive substring matching name, host, username, or group.
+  required: []
+  param_types:
+    group: string
+    query: string
+  examples:
+    - group: Prod
+    - query: web
+human:
+  summary:
+    zh: 查看 ArcShell 中已保存的主机别名、分组与标签（绝不暴露密码或私钥）
+    en: List saved host aliases, groups, and tags without exposing credentials
+  approval:
+    zh: "AI（{client}）请求查看已保存主机列表"
+    en: "AI ({client}) requested to list saved hosts"
+  docs_md: mcp/zh/tools/list_hosts.md
+errors:
+  EMPTY_HOSTS: "No saved hosts matched. Ask the user to add a host in ArcShell or broaden the filter."

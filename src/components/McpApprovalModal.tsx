@@ -1,6 +1,19 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Check, Clock, Cpu, Server, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Cpu,
+  ExternalLink,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
+import { formatApprovalHeadline, getMcpToolMeta } from "../generated/mcpCatalog";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 import type { McpApprovalScope, McpRiskLevel } from "../types";
@@ -36,9 +49,13 @@ export const McpApprovalModal: React.FC = () => {
     useAppStore();
   const [remainingSec, setRemainingSec] = useState(120);
   const [submitting, setSubmitting] = useState(false);
+  const [showRawPreview, setShowRawPreview] = useState(true);
 
   useEffect(() => {
     if (!mcpApprovalPrompt) return;
+    setShowRawPreview(
+      mcpApprovalPrompt.riskLevel === "high" || mcpApprovalPrompt.riskLevel === "critical"
+    );
     const calc = () => {
       const elapsed = Math.floor((Date.now() - mcpApprovalPrompt.createdAtMs) / 1000);
       return Math.max(0, (mcpApprovalPrompt.timeoutSec || 120) - elapsed);
@@ -57,6 +74,19 @@ export const McpApprovalModal: React.FC = () => {
   if (!mcpApprovalPrompt) return null;
 
   const risk = RISK_META[mcpApprovalPrompt.riskLevel] ?? RISK_META.medium;
+  const toolMeta = getMcpToolMeta(mcpApprovalPrompt.tool);
+  const previewOneLine = (mcpApprovalPrompt.commandPreview || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const compactSummary =
+    previewOneLine.length > 88 ? `${previewOneLine.slice(0, 88)}...` : previewOneLine;
+  const plainHeadline = formatApprovalHeadline(
+    mcpApprovalPrompt.tool,
+    mcpApprovalPrompt.clientName || "AI 客户端",
+    mcpApprovalPrompt.hostLabel || "目标主机",
+    compactSummary,
+    "zh"
+  );
 
   const respond = async (scope: McpApprovalScope) => {
     if (submitting) return;
@@ -117,6 +147,26 @@ export const McpApprovalModal: React.FC = () => {
 
         {/* Body */}
         <div className="p-4 space-y-3 text-[12px]">
+          {/* Plain-Chinese Human Summary Banner (from single-source MCP catalog) */}
+          <div className="p-3 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] space-y-1">
+            <div className="text-[12.5px] font-semibold text-[var(--text-primary)] leading-snug break-words">
+              {plainHeadline}
+            </div>
+            {toolMeta && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                <span>{toolMeta.summary.zh}</span>
+                <button
+                  type="button"
+                  onClick={() => void bridge.openUrl(toolMeta.docsUrl)}
+                  className="inline-flex items-center gap-0.5 text-[10.5px] text-[var(--accent)] hover:underline cursor-pointer shrink-0"
+                >
+                  <span>查看工具说明</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11.5px]">
             <div className="flex items-center gap-1.5 min-w-0">
               <Cpu className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
@@ -127,8 +177,11 @@ export const McpApprovalModal: React.FC = () => {
             </div>
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-[var(--text-muted)] shrink-0">调用工具：</span>
-              <code className="font-mono-code font-semibold text-[var(--accent)] truncate">
-                {mcpApprovalPrompt.tool}
+              <span className="text-[var(--text-primary)] font-medium truncate">
+                {toolMeta ? toolMeta.title.zh : mcpApprovalPrompt.tool}
+              </span>
+              <code className="font-mono-code text-[10.5px] text-[var(--accent)] shrink-0">
+                ({mcpApprovalPrompt.tool})
               </code>
             </div>
             <div className="sm:col-span-2 flex flex-wrap items-center gap-1.5 min-w-0">
@@ -171,12 +224,23 @@ export const McpApprovalModal: React.FC = () => {
           )}
 
           <div className="space-y-1">
-            <div className="text-[11px] text-[var(--text-secondary)] font-medium">
-              即将执行的操作内容：
-            </div>
-            <pre className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-strong)] font-mono-code text-[11.5px] text-[var(--text-primary)] max-h-[200px] overflow-auto whitespace-pre-wrap break-all leading-relaxed">
-              {mcpApprovalPrompt.commandPreview || "(empty)"}
-            </pre>
+            <button
+              type="button"
+              onClick={() => setShowRawPreview((v) => !v)}
+              className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer"
+            >
+              {showRawPreview ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+              <span>{showRawPreview ? "收起原始命令与参数明细" : "展开原始命令与参数明细"}</span>
+            </button>
+            {showRawPreview && (
+              <pre className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-strong)] font-mono-code text-[11.5px] text-[var(--text-primary)] max-h-[200px] overflow-auto whitespace-pre-wrap break-all leading-relaxed">
+                {mcpApprovalPrompt.commandPreview || "(empty)"}
+              </pre>
+            )}
           </div>
 
           <p className="text-[11px] text-[var(--text-muted)]">

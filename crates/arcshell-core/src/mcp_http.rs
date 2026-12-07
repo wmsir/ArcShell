@@ -358,6 +358,7 @@ async fn handle_http_connection(
                 "ok": true,
                 "server": "arcshell-mcp",
                 "version": env!("CARGO_PKG_VERSION"),
+                "protocolVersion": McpEngine::default_protocol_version(),
                 "tools": McpEngine::tool_definitions().len()
             }),
         )
@@ -430,7 +431,7 @@ fn find_double_crlf(buf: &[u8]) -> Option<usize> {
 }
 
 async fn write_cors_preflight(stream: &mut TcpStream) -> Result<()> {
-    let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: http://localhost\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: http://localhost\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     stream.write_all(resp.as_bytes()).await?;
     stream.flush().await?;
     Ok(())

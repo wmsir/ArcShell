@@ -1,0 +1,44 @@
+name: sftp_download
+risk: low
+annotations:
+  readOnlyHint: false
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 从服务器下载文件或目录到本地
+  en: Download remote files or folders via SFTP
+agent:
+  description: >
+    Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries.
+    Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit.
+    Does not modify the remote server.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    remote_path: Remote file or directory path to download.
+    local_dir: Destination local directory path on the user's machine.
+    is_dir: Optional boolean indicating whether remote_path is a directory (auto-detected if omitted).
+  required:
+    - session_id
+    - remote_path
+    - local_dir
+  param_types:
+    session_id: string
+    remote_path: string
+    local_dir: string
+    is_dir: boolean
+  examples:
+    - session_id: sess-01
+      remote_path: /var/log/nginx/error.log
+      local_dir: /tmp/downloads
+human:
+  summary:
+    zh: 将远程服务器上的文件或文件夹下载到本机指定目录（不修改远端）
+    en: Download a remote file or directory to a local directory over SFTP
+  approval:
+    zh: "AI（{client}）请求从 {host} 下载文件：{summary}"
+    en: "AI ({client}) requested to download from {host}: {summary}"
+  docs_md: mcp/zh/tools/sftp_download.md
+errors:
+  SESSION_NOT_FOUND: "Session not found. Call ssh_connect(host_name=...) first."
+  TRANSFER_TIMEOUT: "Download timed out after 600s. Verify remote file size or retry."

@@ -8,6 +8,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- **双受众单一数据源 MCP 使用手册、协议升级与人机界面集成**：
+  - 建立 `docs/mcp/server.yaml` + `docs/mcp/tools/*.yaml`（15 个工具）单一数据源与零依赖生成器/CI 门禁 `scripts/generate_mcp_catalog.py`（支持 `--check` 漂移检测与参数完整性、风险/标注一致性、凭据隔离及长度预算校验），一键同步生成 39 份产物：Rust `mcp_catalog.json`、前端 `mcpCatalog.ts`、人类中英文参考文档（`docs/mcp-reference.md`、`docs/mcp/security-model.md`、`docs/mcp/{zh,en}/tools/*.md`）、面向搜索/配置 Agent 的 `docs/llms.txt` / `docs/llms-full.txt` 以及跨平台 Agent Skill 包 `skills/arcshell-ops/`。
+  - 升级 `arcshell-core::mcp` 协议版本协商至默认 `2025-06-18`（向下兼容 `2024-11-05` / `2025-03-26`，向前支持 `2025-11-25` / `2026-07-28`）；在 `initialize.instructions` 与 `server/discover` 双通道输出精简安全操作指南；`tools/list` 全面补充 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）并从 Agent Schema 剥离 `ssh_connect` 的明文凭据参数。
+  - 新增 `prompts/list` 与 `prompts/get`（内置 4 套只读排障 Runbook：CPU 飙高、磁盘告急、Systemd 服务异常、监听端口审计）；`tools/call` 同时返回文本 `content` 与 MCP `structuredContent`、自动注入 `hostLabel` 及 10 MiB 截断缩小指引，并统一使用 `[ERROR_CODE]` + 下一步恢复提示结构化报错。
+  - 桌面/鸿蒙 UI 接入生成的人类中文目录：`McpApprovalModal` 首屏优先展示白话风险摘要并支持原始命令明细折叠/展开；`SettingsModal` 展示带中文标题、只读/变更标注、风险徽章与文档直达链接的 15 工具目录以及审计日志中文人话摘要。
 - **AI / MCP 阶段 0 安全底座与商业化架构**：
   - 新增可插拔策略评估边界 `McpPolicyEvaluator` Trait 与免费默认引擎 `DefaultMcpPolicyEngine`（`crates/arcshell-core/src/mcp_policy.rs`），预留可选私有 `pro-policy` 扩展点；同步沉淀完整商业化与路线图 RFC（`docs/MCP_COMMERCIALIZATION.md`）。
   - 执行/写操作默认切换为「每次人工审批（`defaultPolicy = "ask"`）」，支持按主机细粒度策略（继承默认 / 每次询问 / 仅只读 / 允许非高危 / 禁止访问），默认禁止 AI 临时裸连未保存主机（`allowAdhocConnect = false`），`prod`/生产标签主机变更始终强制人工确认。

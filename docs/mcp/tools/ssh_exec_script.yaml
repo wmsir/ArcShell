@@ -1,0 +1,53 @@
+name: ssh_exec_script
+risk: high
+annotations:
+  readOnlyHint: false
+  destructiveHint: true
+  idempotentHint: false
+  openWorldHint: true
+title:
+  zh: 在服务器上执行多行脚本
+  en: Run a multi-line script
+agent:
+  description: >
+    Stream a multi-line script (inline text or local file <= 2 MiB) via stdin to a remote interpreter; returns hostLabel, exitCode, stdout, stderr, rttMs.
+    Use instead of ssh_exec when complex quoting, loops, or multi-step checks are needed.
+    Do NOT use for single one-line checks (use ssh_exec) or interactive prompts.
+    Pass host_name from list_hosts or an active session_id. Output > 10 MiB is truncated and secrets are redacted.
+    Always classified as high risk and may require user approval; if denied, stop and explain.
+  params:
+    session_id: Active SSH session ID (optional if host_name or host_id is provided).
+    host_id: Saved ArcShell host ID from list_hosts.
+    host_name: Exact host display name from list_hosts, e.g. "staging-app-01".
+    script: Inline multi-line script content (mutually exclusive with local_script_path).
+    local_script_path: Local path to a script file (max 2 MiB; mutually exclusive with script).
+    interpreter: Remote interpreter command reading stdin; default "bash -s".
+    cwd: Optional remote working directory.
+    env: Optional key-value environment variables injected for the script.
+    timeout_sec: Timeout in seconds; default 120, max 900.
+  required: []
+  param_types:
+    session_id: string
+    host_id: string
+    host_name: string
+    script: string
+    local_script_path: string
+    interpreter: string
+    cwd: string
+    env: object_string_map
+    timeout_sec: integer
+  examples:
+    - host_name: staging-app-01
+      interpreter: "bash -s"
+      script: "set -e\nuptime\nfree -h"
+human:
+  summary:
+    zh: 通过 stdin 流式向远程解释器投递并执行多行脚本（避免引号转义问题）
+    en: Stream and execute a multi-line script over SSH stdin
+  approval:
+    zh: "AI（{client}）请求在 {host} 上执行多行脚本：{summary}"
+    en: "AI ({client}) requested to execute a script on {host}: {summary}"
+  docs_md: mcp/zh/tools/ssh_exec_script.md
+errors:
+  SCRIPT_TOO_LARGE: "Local script exceeds 2 MiB limit. Split or upload via sftp_upload instead."
+  POLICY_DENIED: "Script execution was blocked by ArcShell policy. Explain the planned script to the user; do not obfuscate."

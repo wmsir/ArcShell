@@ -1,0 +1,37 @@
+name: sftp_list_dir
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 浏览远程 SFTP 目录
+  en: List remote directory over SFTP
+agent:
+  description: >
+    List files, folders, sizes, permissions, and mtimes in a remote directory over SFTP.
+    Use instead of `ls -la` via ssh_exec for structured directory inspection without shell quoting issues.
+    Requires an active session_id from ssh_connect or list_sessions.
+    Returns resolved path, entries array, and count.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    path: Remote directory path to list; default ".".
+  required:
+    - session_id
+  param_types:
+    session_id: string
+    path: string
+  examples:
+    - session_id: sess-01
+      path: /etc/nginx
+human:
+  summary:
+    zh: 以只读方式列出远程服务器指定目录下的文件、大小与权限信息
+    en: List files, sizes, and permissions in a remote SFTP directory
+  approval:
+    zh: "AI（{client}）请求查看 {host} 的目录：{summary}"
+    en: "AI ({client}) requested to list directory on {host}: {summary}"
+  docs_md: mcp/zh/tools/sftp_list_dir.md
+errors:
+  SESSION_NOT_FOUND: "Session not found. Call list_sessions or ssh_connect(host_name=...) first."

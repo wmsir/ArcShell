@@ -1,0 +1,43 @@
+name: sftp_write_file
+risk: high
+annotations:
+  readOnlyHint: false
+  destructiveHint: true
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 写入或覆盖远程文本文件
+  en: Write or overwrite a remote text file
+agent:
+  description: >
+    Write or overwrite a UTF-8 text file (up to 2 MiB) on a remote server over SFTP; returns written=true, remotePath, and bytes.
+    Read the existing file with sftp_read_file first so you do not accidentally drop lines.
+    Do NOT use for binary files or large artifacts (use sftp_upload).
+    Requires SFTP write permission and usually human approval in ArcShell; if denied, stop and show the proposed diff to the user.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    remote_path: Target remote file path to create or overwrite, e.g. "/etc/nginx/conf.d/app.conf".
+    content: Complete UTF-8 text content to write (replaces existing file contents).
+  required:
+    - session_id
+    - remote_path
+    - content
+  param_types:
+    session_id: string
+    remote_path: string
+    content: string
+  examples:
+    - session_id: sess-01
+      remote_path: /tmp/healthcheck.txt
+      content: "ok\n"
+human:
+  summary:
+    zh: 在远程服务器上新建或覆盖写入文本文件（可能覆盖原有配置，需谨慎审批）
+    en: Create or overwrite a UTF-8 text file on a remote host over SFTP
+  approval:
+    zh: "AI（{client}）请求覆盖写入 {host} 的文件：{summary}"
+    en: "AI ({client}) requested to write file on {host}: {summary}"
+  docs_md: mcp/zh/tools/sftp_write_file.md
+errors:
+  SFTP_WRITE_DISABLED: "SFTP writes are disabled in ArcShell settings. Ask the user to enable allowSftpWrite."
+  POLICY_DENIED: "File write was blocked by ArcShell policy. Present the proposed changes to the user instead."
