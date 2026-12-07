@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "arcshell": {
+      "type": "stdio",
+      "command": "arcshell-mcp",
+      "args": []
+    }
+  }
+}

@@ -218,7 +218,7 @@ impl McpEngine {
             .unwrap_or_default()
     }
 
-    fn render_prompt(name: &str, args: &serde_json::Map<String, Value>) -> Result<Value> {
+    pub fn render_prompt(name: &str, args: &serde_json::Map<String, Value>) -> Result<Value> {
         let prompts = catalog()["prompts"]
             .as_array()
             .ok_or_else(|| anyhow!("MCP prompt catalog is unavailable"))?;
@@ -274,6 +274,81 @@ impl McpEngine {
                 }
             }]
         }))
+    }
+
+    /// Handles read-only MCP discovery/handshake requests (`initialize`, `server/discover`,
+    /// `ping`, `tools/list`, `prompts/list`, `prompts/get`) without requiring vault initialization
+    /// or a running ArcShell desktop GUI. Returns `None` for notifications or methods that need
+    /// a live session/vault (`tools/call`, `resources/*`).
+    pub fn handle_offline_discovery_jsonrpc(req: &Value) -> Option<Value> {
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        if method == "notifications/initialized" || method.starts_with("notifications/") {
+            return None;
+        }
+        let response = match method {
+            "initialize" => {
+                let negotiated = Self::negotiate_protocol_version(
+                    params.get("protocolVersion").and_then(|v| v.as_str()),
+                );
+                jsonrpc_ok(
+                    id,
+                    json!({
+                        "protocolVersion": negotiated,
+                        "capabilities": {
+                            "tools": { "listChanged": false },
+                            "resources": { "subscribe": false, "listChanged": false },
+                            "prompts": { "listChanged": false }
+                        },
+                        "serverInfo": {
+                            "name": catalog()["server"]["name"].as_str().unwrap_or("arcshell"),
+                            "version": env!("CARGO_PKG_VERSION")
+                        },
+                        "instructions": Self::server_instructions()
+                    }),
+                )
+            }
+            "server/discover" => jsonrpc_ok(
+                id,
+                json!({
+                    "serverInfo": {
+                        "name": catalog()["server"]["name"].as_str().unwrap_or("arcshell"),
+                        "version": env!("CARGO_PKG_VERSION")
+                    },
+                    "defaultProtocolVersion": Self::default_protocol_version(),
+                    "supportedProtocolVersions": Self::supported_protocol_versions(),
+                    "capabilities": {
+                        "tools": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false },
+                        "prompts": { "listChanged": false }
+                    },
+                    "instructions": Self::server_instructions()
+                }),
+            ),
+            "ping" => jsonrpc_ok(id, json!({})),
+            "tools/list" => jsonrpc_ok(id, json!({ "tools": Self::tool_definitions() })),
+            "prompts/list" => jsonrpc_ok(id, json!({ "prompts": Self::prompt_definitions() })),
+            "prompts/get" => {
+                let prompt_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let prompt_args = params
+                    .get("arguments")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                match Self::render_prompt(prompt_name, &prompt_args) {
+                    Ok(rendered) => jsonrpc_ok(id, rendered),
+                    Err(err) => jsonrpc_err(id, -32602, &format!("{err:#}")),
+                }
+            }
+            _ => return None,
+        };
+        if req.get("id").is_none() {
+            None
+        } else {
+            Some(response)
+        }
     }
 
     pub async fn handle_jsonrpc(&self, req: Value) -> Option<Value> {

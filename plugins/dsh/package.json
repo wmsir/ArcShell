@@ -1,0 +1,55 @@
+{
+  "name": "dsh-arcshell",
+  "version": "0.4.3",
+  "description": "ArcShell SSH/SFTP MCP plugin for DeepSeek Harness — vault-isolated credentials, risk-graded desktop approval, and SHA-256 hash-chained audit.",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "dsh-market-index.json",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "mcp",
+    "ssh",
+    "sftp",
+    "devops",
+    "arcshell"
+  ],
+  "homepage": "https://fwpt.cn/arcshell.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wmsir/ArcShell.git",
+    "directory": "plugins/dsh"
+  },
+  "bugs": {
+    "url": "https://github.com/wmsir/ArcShell/issues"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-mcp-client": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-mcp-client": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.2.0"
+  },
+  "dsh": {
+    "displayName": "ArcShell SSH/SFTP 运维插件",
+    "category": "devops",
+    "mcpServer": "arcshell",
+    "transport": "stdio"
+  }
+}

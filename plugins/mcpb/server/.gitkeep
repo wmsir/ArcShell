@@ -1,0 +1,2 @@
+# Signed arcshell-mcp binaries are staged here during release packaging by scripts/build_mcpb.py.
+# Never commit platform binaries into git.

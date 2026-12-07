@@ -1,0 +1,21 @@
+{
+  "name": "arcshell",
+  "version": "0.4.3",
+  "description": "Local-first SSH/SFTP operations via ArcShell MCP — credentials stay in ArcShell's vault, mutating commands require desktop approval, and every action is recorded in a SHA-256 audit log.",
+  "author": {
+    "name": "ArcShell Team",
+    "url": "https://fwpt.cn/arcshell.html"
+  },
+  "homepage": "https://fwpt.cn/arcshell.html",
+  "repository": "https://github.com/wmsir/ArcShell",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": [
+    "ssh",
+    "sftp",
+    "mcp",
+    "devops",
+    "linux",
+    "security",
+    "arcshell"
+  ]
+}

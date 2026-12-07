@@ -1157,7 +1157,7 @@ export const SettingsModal: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    支持 Claude Desktop / Antigravity / Cursor / Trae / 通义灵码 / Cline 通过 Streamable HTTP 或 Stdio 接入（协议默认 {MCP_SERVER_META.defaultProtocolVersion}，兼容 2024-11-05 ~ 2026-07-28）。
+                    支持 DeepSeek Harness / WorkBuddy / Claude Code / Claude Desktop / Cursor / Trae / 通义灵码 / Cline 通过 Stdio 或 Streamable HTTP 接入（协议默认 {MCP_SERVER_META.defaultProtocolVersion}，兼容 2024-11-05 ~ 2026-07-28）。
                   </p>
                   <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10.5px]">
                     <button
@@ -1510,7 +1510,7 @@ export const SettingsModal: React.FC = () => {
                     className="h-6 px-2 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-medium flex items-center gap-1 cursor-pointer"
                   >
                     <Copy className="w-3 h-3" />
-                    <span>复制 JSON</span>
+                    <span>{activePresetMeta.format === "yaml" ? "复制 YAML" : "复制 JSON"}</span>
                   </button>
                 </div>
                 <div className="px-3 pt-1.5 text-[10px] text-[var(--text-muted)]">

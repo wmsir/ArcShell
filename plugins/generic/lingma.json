@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "arcshell": {
+      "command": "arcshell-mcp",
+      "args": []
+    }
+  }
+}

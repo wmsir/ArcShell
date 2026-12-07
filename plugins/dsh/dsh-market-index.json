@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "title": {
+    "en": "ArcShell Official DSH Plugin Index",
+    "zh": "ArcShell 官方 DeepSeek Harness 插件索引"
+  },
+  "description": {
+    "en": "Local-first, auditable SSH/SFTP operations powered by ArcShell desktop MCP vault and approval guardrails.",
+    "zh": "本地优先、源码可审计的 SSH/SFTP 运维插件，复用 ArcShell 桌面端凭据密库、风险审批弹窗与防篡改审计链。"
+  },
+  "metadata": {
+    "categories": {
+      "devops": {
+        "title": {
+          "en": "DevOps & Infrastructure",
+          "zh": "运维与基础设施"
+        }
+      }
+    },
+    "labels": {
+      "local-first": {
+        "title": {
+          "en": "Local-First",
+          "zh": "本地优先"
+        }
+      },
+      "auditable": {
+        "title": {
+          "en": "Source Auditable",
+          "zh": "源码可审计"
+        }
+      }
+    },
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "dsh-arcshell",
+      "title": {
+        "en": "ArcShell SSH/SFTP Ops",
+        "zh": "ArcShell 安全 SSH/SFTP 运维"
+      },
+      "description": {
+        "en": "Connect DeepSeek Harness to saved ArcShell SSH/SFTP hosts via MCP without exposing passwords or private keys. Supports GBK/UTF-8, live desktop approval popups, and SHA-256 audit logs.",
+        "zh": "将 DeepSeek Harness 安全接入 ArcShell 已保存主机：凭据永不交给大模型，高危命令与 prod 生产主机弹出桌面审批，全量记录 SHA-256 哈希链审计日志。"
+      },
+      "author": {
+        "name": "ArcShell Team",
+        "url": "https://fwpt.cn/arcshell.html"
+      },
+      "homepage": "https://fwpt.cn/arcshell.html",
+      "repository": "https://github.com/wmsir/ArcShell",
+      "category": "devops",
+      "labels": [
+        "local-first",
+        "auditable"
+      ],
+      "versions": [
+        {
+          "version": "0.4.3",
+          "source": {
+            "type": "npm",
+            "spec": "dsh-arcshell@0.4.3"
+          },
+          "engines": {
+            "dsh": ">=0.2.0"
+          }
+        }
+      ]
+    }
+  ]
+}

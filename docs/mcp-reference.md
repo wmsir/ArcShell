@@ -93,6 +93,7 @@ AI 客户端可通过 `prompts/list` 发现以下内置只读排障模板，并�
 | `EXEC_DISABLED` | Command execution is disabled by ArcShell settings (allowExec=false). Use read-only tools (server_telemetry, sftp_list_dir, sftp_read_file) or ask the user to enable execution. |
 | `SFTP_WRITE_DISABLED` | Remote file writes are disabled by ArcShell settings (allowSftpWrite=false). Ask the user to enable SFTP write permissions if changes are required. |
 | `OUTPUT_TRUNCATED` | Output exceeded the safe display limit and was truncated. Narrow the command with tail -n, head -n, grep, or awk and re-run if needed. |
+| `ARCSHELL_DESKTOP_NOT_RUNNING` | ArcShell desktop is not running or not yet configured. Launch ArcShell desktop and enable Settings -> AI / MCP (download: https://fwpt.cn/arcshell.html). |
 
 ## 五、Server Instructions（连接初始化时下发给 Agent）
 

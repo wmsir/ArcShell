@@ -8,6 +8,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- **多宿主 AI 插件包（DeepSeek Harness、腾讯 WorkBuddy、Claude Code、`.mcpb` 与通用模板）及 `arcshell-mcp` 智能桥接**：
+  - 升级 `arcshell-mcp`：支持桌面端未运行/未初始化时无状态响应 `initialize` / `server/discover` / `tools/list` / `prompts/*`，并在工具调用时返回带官网下载链接的 `[ARCSHELL_DESKTOP_NOT_RUNNING]` 友好提示；支持桌面端后启动或重启时动态重连并重放 `clientInfo`，新增 `--require-desktop` 与 `--check-desktop` 诊断参数。
+  - 新增 **DeepSeek Harness 插件**（`plugins/dsh/`）：Cordis 插件 `dsh-arcshell` 通过内置 `@deepseek-ai/dsh-mcp-client` 挂载本地 `arcshell-mcp`（stdio），内置跨平台二进制探测、声明式 `cordis.patch.yml` 与 `dsh-market` Format 1 索引 `dsh-market-index.json`。
+  - 新增 **腾讯 WorkBuddy 插件与技能包**（`plugins/workbuddy/`）：提供 Stdio/HTTP 自定义连接器配置、基于工具行为标注自动生成的 `mcp__arcshell__*` 推荐权限矩阵、`arcshell-ops` 技能包以及零依赖一键安装/卸载脚本 `install.mjs`（安全合并 `~/.workbuddy-ai/mcp.json` 并自动备份）。
+  - 同步生成 **Claude Code 插件**（`plugins/claude-code/`，含 `.claude-plugin/plugin.json`、`.mcp.json`、Skill 与 `/arcshell:hosts` / `/arcshell:diagnose` 斜杠命令）、**Claude Desktop `.mcpb` v0.3 扩展清单**（`plugins/mcpb/` + `scripts/build_mcpb.py`）及 **通用配置模板**（`plugins/generic/`）；ArcShell 设置页一键配置新增 **DeepSeek Harness (DSH)** 与 **WorkBuddy（腾讯）** 预设。
+  - 所有 66 份产物全部由 `scripts/generate_mcp_catalog.py` 从同一份 YAML 单一数据源生成，并纳入 CI `--check` 零漂移校验与 `tests/plugins.test.mjs` 自动化测试。
 - **双受众单一数据源 MCP 使用手册、协议升级与人机界面集成**：
   - 建立 `docs/mcp/server.yaml` + `docs/mcp/tools/*.yaml`（15 个工具）单一数据源与零依赖生成器/CI 门禁 `scripts/generate_mcp_catalog.py`（支持 `--check` 漂移检测与参数完整性、风险/标注一致性、凭据隔离及长度预算校验），一键同步生成 39 份产物：Rust `mcp_catalog.json`、前端 `mcpCatalog.ts`、人类中英文参考文档（`docs/mcp-reference.md`、`docs/mcp/security-model.md`、`docs/mcp/{zh,en}/tools/*.md`）、面向搜索/配置 Agent 的 `docs/llms.txt` / `docs/llms-full.txt` 以及跨平台 Agent Skill 包 `skills/arcshell-ops/`。
   - 升级 `arcshell-core::mcp` 协议版本协商至默认 `2025-06-18`（向下兼容 `2024-11-05` / `2025-03-26`，向前支持 `2025-11-25` / `2026-07-28`）；在 `initialize.instructions` 与 `server/discover` 双通道输出精简安全操作指南；`tools/list` 全面补充 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）并从 Agent Schema 剥离 `ssh_connect` 的明文凭据参数。

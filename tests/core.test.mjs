@@ -148,8 +148,8 @@ test("highlightEngine: validates regex and rejects empty or broken patterns", ()
   assert.equal(Array.isArray(hl.DEFAULT_HIGHLIGHT_RULES) && hl.DEFAULT_HIGHLIGHT_RULES.length >= 5, true);
 });
 
-test("mcpPresets: generates valid JSON configs for domestic and international clients", () => {
-  assert.equal(mcpPresets.MCP_CLIENT_PRESETS.length >= 6, true);
+test("mcpPresets: generates valid configs for domestic and international clients", () => {
+  assert.equal(mcpPresets.MCP_CLIENT_PRESETS.length >= 8, true);
   const httpCfg = JSON.parse(
     mcpPresets.buildMcpClientConfigSnippet("trae", "http", "http://127.0.0.1:17890/mcp", "tok-123")
   );
@@ -160,6 +160,30 @@ test("mcpPresets: generates valid JSON configs for domestic and international cl
     mcpPresets.buildMcpClientConfigSnippet("cline", "http", "http://127.0.0.1:17890/mcp", "tok-123")
   );
   assert.equal(clineCfg.mcpServers.arcshell.type, "streamableHttp");
+
+  const wbStdio = JSON.parse(
+    mcpPresets.buildMcpClientConfigSnippet("workbuddy", "stdio", "http://127.0.0.1:17890/mcp", "tok-123")
+  );
+  assert.equal(wbStdio.mcpServers.arcshell.type, "stdio");
+  assert.equal(wbStdio.mcpServers.arcshell.command, "arcshell-mcp");
+
+  const dshStdio = mcpPresets.buildMcpClientConfigSnippet(
+    "deepseek-harness",
+    "stdio",
+    "http://127.0.0.1:17890/mcp",
+    "tok-123"
+  );
+  assert.equal(dshStdio.includes("@deepseek-ai/dsh-mcp-client"), true);
+  assert.equal(dshStdio.includes("transport: stdio"), true);
+
+  const dshHttp = mcpPresets.buildMcpClientConfigSnippet(
+    "deepseek-harness",
+    "http",
+    "http://127.0.0.1:17890/mcp",
+    "tok-123"
+  );
+  assert.equal(dshHttp.includes("transport: streamable-http"), true);
+  assert.equal(dshHttp.includes("Bearer tok-123"), true);
 
   const stdioCfg = JSON.parse(
     mcpPresets.buildMcpClientConfigSnippet(

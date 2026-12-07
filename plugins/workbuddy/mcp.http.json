@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "arcshell": {
+      "url": "http://127.0.0.1:17890/mcp",
+      "headers": {
+        "Authorization": "Bearer ${ARCSHELL_MCP_TOKEN}"
+      }
+    }
+  }
+}
