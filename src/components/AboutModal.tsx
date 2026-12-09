@@ -22,12 +22,12 @@ import {
   checkForUpdates,
   DOMESTIC_DOWNLOAD_PAGE,
   GITHUB_ISSUES_PAGE,
-  PRIVACY_POLICY_URL,
-  TERMS_URL,
   type UpdateCheckResult,
 } from "../lib/updater";
+import type { LegalDocTab } from "../lib/legalDocs";
 import { useAppStore } from "../store/useAppStore";
 import type { AppMeta, LicenseStatus, UpdateChannel } from "../types";
+import { LegalDocModal } from "./LegalDocModal";
 
 const THIRD_PARTY_NOTICES_URL =
   "https://github.com/wmsir/ArcShell/blob/main/THIRD-PARTY-NOTICES.md";
@@ -46,6 +46,7 @@ export const AboutModal: React.FC = () => {
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [exportingDiag, setExportingDiag] = useState(false);
+  const [legalDocTab, setLegalDocTab] = useState<LegalDocTab | null>(null);
 
   const isOhos = isOhosRuntime();
   const isDesktop = isTauriRuntime();
@@ -55,7 +56,10 @@ export const AboutModal: React.FC = () => {
   const autoCheck = settings.checkUpdates !== false;
 
   useEffect(() => {
-    if (!aboutOpen) return;
+    if (!aboutOpen) {
+      setLegalDocTab(null);
+      return;
+    }
     void bridge
       .getAppMeta()
       .then((m) => setMeta(m))
@@ -69,14 +73,14 @@ export const AboutModal: React.FC = () => {
   useEffect(() => {
     if (!aboutOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !legalDocTab) {
         e.preventDefault();
         setAboutOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [aboutOpen, setAboutOpen]);
+  }, [aboutOpen, legalDocTab, setAboutOpen]);
 
   if (!aboutOpen) return null;
 
@@ -184,6 +188,7 @@ export const AboutModal: React.FC = () => {
     : "标准安装版 (系统 AppData)";
 
   return (
+    <>
     <div
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setAboutOpen(false);
@@ -242,7 +247,7 @@ export const AboutModal: React.FC = () => {
                 运行形态：<span className="text-[var(--text-primary)]">{modeLabel}</span>
               </div>
               <div className="sm:col-span-2">
-                版权主体：<span className="text-[var(--text-primary)]">包头市青山区精诚科创网络科技工作室（FWPT.CN）</span>
+                版权主体：<span className="text-[var(--text-primary)]">FWPT.CN（陕ICP备2026025219号-1）</span>
               </div>
               <div className="sm:col-span-2 text-[10.5px] text-[var(--text-muted)]">
                 遵循 PolyForm Noncommercial 1.0.0 协议：个人非商业免费；企业内部运维、商业项目交付及 AI/MCP 插件商用须付费授权（
@@ -541,26 +546,55 @@ export const AboutModal: React.FC = () => {
 
           {/* Compliance & Support Links */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-[11.5px]">
-            {[
-              { label: "产品官网", url: DOMESTIC_DOWNLOAD_PAGE },
-              { label: "隐私政策", url: PRIVACY_POLICY_URL },
-              { label: "用户协议 (EULA)", url: TERMS_URL },
-              { label: "第三方开源声明", url: THIRD_PARTY_NOTICES_URL },
-              { label: "问题反馈 / Issues", url: GITHUB_ISSUES_PAGE },
-            ].map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={() => void bridge.openUrl(item.url)}
-                className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
-              >
-                <ExternalLink className="w-3 h-3" />
-                <span>{item.label}</span>
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => void bridge.openUrl(DOMESTIC_DOWNLOAD_PAGE)}
+              className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>产品官网</span>
+            </button>
+            <button
+              type="button"
+              aria-label="在软件内查看隐私政策"
+              onClick={() => setLegalDocTab("privacy")}
+              className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              <FileText className="w-3 h-3" />
+              <span>隐私政策</span>
+            </button>
+            <button
+              type="button"
+              aria-label="在软件内查看用户协议 (EULA)"
+              onClick={() => setLegalDocTab("terms")}
+              className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              <FileText className="w-3 h-3" />
+              <span>用户协议 (EULA)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void bridge.openUrl(THIRD_PARTY_NOTICES_URL)}
+              className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>第三方开源声明</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void bridge.openUrl(GITHUB_ISSUES_PAGE)}
+              className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>问题反馈 / Issues</span>
+            </button>
           </div>
         </div>
       </div>
     </div>
+    {legalDocTab && (
+      <LegalDocModal initialTab={legalDocTab} onClose={() => setLegalDocTab(null)} />
+    )}
+    </>
   );
 };

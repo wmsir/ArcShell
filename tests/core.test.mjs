@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import esbuild from "esbuild";
@@ -27,6 +28,7 @@ const fmt = await loadTsModule("src/lib/format.ts");
 const hl = await loadTsModule("src/lib/highlightEngine.ts");
 const mcpPresets = await loadTsModule("src/lib/mcpPresets.ts");
 const mcpCatalog = await loadTsModule("src/generated/mcpCatalog.ts");
+const legalDocs = await loadTsModule("src/lib/legalDocs.ts");
 
 test("updater: semver parsing and comparison", () => {
   assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
@@ -241,4 +243,48 @@ test("mcpCatalog: single-source generated catalog integrity and human formatters
   assert.equal(auditLine.includes("Prod Web"), true);
   assert.equal(auditLine.includes("写入或覆盖远程文本文件"), true);
   assert.equal(auditLine.includes("/etc/nginx/nginx.conf"), true);
+});
+
+test("legalDocs: built-in offline privacy/EULA content, zero legacy studio strings & zero external legal jumps", () => {
+  assert.equal(legalDocs.LEGAL_OPERATOR, "FWPT.CN");
+  assert.equal(legalDocs.LEGAL_ICP, "陕ICP备2026025219号-1");
+  assert.equal(legalDocs.LEGAL_SUPPORT_EMAIL, "admin@fwpt.cn");
+
+  const privacy = legalDocs.ARCSHELL_PRIVACY_DOC;
+  const terms = legalDocs.ARCSHELL_TERMS_DOC;
+  assert.equal(privacy.updatedAt, "2026年12月9日");
+  assert.equal(terms.updatedAt, "2026年12月9日");
+  assert.ok(privacy.sections.some((s) => s.title.includes("已收集个人信息清单") && s.table?.rows.length >= 5));
+  assert.ok(privacy.sections.some((s) => s.title.includes("第三方") && s.table?.rows.length >= 2));
+  assert.ok(JSON.stringify(terms).includes("PolyForm Noncommercial 1.0.0"));
+
+  const legacyTerms = [
+    "包头市青山区" + "精诚科创网络科技工作室",
+    "Baotou " + "Qingshan",
+    "92150204" + "MA7N301753",
+  ];
+  for (const rel of [
+    "src/lib/legalDocs.ts",
+    "src/components/LegalDocModal.tsx",
+    "src/components/PrivacyConsentModal.tsx",
+    "src/components/AboutModal.tsx",
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    for (const banned of legacyTerms) {
+      assert.equal(src.toLowerCase().includes(banned.toLowerCase()), false, `${rel} must not contain legacy entity`);
+    }
+  }
+
+  const legalModalSrc = fs.readFileSync(path.join(ROOT, "src/components/LegalDocModal.tsx"), "utf8");
+  assert.equal(/\bbridge\.openUrl\b/.test(legalModalSrc), false, "LegalDocModal must not call bridge.openUrl");
+  assert.equal(/<a\b[^>]*\bhref\s*=/i.test(legalModalSrc), false, "LegalDocModal must not contain <a href>");
+  assert.equal(/target\s*=\s*["']_blank["']/i.test(legalModalSrc), false, "LegalDocModal must not use target=_blank");
+
+  const consentSrc = fs.readFileSync(path.join(ROOT, "src/components/PrivacyConsentModal.tsx"), "utf8");
+  assert.equal(/bridge\.openUrl\s*\([^)]*(?:PRIVACY_POLICY_URL|TERMS_URL)/.test(consentSrc), false);
+  assert.equal(consentSrc.includes("<LegalDocModal"), true);
+
+  const aboutSrc = fs.readFileSync(path.join(ROOT, "src/components/AboutModal.tsx"), "utf8");
+  assert.equal(/PRIVACY_POLICY_URL|TERMS_URL/.test(aboutSrc), false);
+  assert.equal(aboutSrc.includes("<LegalDocModal"), true);
 });

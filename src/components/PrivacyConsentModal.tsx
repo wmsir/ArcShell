@@ -1,13 +1,11 @@
 import React, { useState } from "react";
-import { ExternalLink, ShieldCheck } from "lucide-react";
+import { FileText, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { bridge, isNativeRuntime, isOhosRuntime } from "../lib/bridge";
-import {
-  CURRENT_PRIVACY_CONSENT_VERSION,
-  PRIVACY_POLICY_URL,
-  TERMS_URL,
-} from "../lib/updater";
+import type { LegalDocTab } from "../lib/legalDocs";
+import { CURRENT_PRIVACY_CONSENT_VERSION } from "../lib/updater";
 import { useAppStore } from "../store/useAppStore";
+import { LegalDocModal } from "./LegalDocModal";
 
 const LS_CONSENT_KEY = "arcshell_privacy_consent_version";
 
@@ -24,6 +22,7 @@ export const PrivacyConsentModal: React.FC = () => {
   const isOhos = isOhosRuntime();
   const [allowUpdateCheck, setAllowUpdateCheck] = useState(!isOhos);
   const [submitting, setSubmitting] = useState(false);
+  const [legalDocTab, setLegalDocTab] = useState<LegalDocTab | null>(null);
 
   const alreadyAccepted =
     Boolean(settings.privacyConsentAccepted) || isPrivacyConsentStored();
@@ -61,6 +60,7 @@ export const PrivacyConsentModal: React.FC = () => {
   };
 
   return (
+    <>
     <div className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-[520px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[10px] shadow-2xl overflow-hidden flex flex-col">
         <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center gap-2">
@@ -72,7 +72,7 @@ export const PrivacyConsentModal: React.FC = () => {
 
         <div className="p-5 space-y-3.5 text-[12px] text-[var(--text-secondary)] leading-relaxed">
           <p className="text-[var(--text-primary)]">
-            感谢使用由 <strong>包头市青山区精诚科创网络科技工作室（FWPT.CN）</strong> 研发的{" "}
+            感谢使用由 <strong>FWPT.CN</strong> 研发的{" "}
             <strong>ArcShell</strong> 跨平台运维工作台。在开始使用前，请确认以下隐私与授权说明：
           </p>
 
@@ -107,18 +107,20 @@ export const PrivacyConsentModal: React.FC = () => {
           <div className="flex flex-wrap items-center gap-4 pt-1 text-[11.5px]">
             <button
               type="button"
-              onClick={() => void bridge.openUrl(PRIVACY_POLICY_URL)}
+              aria-label="在软件内阅读 ArcShell 隐私政策"
+              onClick={() => setLegalDocTab("privacy")}
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
-              <ExternalLink className="w-3 h-3" />
+              <FileText className="w-3 h-3" />
               <span>阅读《ArcShell 隐私政策》</span>
             </button>
             <button
               type="button"
-              onClick={() => void bridge.openUrl(TERMS_URL)}
+              aria-label="在软件内阅读最终用户许可协议 (EULA)"
+              onClick={() => setLegalDocTab("terms")}
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
-              <ExternalLink className="w-3 h-3" />
+              <FileText className="w-3 h-3" />
               <span>阅读《最终用户许可协议 (EULA)》</span>
             </button>
           </div>
@@ -143,5 +145,9 @@ export const PrivacyConsentModal: React.FC = () => {
         </div>
       </div>
     </div>
+    {legalDocTab && (
+      <LegalDocModal initialTab={legalDocTab} onClose={() => setLegalDocTab(null)} />
+    )}
+    </>
   );
 };
