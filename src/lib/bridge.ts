@@ -22,6 +22,7 @@ import type {
   ActiveSessionSummary,
   AppMeta,
   AppSettings,
+  AuthPromptEvent,
   ConfigBundleExportOptions,
   ConfigBundleImportResult,
   ConnectResult,
@@ -713,6 +714,37 @@ export const bridge = {
     }
   },
 
+  async resolveAuthPrompt(promptId: string, responses: string[] | null): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<void>("resolve_auth_prompt", { promptId, responses });
+    }
+  },
+
+  async setAppLockPin(newPin: string | null, currentPin?: string | null): Promise<AppSettings> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<AppSettings>("set_app_lock_pin", {
+        newPin: newPin || null,
+        currentPin: currentPin || null,
+      });
+    }
+    const cur = await bridge.getSettings();
+    const next: AppSettings = {
+      ...cur,
+      appLockPinHash: newPin ? `webdemo:${btoa(newPin)}` : null,
+    };
+    localStorage.setItem(LS_SETTINGS, JSON.stringify(next));
+    return next;
+  },
+
+  async verifyAppLockPin(pin: string): Promise<boolean> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<boolean>("verify_app_lock_pin", { pin });
+    }
+    const cur = await bridge.getSettings();
+    if (!cur.appLockPinHash) return true;
+    return cur.appLockPinHash === `webdemo:${btoa(pin)}`;
+  },
+
   async connectHost(hostId: string): Promise<ConnectResult> {
     return callBackend<ConnectResult>("connect_host", { hostId });
   },
@@ -1337,6 +1369,7 @@ export const bridge = {
       edition: "community",
       commercialAllowed: false,
       licenseId: null,
+      orderId: null,
       licensee: null,
       email: null,
       seats: null,
@@ -1700,6 +1733,16 @@ export const bridge = {
     }
     if (isOhosRuntime()) {
       return subscribeOhosEvent("host-key-verify", cb);
+    }
+    return () => {};
+  },
+
+  async subscribeAuthPrompt(cb: (evt: AuthPromptEvent) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AuthPromptEvent>("ssh-auth-prompt", (e) => cb(e.payload));
+    }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent<AuthPromptEvent>("ssh-auth-prompt", cb);
     }
     return () => {};
   },

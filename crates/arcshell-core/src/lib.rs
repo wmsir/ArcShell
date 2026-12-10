@@ -82,6 +82,9 @@ impl ArcShellCore {
         let res = match host.protocol {
             HostProtocol::Telnet => self.telnet.connect_config(host).await,
             HostProtocol::Ssh => self.ssh.connect_config(host, on_host_key_prompt).await,
+            HostProtocol::Serial => Err(anyhow::anyhow!(
+                "Serial console sessions are being enabled in the next milestone"
+            )),
         };
         if let Err(ref err) = res {
             log::warn!("Session connect failed (protocol={:?}): {err:#}", host.protocol);

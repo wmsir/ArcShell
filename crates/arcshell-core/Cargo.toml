@@ -16,6 +16,7 @@ russh-sftp = "4.0"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 aes-gcm = "0.10"
+argon2 = "0.6"
 ring = "0.17"
 sha2 = "0.10"
 base64 = "0.22"
@@ -24,3 +25,6 @@ dirs = "6"
 walkdir = "2"
 log = "0.4"
 zeroize = "1.8"
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+serial2 = "0.2"

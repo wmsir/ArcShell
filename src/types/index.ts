@@ -1,5 +1,5 @@
-export type AuthType = "password" | "private_key";
-export type HostProtocol = "ssh" | "telnet";
+export type AuthType = "password" | "private_key" | "agent";
+export type HostProtocol = "ssh" | "telnet" | "serial";
 export type TunnelKind = "local" | "remote" | "dynamic";
 
 export interface SavedTunnelSpec {
@@ -25,6 +25,7 @@ export interface HostPublicView {
   privateKeyPath: string | null;
   hasPrivateKeyPem: boolean;
   hasPassphrase: boolean;
+  hasTotpSecret?: boolean;
   jumpHostId: string | null;
   colorTag: string;
   tags: string[];
@@ -37,6 +38,9 @@ export interface HostPublicView {
   hasProxyCredentials?: boolean;
   startupCommand?: string | null;
   termType?: string | null;
+  encoding?: string | null;
+  legacyCompat?: boolean;
+  serialBaud?: number | null;
   autoTunnels?: SavedTunnelSpec[];
 }
 
@@ -52,6 +56,7 @@ export interface HostInput {
   privateKeyPath?: string;
   privateKeyPem?: string;
   passphrase?: string;
+  totpSecret?: string;
   jumpHostId?: string;
   colorTag?: string;
   tags?: string[];
@@ -61,6 +66,9 @@ export interface HostInput {
   proxyUrl?: string;
   startupCommand?: string;
   termType?: string;
+  encoding?: string;
+  legacyCompat?: boolean;
+  serialBaud?: number;
   autoTunnels?: SavedTunnelSpec[];
 }
 
@@ -73,12 +81,16 @@ export interface QuickConnectRequest {
   privateKeyPath?: string;
   privateKeyPem?: string;
   passphrase?: string;
+  totpSecret?: string;
   jumpHostId?: string;
   keepaliveSec?: number;
   protocol?: HostProtocol;
   proxyUrl?: string;
   startupCommand?: string;
   termType?: string;
+  encoding?: string;
+  legacyCompat?: boolean;
+  serialBaud?: number;
 }
 
 export interface Snippet {
@@ -323,6 +335,7 @@ export interface AppMeta {
   portable: boolean;
   dataDir: string;
   logsDir: string;
+  vaultProtectionMode?: string;
 }
 
 export interface LicenseStatus {
@@ -330,6 +343,7 @@ export interface LicenseStatus {
   edition: "community" | "pro" | "team" | "enterprise" | string;
   commercialAllowed: boolean;
   licenseId: string | null;
+  orderId: string | null;
   licensee: string | null;
   email: string | null;
   seats: number | null;
@@ -368,6 +382,16 @@ export interface AppSettings {
   updateChannel?: UpdateChannel;
   privacyConsentAccepted?: boolean;
   privacyConsentVersion?: string;
+  vaultLockTimeoutMin?: number;
+  appLockPinHash?: string | null;
+  locale?: string;
+  localShell?: string;
+  autoRecordSessions?: boolean;
+  sftpConcurrency?: number;
+  sftpChunkSizeKb?: number;
+  sftpSpeedLimitKbps?: number;
+  anonymousAnalytics?: boolean;
+  onboardingCompleted?: boolean;
 }
 
 export interface KnownHostRecord {
@@ -436,6 +460,21 @@ export interface HostKeyPromptEvent {
   fingerprint: string;
   mismatch: boolean;
   previousFingerprint?: string | null;
+}
+
+export interface AuthPromptItem {
+  prompt: string;
+  echo: boolean;
+}
+
+export interface AuthPromptEvent {
+  promptId: string;
+  host: string;
+  port: number;
+  username: string;
+  name: string;
+  instructions: string;
+  prompts: AuthPromptItem[];
 }
 
 export interface ConnectResult {

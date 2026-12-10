@@ -368,6 +368,9 @@ impl StorageManager {
         if let Some(pp) = &host.passphrase {
             host.passphrase = Some(self.vault.decrypt(pp)?);
         }
+        if let Some(totp) = &host.totp_secret {
+            host.totp_secret = Some(self.vault.decrypt(totp)?);
+        }
         if let Some(proxy) = &host.proxy_url {
             host.proxy_url = Some(self.vault.decrypt(proxy)?);
         }
@@ -385,6 +388,7 @@ impl StorageManager {
         let default_port = match input.protocol {
             HostProtocol::Telnet => 23,
             HostProtocol::Ssh => 22,
+            HostProtocol::Serial => 0,
         };
 
         let record = if let Some(idx) = existing_idx {
@@ -423,6 +427,15 @@ impl StorageManager {
                     prev.passphrase = Some(self.vault.encrypt(&pp)?);
                 }
                 pp.zeroize();
+            }
+            if let Some(mut totp) = input.totp_secret.take() {
+                let trimmed = totp.trim().to_string();
+                if trimmed == "__CLEAR__" {
+                    prev.totp_secret = None;
+                } else if !trimmed.is_empty() {
+                    prev.totp_secret = Some(self.vault.encrypt(&trimmed)?);
+                }
+                totp.zeroize();
             }
             prev.jump_host_id = input.jump_host_id.take().filter(|s| !s.trim().is_empty());
             if let Some(c) = input.color_tag.take() {
@@ -464,6 +477,13 @@ impl StorageManager {
                 .take()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            prev.encoding = input
+                .encoding
+                .take()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            prev.legacy_compat = input.legacy_compat;
+            prev.serial_baud = input.serial_baud;
             prev.auto_tunnels = std::mem::take(&mut input.auto_tunnels);
             guard[idx] = prev.clone();
             prev
@@ -488,6 +508,14 @@ impl StorageManager {
                 Some(mut pp) if !pp.is_empty() => {
                     let res = self.vault.encrypt(&pp)?;
                     pp.zeroize();
+                    Some(res)
+                }
+                _ => None,
+            };
+            let enc_totp = match input.totp_secret.take() {
+                Some(mut totp) if !totp.trim().is_empty() && totp.trim() != "__CLEAR__" => {
+                    let res = self.vault.encrypt(totp.trim())?;
+                    totp.zeroize();
                     Some(res)
                 }
                 _ => None,
@@ -524,6 +552,7 @@ impl StorageManager {
                 private_key_path: input.private_key_path.take().filter(|s| !s.trim().is_empty()),
                 private_key_pem: enc_pem,
                 passphrase: enc_pp,
+                totp_secret: enc_totp,
                 jump_host_id: input.jump_host_id.take().filter(|s| !s.trim().is_empty()),
                 color_tag: input
                     .color_tag
@@ -544,6 +573,13 @@ impl StorageManager {
                     .take()
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty()),
+                encoding: input
+                    .encoding
+                    .take()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                legacy_compat: input.legacy_compat,
+                serial_baud: input.serial_baud,
                 auto_tunnels: std::mem::take(&mut input.auto_tunnels),
                 created_at: now,
                 last_connected_at: None,
@@ -649,9 +685,40 @@ impl StorageManager {
             settings.mcp.auth_token = generate_mcp_token();
         }
         let mut guard = self.settings.write().await;
+        // Preserve Argon2id PIN hash; PIN mutations must go through set_app_lock_pin.
+        settings.app_lock_pin_hash = guard.app_lock_pin_hash.clone();
         *guard = settings.clone();
         save_json(&self.data_dir.join("settings.json"), &*guard)?;
         Ok(settings)
+    }
+
+    pub async fn set_app_lock_pin(
+        &self,
+        new_pin: Option<&str>,
+        current_pin: Option<&str>,
+    ) -> Result<AppSettings> {
+        let mut guard = self.settings.write().await;
+        if let Some(ref existing_hash) = guard.app_lock_pin_hash {
+            let provided = current_pin.unwrap_or("");
+            if !crate::crypto::verify_app_pin(provided, existing_hash) {
+                return Err(anyhow!("current lock PIN is incorrect"));
+            }
+        }
+        guard.app_lock_pin_hash = match new_pin.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(pin) => Some(crate::crypto::hash_app_pin(pin)?),
+            None => None,
+        };
+        let next = guard.clone();
+        save_json(&self.data_dir.join("settings.json"), &next)?;
+        Ok(next)
+    }
+
+    pub async fn verify_app_lock_pin(&self, pin: &str) -> bool {
+        let guard = self.settings.read().await;
+        match guard.app_lock_pin_hash.as_deref() {
+            Some(hash) => crate::crypto::verify_app_pin(pin, hash),
+            None => true,
+        }
     }
 
     pub async fn regenerate_mcp_token(&self) -> Result<AppSettings> {
@@ -812,6 +879,7 @@ impl StorageManager {
                 item.port = match item.protocol {
                     HostProtocol::Telnet => 23,
                     HostProtocol::Ssh => 22,
+                    HostProtocol::Serial => 0,
                 };
             }
             if item.created_at == 0 {
@@ -861,6 +929,22 @@ impl StorageManager {
                     }
                 }
                 pp.zeroize();
+            }
+            if let Some(mut totp) = item.totp_secret.take() {
+                let trimmed = Zeroizing::new(totp.trim().to_string());
+                if !trimmed.is_empty() {
+                    if VaultCrypto::is_encrypted(&trimmed) {
+                        let dec = Zeroizing::new(self.vault.decrypt(&trimmed).map_err(|_| {
+                            anyhow!(
+                                "cannot import encrypted TOTP secret from another vault; export an encrypted .arcshell.json backup bundle instead"
+                            )
+                        })?);
+                        item.totp_secret = Some(self.vault.encrypt(&dec)?);
+                    } else {
+                        item.totp_secret = Some(self.vault.encrypt(&trimmed)?);
+                    }
+                }
+                totp.zeroize();
             }
             if let Some(mut proxy) = item.proxy_url.take() {
                 let trimmed = Zeroizing::new(proxy.trim().to_string());
@@ -930,9 +1014,10 @@ impl StorageManager {
 
         let mut out = String::from("# Exported by ArcShell SSH Workbench\n\n");
         for h in selected {
-            if h.protocol == HostProtocol::Telnet {
+            if h.protocol != HostProtocol::Ssh {
                 out.push_str(&format!(
-                    "# Skipped Telnet session: {} ({}:{})\n\n",
+                    "# Skipped {:?} session: {} ({}:{})\n\n",
+                    h.protocol,
                     strip_ctl_newlines(&h.name),
                     strip_ctl_newlines(&h.host),
                     h.port
@@ -1022,10 +1107,12 @@ impl StorageManager {
         let protocol = match h.protocol {
             HostProtocol::Ssh => "SSH",
             HostProtocol::Telnet => "TELNET",
+            HostProtocol::Serial => "SERIAL",
         };
         let auth_method = match h.auth_type {
             AuthType::Password => "Password",
             AuthType::PrivateKey => "Public Key",
+            AuthType::Agent => "Public Key",
         };
         let desc = strip_ctl_newlines(h.notes.as_deref().unwrap_or(""));
         let clean_host = strip_ctl_newlines(h.host.trim());
@@ -1076,6 +1163,7 @@ impl StorageManager {
                     sanitized.password = None;
                     sanitized.private_key_pem = None;
                     sanitized.passphrase = None;
+                    sanitized.totp_secret = None;
                     if let Some(proxy) = &sanitized.proxy_url {
                         if let Ok(dec) = self.vault.decrypt(proxy) {
                             sanitized.proxy_url = redact_proxy_credentials(&dec);
@@ -1101,6 +1189,7 @@ impl StorageManager {
             let mut s = self.settings.read().await.clone();
             if !reveal_secrets {
                 s.mcp.auth_token = String::new();
+                s.app_lock_pin_hash = None;
             }
             Some(s)
         } else {
@@ -1531,6 +1620,7 @@ pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
     let resolved_port = port.unwrap_or(match protocol {
         HostProtocol::Telnet => 23,
         HostProtocol::Ssh => 22,
+        HostProtocol::Serial => 0,
     });
     let name = if file_stem.trim().is_empty() {
         host.clone()
@@ -1539,7 +1629,7 @@ pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
     };
     let resolved_user = if username.is_empty() {
         match protocol {
-            HostProtocol::Telnet => String::new(),
+            HostProtocol::Telnet | HostProtocol::Serial => String::new(),
             HostProtocol::Ssh => "root".to_string(),
         }
     } else {
@@ -1583,6 +1673,7 @@ pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
         startup_command,
         term_type,
         auto_tunnels: Vec::new(),
+        ..Default::default()
     })
 }
 
@@ -1679,6 +1770,7 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             }
         })
         .collect()
@@ -2226,6 +2318,7 @@ Host *
                 startup_command: None,
                 term_type: Some("xterm-256color".into()),
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2384,6 +2477,7 @@ Host *
             startup_command: Some("cd /srv".into()),
             term_type: Some("xterm-256color".into()),
             auto_tunnels: Vec::new(),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -2441,6 +2535,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2469,6 +2564,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2503,6 +2599,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2579,6 +2676,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2635,6 +2733,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2671,6 +2770,7 @@ Host *
                     remote_port: 5432,
                     enabled: true,
                 }],
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2720,6 +2820,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2788,6 +2889,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2825,6 +2927,7 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();

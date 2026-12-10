@@ -3,8 +3,10 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use anyhow::{anyhow, Context, Result};
+use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rand::RngCore;
+use ring::hmac;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -12,16 +14,21 @@ use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
 const PREFIX: &str = "enc:v1:";
-const PW_PREFIX: &str = "pwenc:v1:";
-const PW_KDF_ROUNDS: usize = 100_000;
+const PW_PREFIX_V1: &str = "pwenc:v1:";
+const PW_PREFIX_V2: &str = "pwenc:v2:";
+const PW_KDF_V1_ROUNDS: usize = 100_000;
 
-fn derive_passphrase_key(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
+const DPAPI_KEY_PREFIX: &str = "dpapi:v1:";
+const KEYCHAIN_KEY_PREFIX: &str = "keychain:v1:";
+const PIN_HASH_PREFIX: &str = "argon2pin:v1:";
+
+fn derive_passphrase_key_v1(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
     let mut state = [0u8; 32];
     let mut hasher = Sha256::new();
     hasher.update(salt);
     hasher.update(passphrase.as_bytes());
     state.copy_from_slice(&hasher.finalize());
-    for _ in 0..PW_KDF_ROUNDS {
+    for _ in 0..PW_KDF_V1_ROUNDS {
         let mut round = Sha256::new();
         round.update(state);
         round.update(salt);
@@ -30,6 +37,16 @@ fn derive_passphrase_key(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
     state
 }
 
+fn derive_passphrase_key_v2_argon2id(passphrase: &str, salt: &[u8; 16]) -> Result<[u8; 32]> {
+    let mut out = [0u8; 32];
+    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::DEFAULT);
+    argon
+        .hash_password_into(passphrase.as_bytes(), salt, &mut out)
+        .map_err(|e| anyhow!("Argon2id key derivation failed: {e}"))?;
+    Ok(out)
+}
+
+/// Encrypts a backup bundle with Argon2id (pwenc:v2) + AES-256-GCM.
 pub fn encrypt_with_passphrase(plaintext: &str, passphrase: &str) -> Result<String> {
     if passphrase.trim().is_empty() {
         return Err(anyhow!("passphrase cannot be empty"));
@@ -39,9 +56,9 @@ pub fn encrypt_with_passphrase(plaintext: &str, passphrase: &str) -> Result<Stri
     OsRng.fill_bytes(&mut salt);
     OsRng.fill_bytes(&mut nonce_bytes);
 
-    let mut key = derive_passphrase_key(passphrase, &salt);
-    let cipher = Aes256Gcm::new_from_slice(&key)
-        .map_err(|e| anyhow!("cipher init failed: {e}"))?;
+    let mut key = derive_passphrase_key_v2_argon2id(passphrase, &salt)?;
+    let cipher =
+        Aes256Gcm::new_from_slice(&key).map_err(|e| anyhow!("cipher init failed: {e}"))?;
     key.zeroize();
 
     let nonce = Nonce::from_slice(&nonce_bytes);
@@ -53,17 +70,22 @@ pub fn encrypt_with_passphrase(plaintext: &str, passphrase: &str) -> Result<Stri
     payload.extend_from_slice(&salt);
     payload.extend_from_slice(&nonce_bytes);
     payload.extend_from_slice(&ciphertext);
-    Ok(format!("{PW_PREFIX}{}", B64.encode(payload)))
+    Ok(format!("{PW_PREFIX_V2}{}", B64.encode(payload)))
 }
 
+/// Decrypts both modern `pwenc:v2:` (Argon2id) and legacy `pwenc:v1:` (100k SHA-256) backup bundles.
 pub fn decrypt_with_passphrase(stored: &str, passphrase: &str) -> Result<String> {
-    if !stored.starts_with(PW_PREFIX) {
+    let (is_v2, raw_b64) = if let Some(rest) = stored.strip_prefix(PW_PREFIX_V2) {
+        (true, rest)
+    } else if let Some(rest) = stored.strip_prefix(PW_PREFIX_V1) {
+        (false, rest)
+    } else {
         return Err(anyhow!("unsupported encrypted bundle format"));
-    }
+    };
+
     if passphrase.trim().is_empty() {
         return Err(anyhow!("passphrase required to decrypt bundle"));
     }
-    let raw_b64 = &stored[PW_PREFIX.len()..];
     let payload = Zeroizing::new(
         B64.decode(raw_b64)
             .context("invalid encrypted bundle base64")?,
@@ -76,9 +98,13 @@ pub fn decrypt_with_passphrase(stored: &str, passphrase: &str) -> Result<String>
     let nonce_bytes = &payload[16..28];
     let ciphertext = &payload[28..];
 
-    let mut key = derive_passphrase_key(passphrase, &salt);
-    let cipher = Aes256Gcm::new_from_slice(&key)
-        .map_err(|e| anyhow!("cipher init failed: {e}"))?;
+    let mut key = if is_v2 {
+        derive_passphrase_key_v2_argon2id(passphrase, &salt)?
+    } else {
+        derive_passphrase_key_v1(passphrase, &salt)
+    };
+    let cipher =
+        Aes256Gcm::new_from_slice(&key).map_err(|e| anyhow!("cipher init failed: {e}"))?;
     key.zeroize();
 
     let nonce = Nonce::from_slice(nonce_bytes);
@@ -95,6 +121,313 @@ pub fn decrypt_with_passphrase(stored: &str, passphrase: &str) -> Result<String>
     }
 }
 
+/// Hashes an app-lock PIN / master unlock passphrase with Argon2id for idle lock screen verification.
+pub fn hash_app_pin(pin: &str) -> Result<String> {
+    if pin.trim().is_empty() {
+        return Err(anyhow!("unlock PIN/passphrase cannot be empty"));
+    }
+    let mut salt = [0u8; 16];
+    OsRng.fill_bytes(&mut salt);
+    let mut hash = derive_passphrase_key_v2_argon2id(pin, &salt)?;
+    let out = format!("{PIN_HASH_PREFIX}{}:{}", B64.encode(salt), B64.encode(hash));
+    hash.zeroize();
+    Ok(out)
+}
+
+pub fn verify_app_pin(pin: &str, stored_hash: &str) -> bool {
+    let Some(rest) = stored_hash.strip_prefix(PIN_HASH_PREFIX) else {
+        return false;
+    };
+    let Some((salt_b64, expected_b64)) = rest.split_once(':') else {
+        return false;
+    };
+    let Ok(salt_vec) = B64.decode(salt_b64) else {
+        return false;
+    };
+    let Ok(expected) = B64.decode(expected_b64) else {
+        return false;
+    };
+    if salt_vec.len() != 16 || expected.len() != 32 {
+        return false;
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&salt_vec);
+    let Ok(mut actual) = derive_passphrase_key_v2_argon2id(pin, &salt) else {
+        return false;
+    };
+    let mut diff = 0u8;
+    for (a, b) in actual.iter().zip(expected.iter()) {
+        diff |= a ^ b;
+    }
+    actual.zeroize();
+    diff == 0
+}
+
+fn decode_base32_secret(input: &str) -> Result<Vec<u8>> {
+    // Support pasting full otpauth://totp/... ?secret=BASE32&... URIs
+    let raw = if let Some(idx) = input.to_ascii_lowercase().find("secret=") {
+        let after = &input[idx + 7..];
+        after.split('&').next().unwrap_or(after)
+    } else {
+        input
+    };
+
+    let mut out = Vec::new();
+    let mut buffer: u32 = 0;
+    let mut bits_left: u8 = 0;
+
+    for ch in raw.chars() {
+        if ch.is_whitespace() || ch == '-' || ch == '=' {
+            continue;
+        }
+        let val = match ch.to_ascii_uppercase() {
+            'A'..='Z' => (ch.to_ascii_uppercase() as u8) - b'A',
+            '2'..='7' => (ch as u8) - b'2' + 26,
+            other => return Err(anyhow!("invalid Base32 character '{other}' in TOTP secret")),
+        };
+        buffer = (buffer << 5) | (val as u32);
+        bits_left += 5;
+        if bits_left >= 8 {
+            bits_left -= 8;
+            out.push(((buffer >> bits_left) & 0xff) as u8);
+        }
+    }
+    if out.is_empty() {
+        return Err(anyhow!("TOTP secret decoded to empty bytes"));
+    }
+    Ok(out)
+}
+
+/// Generates an RFC 6238 6-digit TOTP verification code (HMAC-SHA1, 30-second window).
+pub fn generate_totp_code(secret_b32: &str, unix_secs: u64) -> Result<String> {
+    let key_bytes = Zeroizing::new(decode_base32_secret(secret_b32)?);
+    let counter = (unix_secs / 30).to_be_bytes();
+    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key_bytes);
+    let tag = hmac::sign(&key, &counter);
+    let digest = tag.as_ref();
+    let offset = (digest[digest.len() - 1] & 0x0f) as usize;
+    let code_u32 = (((digest[offset] & 0x7f) as u32) << 24)
+        | ((digest[offset + 1] as u32) << 16)
+        | ((digest[offset + 2] as u32) << 8)
+        | (digest[offset + 3] as u32);
+    Ok(format!("{:06}", code_u32 % 1_000_000))
+}
+
+fn should_use_os_keychain(key_path: &Path) -> bool {
+    if std::env::var_os("CI").is_some()
+        || std::env::var_os("ARCSHELL_DISABLE_OS_KEYCHAIN").is_some()
+    {
+        return false;
+    }
+    let tmp = std::env::temp_dir();
+    if key_path.starts_with(&tmp) {
+        return false;
+    }
+    true
+}
+
+fn keychain_account_for(key_path: &Path) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(key_path.to_string_lossy().as_bytes());
+    let d = hasher.finalize();
+    format!(
+        "vault-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        d[0], d[1], d[2], d[3], d[4], d[5]
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_protect_b64(plain_b64: &str) -> Result<String> {
+    use std::process::Command;
+    let script = r#"
+Add-Type -AssemblyName System.Security
+$raw = [Convert]::FromBase64String($env:AS_VK_IN)
+$enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+[Console]::Out.Write([Convert]::ToBase64String($enc))
+"#;
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("AS_VK_IN", plain_b64)
+        .output()
+        .context("failed invoking Windows DPAPI helper")?;
+    if !out.status.success() {
+        return Err(anyhow!(
+            "Windows DPAPI Protect failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let sealed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if sealed.is_empty() {
+        return Err(anyhow!("Windows DPAPI returned empty output"));
+    }
+    Ok(sealed)
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_unprotect_b64(sealed_b64: &str) -> Result<String> {
+    use std::process::Command;
+    let script = r#"
+Add-Type -AssemblyName System.Security
+$enc = [Convert]::FromBase64String($env:AS_VK_IN)
+$raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+[Console]::Out.Write([Convert]::ToBase64String($raw))
+"#;
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("AS_VK_IN", sealed_b64)
+        .output()
+        .context("failed invoking Windows DPAPI unprotect helper")?;
+    if !out.status.success() {
+        return Err(anyhow!(
+            "Windows DPAPI Unprotect failed (vault key belongs to another user/machine): {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn os_keychain_store(account: &str, secret_b64: &str) -> Result<()> {
+    use std::process::Command;
+    let out = Command::new("security")
+        .args([
+            "add-generic-password",
+            "-U",
+            "-s",
+            "cn.fwpt.arcshell",
+            "-a",
+            account,
+            "-w",
+            secret_b64,
+        ])
+        .output()
+        .context("failed invoking macOS security CLI")?;
+    if !out.status.success() {
+        return Err(anyhow!(
+            "macOS Keychain store failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn os_keychain_lookup(account: &str) -> Result<String> {
+    use std::process::Command;
+    let out = Command::new("security")
+        .args([
+            "find-generic-password",
+            "-s",
+            "cn.fwpt.arcshell",
+            "-a",
+            account,
+            "-w",
+        ])
+        .output()
+        .context("failed invoking macOS security CLI")?;
+    if !out.status.success() {
+        return Err(anyhow!(
+            "macOS Keychain lookup failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn os_keychain_store(account: &str, secret_b64: &str) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("secret-tool")
+        .args([
+            "store",
+            "--label=ArcShell Vault Master Key",
+            "service",
+            "cn.fwpt.arcshell",
+            "account",
+            account,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("secret-tool unavailable")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(secret_b64.as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        return Err(anyhow!(
+            "Linux Secret Service store failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn os_keychain_lookup(account: &str) -> Result<String> {
+    use std::process::Command;
+    let out = Command::new("secret-tool")
+        .args(["lookup", "service", "cn.fwpt.arcshell", "account", account])
+        .output()
+        .context("secret-tool unavailable")?;
+    if !out.status.success() {
+        return Err(anyhow!("Linux Secret Service lookup failed"));
+    }
+    let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if val.is_empty() {
+        return Err(anyhow!("Linux Secret Service returned empty key"));
+    }
+    Ok(val)
+}
+
+fn try_seal_key_for_disk(key_path: &Path, plain_b64: &str) -> String {
+    if !should_use_os_keychain(key_path) {
+        return plain_b64.to_string();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(sealed) = dpapi_protect_b64(plain_b64) {
+            return format!("{DPAPI_KEY_PREFIX}{sealed}");
+        }
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let account = keychain_account_for(key_path);
+        if os_keychain_store(&account, plain_b64).is_ok() {
+            return format!("{KEYCHAIN_KEY_PREFIX}{account}");
+        }
+    }
+    let _ = keychain_account_for;
+    plain_b64.to_string()
+}
+
+pub fn detect_vault_protection_mode(data_dir: &Path) -> String {
+    let key_path = data_dir.join(".vault.key");
+    let Ok(raw) = fs::read_to_string(&key_path) else {
+        return "uninitialized".to_string();
+    };
+    let trimmed = raw.trim();
+    if trimmed.starts_with(DPAPI_KEY_PREFIX) {
+        "windows-dpapi".to_string()
+    } else if trimmed.starts_with(KEYCHAIN_KEY_PREFIX) {
+        #[cfg(target_os = "macos")]
+        {
+            "macos-keychain".to_string()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            "linux-secret-service".to_string()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            "os-keychain".to_string()
+        }
+    } else {
+        "file-0600".to_string()
+    }
+}
+
 #[derive(Clone)]
 pub struct VaultCrypto {
     key: [u8; 32],
@@ -107,13 +440,9 @@ impl Drop for VaultCrypto {
 }
 
 impl VaultCrypto {
-    fn read_existing_key(key_path: &Path) -> Result<Self> {
-        let raw = Zeroizing::new(
-            fs::read_to_string(key_path)
-                .with_context(|| format!("failed reading vault key at {}", key_path.display()))?,
-        );
+    fn decode_raw_b64_key(b64_str: &str) -> Result<Self> {
         let decoded = Zeroizing::new(
-            B64.decode(raw.trim())
+            B64.decode(b64_str.trim())
                 .context("failed decoding vault master key")?,
         );
         if decoded.len() != 32 {
@@ -122,6 +451,56 @@ impl VaultCrypto {
         let mut key = [0u8; 32];
         key.copy_from_slice(&decoded);
         Ok(Self { key })
+    }
+
+    fn read_existing_key(key_path: &Path) -> Result<Self> {
+        let raw = Zeroizing::new(
+            fs::read_to_string(key_path)
+                .with_context(|| format!("failed reading vault key at {}", key_path.display()))?,
+        );
+        let trimmed = raw.trim();
+
+        if let Some(dpapi_b64) = trimmed.strip_prefix(DPAPI_KEY_PREFIX) {
+            #[cfg(target_os = "windows")]
+            {
+                let plain_b64 = Zeroizing::new(dpapi_unprotect_b64(dpapi_b64)?);
+                return Self::decode_raw_b64_key(&plain_b64);
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = dpapi_b64;
+                return Err(anyhow!(
+                    "vault key is protected with Windows DPAPI and cannot be opened on this OS"
+                ));
+            }
+        }
+
+        if let Some(account) = trimmed.strip_prefix(KEYCHAIN_KEY_PREFIX) {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                let plain_b64 = Zeroizing::new(os_keychain_lookup(account)?);
+                return Self::decode_raw_b64_key(&plain_b64);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            {
+                let _ = account;
+                return Err(anyhow!(
+                    "vault key is stored in OS keychain and cannot be opened on this OS"
+                ));
+            }
+        }
+
+        // Legacy plaintext base64 key: load and transparently upgrade into OS DPAPI / Keychain.
+        let crypto = Self::decode_raw_b64_key(trimmed)?;
+        let sealed = try_seal_key_for_disk(key_path, trimmed);
+        if sealed != trimmed {
+            if let Err(e) = crate::storage::write_atomic_bytes(key_path, sealed.as_bytes(), true) {
+                log::warn!("Vault key OS keychain migration write skipped: {e}");
+            } else {
+                log::info!("Migrated legacy .vault.key into OS-protected storage");
+            }
+        }
+        Ok(crypto)
     }
 
     pub fn load_or_init(key_path: &Path) -> Result<Self> {
@@ -134,7 +513,8 @@ impl VaultCrypto {
         }
         let mut key = [0u8; 32];
         OsRng.fill_bytes(&mut key);
-        let encoded = Zeroizing::new(B64.encode(key));
+        let plain_b64 = Zeroizing::new(B64.encode(key));
+        let disk_repr = Zeroizing::new(try_seal_key_for_disk(key_path, &plain_b64));
 
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -147,7 +527,7 @@ impl VaultCrypto {
         match opts.open(key_path) {
             Ok(mut file) => {
                 let write_res = (|| -> Result<()> {
-                    file.write_all(encoded.as_bytes())?;
+                    file.write_all(disk_repr.as_bytes())?;
                     file.sync_all()?;
                     Ok(())
                 })();
@@ -202,7 +582,6 @@ impl VaultCrypto {
             return Ok(String::new());
         }
         if !stored.starts_with(PREFIX) {
-            // Legacy/plaintext fallback if user manually edited JSON
             return Ok(stored.to_string());
         }
         let raw_b64 = &stored[PREFIX.len()..];
@@ -256,13 +635,52 @@ mod tests {
     }
 
     #[test]
-    fn passphrase_bundle_roundtrip_and_wrong_password_rejected() {
+    fn passphrase_bundle_argon2id_v2_and_legacy_v1_compat() {
         let payload = "{\"hosts\":[{\"host\":\"10.0.0.1\",\"password\":\"hunter2\"}]}";
-        let enc = encrypt_with_passphrase(payload, "CorrectHorseBattery!").unwrap();
-        assert!(enc.starts_with(PW_PREFIX));
-        let dec = decrypt_with_passphrase(&enc, "CorrectHorseBattery!").unwrap();
-        assert_eq!(dec, payload);
-        assert!(decrypt_with_passphrase(&enc, "wrong-password").is_err());
-        assert!(decrypt_with_passphrase(&enc, "").is_err());
+        let enc_v2 = encrypt_with_passphrase(payload, "CorrectHorseBattery!").unwrap();
+        assert!(enc_v2.starts_with(PW_PREFIX_V2));
+        let dec_v2 = decrypt_with_passphrase(&enc_v2, "CorrectHorseBattery!").unwrap();
+        assert_eq!(dec_v2, payload);
+        assert!(decrypt_with_passphrase(&enc_v2, "wrong-password").is_err());
+        assert!(decrypt_with_passphrase(&enc_v2, "").is_err());
+
+        // Verify backward compatibility with legacy pwenc:v1 (100k SHA-256)
+        let salt = [7u8; 16];
+        let nonce_bytes = [3u8; 12];
+        let key_v1 = derive_passphrase_key_v1("LegacyPass!", &salt);
+        let cipher = Aes256Gcm::new_from_slice(&key_v1).unwrap();
+        let ct = cipher
+            .encrypt(Nonce::from_slice(&nonce_bytes), payload.as_bytes())
+            .unwrap();
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&salt);
+        raw.extend_from_slice(&nonce_bytes);
+        raw.extend_from_slice(&ct);
+        let enc_v1 = format!("{PW_PREFIX_V1}{}", B64.encode(raw));
+        assert_eq!(
+            decrypt_with_passphrase(&enc_v1, "LegacyPass!").unwrap(),
+            payload
+        );
+    }
+
+    #[test]
+    fn rfc6238_totp_and_pin_hash_verification() {
+        // Official RFC 6238 SHA1 test vector: secret = "12345678901234567890" (Base32)
+        // At t = 59s, 8-digit TOTP is 94287082 -> 6-digit TOTP is 287082
+        let code = generate_totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59).unwrap();
+        assert_eq!(code, "287082");
+
+        // otpauth:// URI format supported
+        let uri_code = generate_totp_code(
+            "otpauth://totp/ArcShell:ops?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=ArcShell",
+            59,
+        )
+        .unwrap();
+        assert_eq!(uri_code, "287082");
+
+        let hashed = hash_app_pin("246810").unwrap();
+        assert!(hashed.starts_with(PIN_HASH_PREFIX));
+        assert!(verify_app_pin("246810", &hashed));
+        assert!(!verify_app_pin("000000", &hashed));
     }
 }

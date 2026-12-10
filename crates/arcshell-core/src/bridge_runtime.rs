@@ -8,7 +8,9 @@ use crate::models::{
     HostInput, McpApprovalScope, QuickConnectRequest, Snippet,
 };
 use crate::sftp::ProgressCallback;
-use crate::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
+use crate::ssh::{
+    AuthPromptCallback, HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback,
+};
 use crate::storage::{
     list_local_dir_with_fallback, list_local_roots_with_extra, local_create_dir, local_delete,
     local_rename, render_ssh_config_for_ad_hoc, resolve_data_dir, save_text_atomic,
@@ -246,6 +248,11 @@ impl BridgeRuntime {
         let mcp_hk: HostKeyPromptCallback = Arc::new(move |evt| {
             push_control_to_clients(&c_hk, None, "host-key-verify", json!(evt));
         });
+        let c_auth = clients.clone();
+        let ssh_auth: AuthPromptCallback = Arc::new(move |evt| {
+            push_control_to_clients(&c_auth, None, "ssh-auth-prompt", json!(evt));
+        });
+        core.ssh.set_auth_prompt_callback(ssh_auth);
         let c_tx = clients.clone();
         let mcp_tx: ProgressCallback = Arc::new(move |evt| {
             push_control_to_clients(&c_tx, None, "transfer-progress", json!(evt));
@@ -668,6 +675,33 @@ async fn dispatch_command(
             let trust = args["trust"].as_bool().unwrap_or(false);
             core.ssh.resolve_host_key_prompt(pid, trust).await;
             Ok(Value::Null)
+        }
+        "resolve_auth_prompt" => {
+            let pid = args["promptId"].as_str().unwrap_or("");
+            let responses = args.get("responses").and_then(|v| {
+                v.as_array().map(|arr| {
+                    arr.iter()
+                        .map(|item| item.as_str().unwrap_or("").to_string())
+                        .collect::<Vec<String>>()
+                })
+            });
+            core.ssh.resolve_auth_prompt(pid, responses).await;
+            Ok(Value::Null)
+        }
+        "set_app_lock_pin" => {
+            let new_pin = args.get("newPin").and_then(|v| v.as_str());
+            let current_pin = args.get("currentPin").and_then(|v| v.as_str());
+            let saved = core
+                .storage
+                .set_app_lock_pin(new_pin, current_pin)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "settings-updated", Value::Null);
+            Ok(json!(saved))
+        }
+        "verify_app_lock_pin" => {
+            let pin = args["pin"].as_str().unwrap_or("");
+            Ok(json!(core.storage.verify_app_lock_pin(pin).await))
         }
         "connect_host" => {
             let host_id = args["hostId"].as_str().unwrap_or("");
@@ -1145,6 +1179,9 @@ async fn dispatch_command(
                 portable: false,
                 data_dir: strip_win_verbatim(&core.storage.data_dir().to_string_lossy()),
                 logs_dir: strip_win_verbatim(&logs_dir.to_string_lossy()),
+                vault_protection_mode: crate::crypto::detect_vault_protection_mode(
+                    core.storage.data_dir(),
+                ),
             }))
         }
         "export_diagnostics_report" => {

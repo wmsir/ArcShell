@@ -8,16 +8,20 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use std::process::Command;
 
 pub const LICENSE_FILE_NAME: &str = "license.lic";
 pub const LICENSE_TOKEN_PREFIX: &str = "ARCSHELL-LIC-V1";
 pub const COMMERCIAL_CONTACT_EMAIL: &str = "admin@fwpt.cn";
 
-/// Fallback 32-byte Ed25519 public key (base64).
-/// Production releases should inject the copyright holder's official Ed25519 public key at build time
-/// via the `ARCSHELL_LICENSE_PUBKEY_B64` environment variable (GitHub Actions Secret/Variable).
-/// The corresponding private signing key MUST NEVER be committed to git.
-const FALLBACK_LICENSE_PUBKEY_B64: &str = "r0wL9F1fM9J0lL2d7nG4b9R3tZ8xV2pK6cM1wQ5yN8E=";
+/// Official ArcShell Commercial License Ed25519 public key (32 bytes, base64).
+/// Override at release build time via `ARCSHELL_LICENSE_PUBKEY_B64` env var if rotating keys.
+/// The matching private key is kept strictly offline outside git.
+const OFFICIAL_LICENSE_PUBKEY_B64: &str = "aq3WOh6OYLkrptFEQdxxs3i1lgsWpuPOjt6A7i75MH4=";
+
+/// Offline revocation list for refunded/compromised license IDs or order IDs.
+const REVOKED_LICENSE_IDS: &[&str] = &[];
 
 fn default_seats() -> u32 {
     1
@@ -27,6 +31,8 @@ fn default_seats() -> u32 {
 #[serde(rename_all = "camelCase")]
 pub struct CommercialLicensePayload {
     pub license_id: String,
+    #[serde(default)]
+    pub order_id: Option<String>,
     pub edition: String,
     pub licensee: String,
     #[serde(default)]
@@ -49,6 +55,7 @@ pub struct LicenseStatus {
     pub edition: String,
     pub commercial_allowed: bool,
     pub license_id: Option<String>,
+    pub order_id: Option<String>,
     pub licensee: Option<String>,
     pub email: Option<String>,
     pub seats: Option<u32>,
@@ -65,7 +72,7 @@ pub fn embedded_public_key_bytes() -> Result<Vec<u8>> {
     let raw = option_env!("ARCSHELL_LICENSE_PUBKEY_B64")
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(FALLBACK_LICENSE_PUBKEY_B64);
+        .unwrap_or(OFFICIAL_LICENSE_PUBKEY_B64);
     let bytes = STANDARD
         .decode(raw)
         .map_err(|e| anyhow!("invalid embedded Ed25519 public key base64: {e}"))?;
@@ -78,9 +85,85 @@ pub fn embedded_public_key_bytes() -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Deterministic, privacy-preserving machine fingerprint (`AS-XXXX-XXXX-XXXX-XXXX`)
-/// derived from OS, architecture, host identifier, and user profile path.
-pub fn compute_machine_fingerprint() -> String {
+fn read_os_hardware_id() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = Command::new("reg")
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Cryptography",
+                "/v",
+                "MachineGuid",
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines().filter(|l| l.contains("MachineGuid")) {
+            if let Some(clean) = line
+                .split_whitespace()
+                .last()
+                .map(str::trim)
+                .filter(|s| s.len() >= 8)
+            {
+                return Some(clean.to_ascii_lowercase());
+            }
+        }
+        None
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines().filter(|l| l.contains("IOPlatformUUID")) {
+            if let Some(clean) = line
+                .split_once('=')
+                .map(|(_, rhs)| rhs.trim().trim_matches('"').trim())
+                .filter(|s| s.len() >= 8)
+            {
+                return Some(clean.to_ascii_lowercase());
+            }
+        }
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+            if let Ok(raw) = fs::read_to_string(p) {
+                let clean = raw.trim();
+                if clean.len() >= 8 {
+                    return Some(clean.to_ascii_lowercase());
+                }
+            }
+        }
+        None
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+fn format_digest_as_fp(digest: &[u8]) -> String {
+    format!(
+        "AS-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}",
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]
+    )
+}
+
+/// Legacy v1 fingerprint based on host/user/home (kept for backward compatibility on existing licenses).
+pub fn compute_legacy_machine_fingerprint() -> String {
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown-host".to_string());
@@ -103,11 +186,25 @@ pub fn compute_machine_fingerprint() -> String {
     hasher.update(b"|");
     hasher.update(home.as_bytes());
     let digest = hasher.finalize();
+    format_digest_as_fp(&digest)
+}
 
-    format!(
-        "AS-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}",
-        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]
-    )
+/// Hardware-backed deterministic machine fingerprint (`AS-XXXX-XXXX-XXXX-XXXX`).
+/// Uses Windows MachineGuid / macOS IOPlatformUUID / Linux machine-id so renaming
+/// hostname or username does not break commercial license activation.
+pub fn compute_machine_fingerprint() -> String {
+    if let Some(hw_id) = read_os_hardware_id() {
+        let mut hasher = Sha256::new();
+        hasher.update(b"arcshell-hw-fp-v2|");
+        hasher.update(std::env::consts::OS.as_bytes());
+        hasher.update(b"|");
+        hasher.update(std::env::consts::ARCH.as_bytes());
+        hasher.update(b"|");
+        hasher.update(hw_id.as_bytes());
+        let digest = hasher.finalize();
+        return format_digest_as_fp(&digest);
+    }
+    compute_legacy_machine_fingerprint()
 }
 
 fn normalize_token(raw: &str) -> String {
@@ -123,12 +220,34 @@ fn normalize_edition(raw: &str) -> String {
     }
 }
 
+fn is_revoked_id(id: &str, revoked: &[&str]) -> bool {
+    let clean = id.trim();
+    !clean.is_empty() && revoked.iter().any(|r| r.eq_ignore_ascii_case(clean))
+}
+
 pub fn verify_license_token_with_pubkey(
     raw_token: &str,
     pubkey_bytes: &[u8],
     now_ts: i64,
     current_machine_fp: &str,
 ) -> Result<LicenseStatus> {
+    verify_license_token_full(
+        raw_token,
+        pubkey_bytes,
+        now_ts,
+        &[current_machine_fp],
+        REVOKED_LICENSE_IDS,
+    )
+}
+
+pub fn verify_license_token_full(
+    raw_token: &str,
+    pubkey_bytes: &[u8],
+    now_ts: i64,
+    accepted_machine_fps: &[&str],
+    revoked_ids: &[&str],
+) -> Result<LicenseStatus> {
+    let primary_fp = accepted_machine_fps.first().copied().unwrap_or("");
     let compact = normalize_token(raw_token);
     let mut parts = compact.split('.');
     let prefix = parts.next().unwrap_or("");
@@ -167,6 +286,18 @@ pub fn verify_license_token_with_pubkey(
         return Err(anyhow!("授权码缺少授权编号或被授权主体信息"));
     }
 
+    if is_revoked_id(&payload.license_id, revoked_ids)
+        || payload
+            .order_id
+            .as_deref()
+            .is_some_and(|oid| is_revoked_id(oid, revoked_ids))
+    {
+        return Err(anyhow!(
+            "授权编号 {} 已被吊销（如有疑问请联系 {COMMERCIAL_CONTACT_EMAIL}）",
+            payload.license_id
+        ));
+    }
+
     let edition = normalize_edition(&payload.edition);
     if !matches!(edition.as_str(), "pro" | "team" | "enterprise") {
         return Err(anyhow!("未知商业授权版本：'{}'", payload.edition));
@@ -179,9 +310,12 @@ pub fn verify_license_token_with_pubkey(
         .filter(|s| !s.is_empty())
     {
         Some(expected_fp) => {
-            if !expected_fp.eq_ignore_ascii_case(current_machine_fp) {
+            if !accepted_machine_fps
+                .iter()
+                .any(|fp| expected_fp.eq_ignore_ascii_case(fp))
+            {
                 return Err(anyhow!(
-                    "设备指纹不匹配：该授权仅限设备 {expected_fp}，当前设备为 {current_machine_fp}"
+                    "设备指纹不匹配：该授权仅限设备 {expected_fp}，当前设备为 {primary_fp}"
                 ));
             }
             true
@@ -227,6 +361,7 @@ pub fn verify_license_token_with_pubkey(
         edition,
         commercial_allowed: !expired,
         license_id: Some(payload.license_id),
+        order_id: payload.order_id.filter(|s| !s.trim().is_empty()),
         licensee: Some(payload.licensee),
         email: if payload.email.trim().is_empty() {
             None
@@ -238,7 +373,7 @@ pub fn verify_license_token_with_pubkey(
         expires_at: payload.expires_at,
         days_remaining,
         features: payload.features,
-        machine_fingerprint: current_machine_fp.to_string(),
+        machine_fingerprint: primary_fp.to_string(),
         bound_to_this_machine,
         message,
     })
@@ -250,6 +385,7 @@ pub fn community_status(machine_fp: String) -> LicenseStatus {
         edition: "community".to_string(),
         commercial_allowed: false,
         license_id: None,
+        order_id: None,
         licensee: None,
         email: None,
         seats: None,
@@ -267,6 +403,7 @@ pub fn community_status(machine_fp: String) -> LicenseStatus {
 
 pub fn load_license_status(data_dir: &Path) -> LicenseStatus {
     let machine_fp = compute_machine_fingerprint();
+    let legacy_fp = compute_legacy_machine_fingerprint();
     let path = data_dir.join(LICENSE_FILE_NAME);
     let Ok(raw) = fs::read_to_string(&path) else {
         return community_status(machine_fp);
@@ -282,6 +419,7 @@ pub fn load_license_status(data_dir: &Path) -> LicenseStatus {
                 edition: "community".to_string(),
                 commercial_allowed: false,
                 license_id: None,
+                order_id: None,
                 licensee: None,
                 email: None,
                 seats: None,
@@ -295,13 +433,21 @@ pub fn load_license_status(data_dir: &Path) -> LicenseStatus {
             };
         }
     };
-    match verify_license_token_with_pubkey(&raw, &pubkey, Utc::now().timestamp(), &machine_fp) {
+    let accepted = [machine_fp.as_str(), legacy_fp.as_str()];
+    match verify_license_token_full(
+        &raw,
+        &pubkey,
+        Utc::now().timestamp(),
+        &accepted,
+        REVOKED_LICENSE_IDS,
+    ) {
         Ok(status) => status,
         Err(err) => LicenseStatus {
             state: "invalid".to_string(),
             edition: "community".to_string(),
             commercial_allowed: false,
             license_id: None,
+            order_id: None,
             licensee: None,
             email: None,
             seats: None,
@@ -318,9 +464,16 @@ pub fn load_license_status(data_dir: &Path) -> LicenseStatus {
 
 pub fn activate_license(data_dir: &Path, raw_token: &str) -> Result<LicenseStatus> {
     let machine_fp = compute_machine_fingerprint();
+    let legacy_fp = compute_legacy_machine_fingerprint();
     let pubkey = embedded_public_key_bytes()?;
-    let status =
-        verify_license_token_with_pubkey(raw_token, &pubkey, Utc::now().timestamp(), &machine_fp)?;
+    let accepted = [machine_fp.as_str(), legacy_fp.as_str()];
+    let status = verify_license_token_full(
+        raw_token,
+        &pubkey,
+        Utc::now().timestamp(),
+        &accepted,
+        REVOKED_LICENSE_IDS,
+    )?;
     if status.state == "expired" {
         return Err(anyhow!("{}", status.message));
     }
@@ -354,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn ed25519_license_verification_valid_tampered_expired_and_machine_bound() {
+    fn ed25519_license_verification_valid_tampered_expired_revoked_and_machine_bound() {
         assert_eq!(embedded_public_key_bytes().unwrap().len(), 32);
 
         let rng = SystemRandom::new();
@@ -365,9 +518,9 @@ mod tests {
         let now = 1_800_000_000i64;
         let fp = "AS-1122-3344-5566-7788";
 
-        // 1. Valid machine-bound Pro license
         let payload = CommercialLicensePayload {
             license_id: "AS-2026-0001".into(),
+            order_id: Some("ORD-20261210-001".into()),
             edition: "pro".into(),
             licensee: "Acme Corp".into(),
             email: "ops@acme.example".into(),
@@ -381,28 +534,41 @@ mod tests {
         let ok = verify_license_token_with_pubkey(&token, pubkey, now, fp).unwrap();
         assert_eq!(ok.state, "active");
         assert_eq!(ok.edition, "pro");
+        assert_eq!(ok.order_id.as_deref(), Some("ORD-20261210-001"));
         assert!(ok.commercial_allowed);
         assert!(ok.bound_to_this_machine);
         assert_eq!(ok.days_remaining, Some(30));
 
-        // 2. Wrong machine rejected
-        let wrong_machine = verify_license_token_with_pubkey(&token, pubkey, now, "AS-9999-0000-0000-0000");
+        // Legacy fingerprint fallback works cleanly when migrating from v1 to v2 hw fingerprint
+        let compat = verify_license_token_full(&token, pubkey, now, &["AS-AAAA-BBBB-CCCC-DDDD", fp], &[]).unwrap();
+        assert!(compat.commercial_allowed);
+
+        // Revoked license ID or order ID rejected
+        let revoked_by_lic = verify_license_token_full(&token, pubkey, now, &[fp], &["AS-2026-0001"]);
+        assert!(revoked_by_lic.is_err());
+        let revoked_by_ord = verify_license_token_full(&token, pubkey, now, &[fp], &["ORD-20261210-001"]);
+        assert!(revoked_by_ord.is_err());
+
+        // Wrong machine rejected
+        let wrong_machine =
+            verify_license_token_with_pubkey(&token, pubkey, now, "AS-9999-0000-0000-0000");
         assert!(wrong_machine.is_err());
 
-        // 3. Tampered payload rejected
+        // Tampered payload rejected
         let mut tampered = token.clone();
         tampered.replace_range(18..20, "AA");
         assert!(verify_license_token_with_pubkey(&tampered, pubkey, now, fp).is_err());
 
-        // 4. Expired license detected cleanly
+        // Expired license detected cleanly
         let expired_status =
             verify_license_token_with_pubkey(&token, pubkey, now + 86_400 * 31, fp).unwrap();
         assert_eq!(expired_status.state, "expired");
         assert!(!expired_status.commercial_allowed);
 
-        // 5. Perpetual enterprise site license (no machine binding, no expiry)
+        // Perpetual enterprise site license
         let site_payload = CommercialLicensePayload {
             license_id: "AS-ENT-009".into(),
+            order_id: None,
             edition: "enterprise".into(),
             licensee: "Enterprise Inc.".into(),
             email: "it@ent.example".into(),

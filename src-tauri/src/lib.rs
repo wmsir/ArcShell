@@ -13,7 +13,9 @@ use arcshell_core::models::{
     SshKeyInfo, TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
-use arcshell_core::ssh::{HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback};
+use arcshell_core::ssh::{
+    AuthPromptCallback, HostKeyPromptCallback, TerminalCloseCallback, TerminalDataCallback,
+};
 use arcshell_core::storage::{
     is_portable_data_dir, list_local_dir, list_local_roots, local_create_dir,
     local_delete as core_local_delete, local_rename as core_local_rename,
@@ -314,6 +316,45 @@ async fn resolve_host_key_prompt(
         .resolve_host_key_prompt(&prompt_id, trust)
         .await;
     Ok(())
+}
+
+#[tauri::command]
+async fn resolve_auth_prompt(
+    state: State<'_, AppState>,
+    prompt_id: String,
+    responses: Option<Vec<String>>,
+) -> Result<(), String> {
+    state
+        .core
+        .ssh
+        .resolve_auth_prompt(&prompt_id, responses)
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_app_lock_pin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    new_pin: Option<String>,
+    current_pin: Option<String>,
+) -> Result<AppSettings, String> {
+    let saved = state
+        .core
+        .storage
+        .set_app_lock_pin(new_pin.as_deref(), current_pin.as_deref())
+        .await
+        .map_err(map_err)?;
+    let _ = app.emit("settings-updated", ());
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn verify_app_lock_pin(
+    state: State<'_, AppState>,
+    pin: String,
+) -> Result<bool, String> {
+    Ok(state.core.storage.verify_app_lock_pin(&pin).await)
 }
 
 fn make_host_key_cb(app: AppHandle) -> HostKeyPromptCallback {
@@ -914,6 +955,7 @@ async fn get_app_meta(state: State<'_, AppState>) -> Result<AppMeta, String> {
         portable: is_portable_data_dir(data_dir),
         data_dir: display_path(data_dir),
         logs_dir: display_path(&logs_dir),
+        vault_protection_mode: arcshell_core::crypto::detect_vault_protection_mode(data_dir),
     })
 }
 
@@ -1167,6 +1209,11 @@ pub fn run() {
             let core = Arc::new(
                 ArcShellCore::new(data_dir).expect("failed initializing ArcShellCore storage"),
             );
+            let app_auth = app.handle().clone();
+            let auth_cb: AuthPromptCallback = Arc::new(move |evt| {
+                let _ = app_auth.emit("ssh-auth-prompt", evt);
+            });
+            core.ssh.set_auth_prompt_callback(auth_cb);
             let local_shell = Arc::new(LocalShellManager::new());
             let app_transfer = app.handle().clone();
             let mcp_progress: ProgressCallback = Arc::new(move |evt| {
@@ -1229,6 +1276,9 @@ pub fn run() {
             get_settings,
             save_settings,
             resolve_host_key_prompt,
+            resolve_auth_prompt,
+            set_app_lock_pin,
+            verify_app_lock_pin,
             connect_host,
             quick_connect,
             disconnect_session,

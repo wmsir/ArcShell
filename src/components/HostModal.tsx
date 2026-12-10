@@ -27,10 +27,14 @@ export const HostModal: React.FC = () => {
   const [privateKeyPath, setPrivateKeyPath] = useState("");
   const [privateKeyPem, setPrivateKeyPem] = useState("");
   const [passphrase, setPassphrase] = useState("");
+  const [totpSecret, setTotpSecret] = useState("");
+  const [clearTotp, setClearTotp] = useState(false);
   const [jumpHostId, setJumpHostId] = useState("");
   const [proxyUrl, setProxyUrl] = useState("");
   const [startupCommand, setStartupCommand] = useState("");
   const [termType, setTermType] = useState("xterm-256color");
+  const [encoding, setEncoding] = useState("utf-8");
+  const [legacyCompat, setLegacyCompat] = useState(false);
   const [autoTunnels, setAutoTunnels] = useState<SavedTunnelSpec[]>([]);
   const [colorTag, setColorTag] = useState("#38BDF8");
   const [keepaliveSec, setKeepaliveSec] = useState(15);
@@ -64,10 +68,14 @@ export const HostModal: React.FC = () => {
       setPrivateKeyPath(editingHost.privateKeyPath ?? "");
       setPrivateKeyPem("");
       setPassphrase("");
+      setTotpSecret("");
+      setClearTotp(false);
       setJumpHostId(editingHost.jumpHostId ?? "");
       setProxyUrl(editingHost.proxyUrl ?? "");
       setStartupCommand(editingHost.startupCommand ?? "");
       setTermType(editingHost.termType || "xterm-256color");
+      setEncoding(editingHost.encoding || "utf-8");
+      setLegacyCompat(Boolean(editingHost.legacyCompat));
       setAutoTunnels(editingHost.autoTunnels ?? []);
       setColorTag(editingHost.colorTag || "#38BDF8");
       setKeepaliveSec(
@@ -87,10 +95,14 @@ export const HostModal: React.FC = () => {
       setPrivateKeyPath("");
       setPrivateKeyPem("");
       setPassphrase("");
+      setTotpSecret("");
+      setClearTotp(false);
       setJumpHostId("");
       setProxyUrl("");
       setStartupCommand("");
       setTermType("xterm-256color");
+      setEncoding("utf-8");
+      setLegacyCompat(false);
       setAutoTunnels([]);
       setColorTag("#38BDF8");
       setKeepaliveSec(15);
@@ -150,6 +162,7 @@ export const HostModal: React.FC = () => {
         privateKeyPath: privateKeyPath.trim() || undefined,
         privateKeyPem: privateKeyPem.trim() || undefined,
         passphrase: passphrase || undefined,
+        totpSecret: clearTotp ? "__CLEAR__" : totpSecret.trim() || undefined,
         jumpHostId: jumpHostId || undefined,
         colorTag,
         tags,
@@ -160,6 +173,8 @@ export const HostModal: React.FC = () => {
         proxyUrl: proxyUrl.trim(),
         startupCommand: startupCommand.trim() || undefined,
         termType: termType.trim() || "xterm-256color",
+        encoding: encoding || "utf-8",
+        legacyCompat,
         autoTunnels,
       });
     } finally {
@@ -308,7 +323,7 @@ export const HostModal: React.FC = () => {
                     <span>打开用户密钥管理器</span>
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setAuthType("password")}
@@ -331,7 +346,19 @@ export const HostModal: React.FC = () => {
                     }`}
                   >
                     <KeyRound className="w-3.5 h-3.5" />
-                    SSH 私钥认证
+                    SSH 私钥
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthType("agent")}
+                    className={`h-8 rounded-[6px] border text-[12px] flex items-center justify-center gap-1.5 cursor-pointer ${
+                      authType === "agent"
+                        ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
+                        : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    SSH Agent
                   </button>
                 </div>
               </div>
@@ -348,6 +375,10 @@ export const HostModal: React.FC = () => {
                     placeholder={editingHost?.hasPassword ? "••••••••" : "输入 SSH 密码"}
                     className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] text-[var(--text-primary)]"
                   />
+                </div>
+              ) : authType === "agent" ? (
+                <div className="p-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                  自动连接系统运行中的 <span className="font-mono-code text-[var(--text-primary)]">ssh-agent</span>、Windows OpenSSH Agent、1Password / Bitwarden SSH Agent 或 PuTTY Pageant，支持 OpenSSH 证书与硬件密钥，私钥永不落盘到 ArcShell。
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -403,6 +434,51 @@ export const HostModal: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* Optional TOTP 2FA auto-fill + Legacy SSH compatibility */}
+              <div className="grid grid-cols-12 gap-2.5 items-end">
+                <div className="col-span-7">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-[var(--text-secondary)]">
+                      TOTP 二次验证密钥 (可选，加密存储自动填 6 位 OTP)
+                    </label>
+                    {editingHost?.hasTotpSecret && (
+                      <label className="flex items-center gap-1 text-[10.5px] text-[var(--sig-crimson)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clearTotp}
+                          onChange={(e) => setClearTotp(e.target.checked)}
+                          className="accent-[var(--sig-crimson)]"
+                        />
+                        清除已存密钥
+                      </label>
+                    )}
+                  </div>
+                  <input
+                    type="password"
+                    disabled={clearTotp}
+                    value={totpSecret}
+                    onChange={(e) => setTotpSecret(e.target.value)}
+                    placeholder={
+                      editingHost?.hasTotpSecret
+                        ? "已加密保存 TOTP 密钥（留空保持不变）"
+                        : "Base32 密钥或 otpauth://totp/... URI"
+                    }
+                    className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)] disabled:opacity-50"
+                  />
+                </div>
+                <div className="col-span-5">
+                  <label className="flex items-center gap-2 h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-secondary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={legacyCompat}
+                      onChange={(e) => setLegacyCompat(e.target.checked)}
+                      className="accent-[var(--sig-amber)]"
+                    />
+                    <span>兼容旧设备算法 (SHA-1/CBC)</span>
+                  </label>
+                </div>
+              </div>
 
               {/* Bastion + Proxy + TermType */}
               <div className="grid grid-cols-12 gap-2.5">
@@ -468,9 +544,24 @@ export const HostModal: React.FC = () => {
             </>
           )}
 
-          {/* Startup Command + Keepalive + Color */}
+          {/* Character Encoding + Startup Command + Keepalive + Color */}
           <div className="grid grid-cols-12 gap-2.5 pt-1">
-            <div className="col-span-6">
+            <div className="col-span-3">
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                终端字符编码
+              </label>
+              <select
+                value={encoding}
+                onChange={(e) => setEncoding(e.target.value)}
+                className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11.5px] font-mono-code text-[var(--text-primary)] outline-none"
+              >
+                <option value="utf-8">UTF-8 (默认)</option>
+                <option value="gb18030">GB18030 / GBK</option>
+                <option value="gbk">GBK</option>
+                <option value="big5">Big5 (繁体)</option>
+              </select>
+            </div>
+            <div className="col-span-5">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
                 登录后自动执行命令 (Startup Command)
               </label>
@@ -503,19 +594,19 @@ export const HostModal: React.FC = () => {
                 className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code tabular-nums text-[var(--text-primary)]"
               />
             </div>
-            <div className="col-span-4">
+            <div className="col-span-2">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                标签色标
+                色标
               </label>
-              <div className="h-8 flex items-center gap-1.5">
+              <div className="h-8 flex items-center gap-1">
                 {COLOR_SWATCHES.map((c) => (
                   <button
                     key={c}
                     type="button"
                     onClick={() => setColorTag(c)}
-                    className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${
+                    className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
                       colorTag === c
-                        ? "scale-115 ring-2 ring-offset-2 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)]"
+                        ? "scale-115 ring-2 ring-offset-1 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)]"
                         : "opacity-75 hover:opacity-100"
                     }`}
                     style={{ backgroundColor: c }}

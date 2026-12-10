@@ -76,6 +76,8 @@ export const SettingsModal: React.FC = () => {
     clearMcpAuditLogs,
     regenerateMcpToken,
     removeMcpApprovedPattern,
+    setAppLocked,
+    refreshSettingsFromBackend,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
@@ -92,6 +94,10 @@ export const SettingsModal: React.FC = () => {
   const [pinging, setPinging] = useState(false);
 
   const [dataDir, setDataDir] = useState("");
+  const [vaultMode, setVaultMode] = useState("");
+  const [currentPinInput, setCurrentPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [pinSaving, setPinSaving] = useState(false);
   const [sshExportScope, setSshExportScope] = useState<"all" | "active">("all");
   const [sshExportPreview, setSshExportPreview] = useState("");
   const [selectedXshHostId, setSelectedXshHostId] = useState("");
@@ -115,6 +121,10 @@ export const SettingsModal: React.FC = () => {
     void bridge
       .getDataDir()
       .then((dir) => setDataDir(dir))
+      .catch(() => {});
+    void bridge
+      .getAppMeta()
+      .then((meta) => setVaultMode(meta.vaultProtectionMode || ""))
       .catch(() => {});
   }, [settingsOpen, settingsInitialTab, loadKnownHosts, refreshMcpState]);
 
@@ -729,6 +739,125 @@ export const SettingsModal: React.FC = () => {
 
           {activeTab === "security" && (
             <>
+              {/* Vault Master Key & App Lock Card */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                    <Lock className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>凭据密库主密钥 & 闲置锁屏</span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10.5px] font-mono-code ${
+                      vaultMode === "windows-dpapi" ||
+                      vaultMode === "macos-keychain" ||
+                      vaultMode === "linux-secret-service"
+                        ? "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+                        : "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {vaultMode === "windows-dpapi"
+                      ? "Windows DPAPI 系统级保护"
+                      : vaultMode === "macos-keychain"
+                        ? "macOS Keychain 系统钥匙串"
+                        : vaultMode === "linux-secret-service"
+                          ? "Linux Secret Service 钥匙串"
+                          : "本地 AES-256-GCM (0600)"}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  所有密码、私钥与 TOTP 密钥均使用 AES-256-GCM 加密，备份导出已升级为 Argon2id（pwenc:v2）抗暴力破解派生。可在此设置工作台解锁口令（Argon2id 哈希校验）与无操作自动锁屏。
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  {settings.appLockPinHash && (
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                        当前口令
+                      </label>
+                      <input
+                        type="password"
+                        value={currentPinInput}
+                        onChange={(e) => setCurrentPinInput(e.target.value)}
+                        placeholder="输入旧口令"
+                        className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                      />
+                    </div>
+                  )}
+                  <div className={settings.appLockPinHash ? "sm:col-span-4" : "sm:col-span-5"}>
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      {settings.appLockPinHash ? "新解锁口令 (留空则清除)" : "设置工作台解锁口令 / PIN"}
+                    </label>
+                    <input
+                      type="password"
+                      value={newPinInput}
+                      onChange={(e) => setNewPinInput(e.target.value)}
+                      placeholder="至少 4 位口令或 PIN"
+                      className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      闲置自动锁屏
+                    </label>
+                    <select
+                      value={settings.vaultLockTimeoutMin ?? 0}
+                      onChange={(e) =>
+                        void updateSettings({ vaultLockTimeoutMin: Number(e.target.value) })
+                      }
+                      className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] outline-none"
+                    >
+                      <option value={0}>关闭自动锁屏</option>
+                      <option value={5}>5 分钟无操作</option>
+                      <option value={15}>15 分钟无操作</option>
+                      <option value={30}>30 分钟无操作</option>
+                      <option value={60}>60 分钟无操作</option>
+                    </select>
+                  </div>
+                  <div className={settings.appLockPinHash ? "sm:col-span-2" : "sm:col-span-4"}>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={pinSaving}
+                        onClick={async () => {
+                          const trimmed = newPinInput.trim();
+                          if (trimmed && trimmed.length < 4) {
+                            toast.error("解锁口令至少需要 4 个字符");
+                            return;
+                          }
+                          setPinSaving(true);
+                          try {
+                            await bridge.setAppLockPin(trimmed || null, currentPinInput || null);
+                            await refreshSettingsFromBackend();
+                            setCurrentPinInput("");
+                            setNewPinInput("");
+                            toast.success(trimmed ? "工作台解锁口令已生效" : "已清除工作台解锁口令");
+                          } catch (err) {
+                            toast.error(`设置口令失败：${String(err)}`);
+                          } finally {
+                            setPinSaving(false);
+                          }
+                        }}
+                        className="flex-1 h-8 px-2.5 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] text-[11.5px] font-medium hover:opacity-95 cursor-pointer"
+                      >
+                        {settings.appLockPinHash ? (newPinInput.trim() ? "更新" : "清除") : "启用锁屏"}
+                      </button>
+                      {settings.appLockPinHash && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSettingsOpen(false);
+                            setAppLocked(true);
+                          }}
+                          className="h-8 px-2 rounded-[6px] border border-[var(--border-hairline)] hover:bg-[var(--bg-hover)] text-[11px] text-[var(--text-primary)] shrink-0 cursor-pointer"
+                          title="立即锁定工作台"
+                        >
+                          立即锁定
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <label className="flex items-center gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer p-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)]">
                 <input
                   type="checkbox"

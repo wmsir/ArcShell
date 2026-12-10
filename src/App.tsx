@@ -43,6 +43,12 @@ const ChmodModal = lazy(() =>
 const HostKeyModal = lazy(() =>
   import("./components/HostKeyModal").then((m) => ({ default: m.HostKeyModal }))
 );
+const AuthPromptModal = lazy(() =>
+  import("./components/AuthPromptModal").then((m) => ({ default: m.AuthPromptModal }))
+);
+const LockScreenModal = lazy(() =>
+  import("./components/LockScreenModal").then((m) => ({ default: m.LockScreenModal }))
+);
 const McpApprovalModal = lazy(() =>
   import("./components/McpApprovalModal").then((m) => ({ default: m.McpApprovalModal }))
 );
@@ -83,7 +89,9 @@ export const App: React.FC = () => {
     pushTransferEvent,
     markPaneClosed,
     enqueueHostKeyPrompt,
+    enqueueAuthPrompt,
     enqueueMcpApprovalPrompt,
+    setAppLocked,
     upsertTunnelUpdate,
     pushMcpAudit,
     updateSettings,
@@ -113,6 +121,8 @@ export const App: React.FC = () => {
     editorState,
     chmodState,
     hostKeyPrompt,
+    authPrompt,
+    appLocked,
     mcpApprovalPrompt,
   } = useAppStore();
 
@@ -418,6 +428,11 @@ export const App: React.FC = () => {
       })
     );
     register(
+      bridge.subscribeAuthPrompt((evt) => {
+        enqueueAuthPrompt(evt);
+      })
+    );
+    register(
       bridge.subscribeMcpApprovalPrompt((evt) => {
         enqueueMcpApprovalPrompt(evt);
       })
@@ -456,6 +471,7 @@ export const App: React.FC = () => {
     markPaneClosed,
     pushTransferEvent,
     enqueueHostKeyPrompt,
+    enqueueAuthPrompt,
     enqueueMcpApprovalPrompt,
     upsertTunnelUpdate,
     pushMcpAudit,
@@ -463,6 +479,26 @@ export const App: React.FC = () => {
     refreshSettingsFromBackend,
     syncActiveBackendSessions,
   ]);
+
+  // Idle auto-lock timer when appLockPinHash & vaultLockTimeoutMin are configured
+  useEffect(() => {
+    const minutes = settings.vaultLockTimeoutMin ?? 0;
+    if (!initialized || !settings.appLockPinHash || minutes <= 0 || appLocked) {
+      return;
+    }
+    const timeoutMs = minutes * 60 * 1000;
+    let timer = window.setTimeout(() => setAppLocked(true), timeoutMs);
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setAppLocked(true), timeoutMs);
+    };
+    const events: Array<keyof WindowEventMap> = ["mousemove", "keydown", "pointerdown", "wheel"];
+    events.forEach((ev) => window.addEventListener(ev, reset, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, reset));
+    };
+  }, [initialized, settings.appLockPinHash, settings.vaultLockTimeoutMin, appLocked, setAppLocked]);
 
   // Global Workbench & App shortcuts
   useEffect(() => {
@@ -828,7 +864,9 @@ export const App: React.FC = () => {
         {editorState && <FileEditorModal />}
         {chmodState && <ChmodModal />}
         {hostKeyPrompt && <HostKeyModal />}
+        {authPrompt && <AuthPromptModal />}
         {mcpApprovalPrompt && <McpApprovalModal />}
+        {appLocked && <LockScreenModal />}
         <PrivacyConsentModal />
       </Suspense>
       <Toaster

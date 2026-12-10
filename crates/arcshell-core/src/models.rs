@@ -8,6 +8,7 @@ pub enum AuthType {
     #[default]
     Password,
     PrivateKey,
+    Agent,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -16,6 +17,7 @@ pub enum HostProtocol {
     #[default]
     Ssh,
     Telnet,
+    Serial,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -72,6 +74,9 @@ pub struct HostConfig {
     pub private_key_pem: Option<String>,
     #[serde(default)]
     pub passphrase: Option<String>,
+    /// Optional Base32 TOTP secret (encrypted in vault) for automatic 2FA/OTP filling.
+    #[serde(default)]
+    pub totp_secret: Option<String>,
     #[serde(default)]
     pub jump_host_id: Option<String>,
     #[serde(default = "default_color_tag")]
@@ -90,6 +95,15 @@ pub struct HostConfig {
     pub startup_command: Option<String>,
     #[serde(default)]
     pub term_type: Option<String>,
+    /// Character encoding for terminal & SFTP filenames: "utf-8" (default), "gbk", "gb18030", "big5".
+    #[serde(default)]
+    pub encoding: Option<String>,
+    /// Enable legacy SSH KEX/MAC/Cipher algorithms (diffie-hellman-group14-sha1, etc.) for older network devices.
+    #[serde(default)]
+    pub legacy_compat: bool,
+    /// Baud rate for Serial protocol sessions (default 115200).
+    #[serde(default)]
+    pub serial_baud: Option<u32>,
     #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
     #[serde(default)]
@@ -125,6 +139,7 @@ impl Drop for HostConfig {
         zeroize_opt_string(&mut self.password);
         zeroize_opt_string(&mut self.private_key_pem);
         zeroize_opt_string(&mut self.passphrase);
+        zeroize_opt_string(&mut self.totp_secret);
         zeroize_opt_string(&mut self.proxy_url);
     }
 }
@@ -143,6 +158,8 @@ pub struct HostPublicView {
     pub private_key_path: Option<String>,
     pub has_private_key_pem: bool,
     pub has_passphrase: bool,
+    #[serde(default)]
+    pub has_totp_secret: bool,
     pub jump_host_id: Option<String>,
     pub color_tag: String,
     pub tags: Vec<String>,
@@ -154,6 +171,12 @@ pub struct HostPublicView {
     pub has_proxy_credentials: bool,
     pub startup_command: Option<String>,
     pub term_type: Option<String>,
+    #[serde(default)]
+    pub encoding: Option<String>,
+    #[serde(default)]
+    pub legacy_compat: bool,
+    #[serde(default)]
+    pub serial_baud: Option<u32>,
     pub auto_tunnels: Vec<SavedTunnelSpec>,
     pub created_at: i64,
     pub last_connected_at: Option<i64>,
@@ -173,6 +196,7 @@ impl From<&HostConfig> for HostPublicView {
             private_key_path: h.private_key_path.clone(),
             has_private_key_pem: h.private_key_pem.as_deref().is_some_and(|s| !s.is_empty()),
             has_passphrase: h.passphrase.as_deref().is_some_and(|s| !s.is_empty()),
+            has_totp_secret: h.totp_secret.as_deref().is_some_and(|s| !s.is_empty()),
             jump_host_id: h.jump_host_id.clone(),
             color_tag: h.color_tag.clone(),
             tags: h.tags.clone(),
@@ -183,6 +207,9 @@ impl From<&HostConfig> for HostPublicView {
             has_proxy_credentials: false,
             startup_command: h.startup_command.clone(),
             term_type: h.term_type.clone(),
+            encoding: h.encoding.clone(),
+            legacy_compat: h.legacy_compat,
+            serial_baud: h.serial_baud,
             auto_tunnels: h.auto_tunnels.clone(),
             created_at: h.created_at,
             last_connected_at: h.last_connected_at,
@@ -190,7 +217,7 @@ impl From<&HostConfig> for HostPublicView {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostInput {
     pub id: Option<String>,
@@ -204,6 +231,8 @@ pub struct HostInput {
     pub private_key_path: Option<String>,
     pub private_key_pem: Option<String>,
     pub passphrase: Option<String>,
+    #[serde(default)]
+    pub totp_secret: Option<String>,
     pub jump_host_id: Option<String>,
     pub color_tag: Option<String>,
     pub tags: Option<Vec<String>>,
@@ -218,6 +247,12 @@ pub struct HostInput {
     #[serde(default)]
     pub term_type: Option<String>,
     #[serde(default)]
+    pub encoding: Option<String>,
+    #[serde(default)]
+    pub legacy_compat: bool,
+    #[serde(default)]
+    pub serial_baud: Option<u32>,
+    #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
 }
 
@@ -226,11 +261,12 @@ impl Drop for HostInput {
         zeroize_opt_string(&mut self.password);
         zeroize_opt_string(&mut self.private_key_pem);
         zeroize_opt_string(&mut self.passphrase);
+        zeroize_opt_string(&mut self.totp_secret);
         zeroize_opt_string(&mut self.proxy_url);
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickConnectRequest {
     pub host: String,
@@ -241,6 +277,8 @@ pub struct QuickConnectRequest {
     pub private_key_path: Option<String>,
     pub private_key_pem: Option<String>,
     pub passphrase: Option<String>,
+    #[serde(default)]
+    pub totp_secret: Option<String>,
     pub jump_host_id: Option<String>,
     pub keepalive_sec: Option<u64>,
     #[serde(default)]
@@ -252,6 +290,12 @@ pub struct QuickConnectRequest {
     #[serde(default)]
     pub term_type: Option<String>,
     #[serde(default)]
+    pub encoding: Option<String>,
+    #[serde(default)]
+    pub legacy_compat: bool,
+    #[serde(default)]
+    pub serial_baud: Option<u32>,
+    #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
 }
 
@@ -260,6 +304,7 @@ impl Drop for QuickConnectRequest {
         zeroize_opt_string(&mut self.password);
         zeroize_opt_string(&mut self.private_key_pem);
         zeroize_opt_string(&mut self.passphrase);
+        zeroize_opt_string(&mut self.totp_secret);
         zeroize_opt_string(&mut self.proxy_url);
     }
 }
@@ -273,15 +318,20 @@ impl QuickConnectRequest {
         let private_key_path = self.private_key_path.take();
         let private_key_pem = self.private_key_pem.take();
         let passphrase = self.passphrase.take();
+        let totp_secret = self.totp_secret.take();
         let jump_host_id = self.jump_host_id.take();
         let protocol = self.protocol.clone();
         let proxy_url = self.proxy_url.take();
         let startup_command = self.startup_command.take();
         let term_type = self.term_type.take();
+        let encoding = self.encoding.take();
+        let legacy_compat = self.legacy_compat;
+        let serial_baud = self.serial_baud;
         let auto_tunnels = std::mem::take(&mut self.auto_tunnels);
         let default_port = match protocol {
             HostProtocol::Telnet => 23,
             HostProtocol::Ssh => 22,
+            HostProtocol::Serial => 0,
         };
         let label = if username.is_empty() {
             host.clone()
@@ -300,6 +350,7 @@ impl QuickConnectRequest {
             private_key_path,
             private_key_pem,
             passphrase,
+            totp_secret,
             jump_host_id,
             color_tag: "#38BDF8".into(),
             tags: vec![],
@@ -309,6 +360,9 @@ impl QuickConnectRequest {
             proxy_url,
             startup_command,
             term_type,
+            encoding,
+            legacy_compat,
+            serial_baud,
             auto_tunnels,
             created_at: 0,
             last_connected_at: None,
@@ -802,6 +856,26 @@ pub struct AppSettings {
     pub privacy_consent_accepted: bool,
     #[serde(default)]
     pub privacy_consent_version: String,
+    #[serde(default)]
+    pub vault_lock_timeout_min: u32,
+    #[serde(default)]
+    pub app_lock_pin_hash: Option<String>,
+    #[serde(default = "default_locale")]
+    pub locale: String,
+    #[serde(default = "default_local_shell")]
+    pub local_shell: String,
+    #[serde(default)]
+    pub auto_record_sessions: bool,
+    #[serde(default = "default_sftp_concurrency")]
+    pub sftp_concurrency: u32,
+    #[serde(default = "default_sftp_chunk_size_kb")]
+    pub sftp_chunk_size_kb: u32,
+    #[serde(default)]
+    pub sftp_speed_limit_kbps: u32,
+    #[serde(default)]
+    pub anonymous_analytics: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -814,6 +888,8 @@ pub struct AppMeta {
     pub portable: bool,
     pub data_dir: String,
     pub logs_dir: String,
+    #[serde(default)]
+    pub vault_protection_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -909,6 +985,18 @@ fn default_telemetry_interval() -> u64 {
 fn default_update_channel() -> String {
     "stable".to_string()
 }
+fn default_locale() -> String {
+    "zh-CN".to_string()
+}
+fn default_local_shell() -> String {
+    "auto".to_string()
+}
+fn default_sftp_concurrency() -> u32 {
+    3
+}
+fn default_sftp_chunk_size_kb() -> u32 {
+    256
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -941,6 +1029,16 @@ impl Default for AppSettings {
             update_channel: default_update_channel(),
             privacy_consent_accepted: false,
             privacy_consent_version: String::new(),
+            vault_lock_timeout_min: 0,
+            app_lock_pin_hash: None,
+            locale: default_locale(),
+            local_shell: default_local_shell(),
+            auto_record_sessions: false,
+            sftp_concurrency: default_sftp_concurrency(),
+            sftp_chunk_size_kb: default_sftp_chunk_size_kb(),
+            sftp_speed_limit_kbps: 0,
+            anonymous_analytics: false,
+            onboarding_completed: false,
         }
     }
 }
@@ -970,6 +1068,25 @@ pub struct HostKeyPromptEvent {
     pub fingerprint: String,
     pub mismatch: bool,
     pub previous_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthPromptItem {
+    pub prompt: String,
+    pub echo: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthPromptEvent {
+    pub prompt_id: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub name: String,
+    pub instructions: String,
+    pub prompts: Vec<AuthPromptItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

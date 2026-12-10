@@ -1217,6 +1217,7 @@ impl McpEngine {
                     .unwrap_or(22);
                 let auth_type = match args.get("auth_type").and_then(|v| v.as_str()) {
                     Some("private_key") => AuthType::PrivateKey,
+                    Some("agent") => AuthType::Agent,
                     _ => {
                         if args.get("private_key_path").and_then(|v| v.as_str()).is_some() {
                             AuthType::PrivateKey
@@ -1241,6 +1242,7 @@ impl McpEngine {
                     startup_command: None,
                     term_type: None,
                     auto_tunnels: Vec::new(),
+                    ..Default::default()
                 };
                 let cfg = req.into_host_config();
                 let res = self.core.connect_config(&cfg, cb).await?;
@@ -1879,6 +1881,7 @@ mod tests {
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -2129,6 +2132,7 @@ mod tests {
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
+                ..Default::default()
             })
             .await
             .unwrap();

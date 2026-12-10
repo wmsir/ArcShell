@@ -61,15 +61,58 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     setAboutOpen,
     cycleUiTheme,
     settings,
+    hosts,
   } = useAppStore();
 
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [licenseBadge, setLicenseBadge] = useState<{ label: string; paid: boolean }>({
+    label: "非商业版",
+    paid: false,
+  });
   const cancelRenameRef = useRef(false);
+  const commercialPromptShownRef = useRef(false);
   const isMac =
     typeof navigator !== "undefined" &&
     /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+
+  useEffect(() => {
+    void bridge
+      .getLicenseStatus()
+      .then((st) => {
+        if (st.state === "active" && st.commercialAllowed) {
+          const tag =
+            st.edition === "enterprise" ? "ENT" : st.edition === "team" ? "TEAM" : "PRO";
+          setLicenseBadge({ label: tag, paid: true });
+        } else {
+          setLicenseBadge({ label: "非商业版", paid: false });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (commercialPromptShownRef.current || licenseBadge.paid || hosts.length <= 20) return;
+    const key = "arcshell_commercial_20hosts_hint_v1";
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, "1");
+    } catch {
+      // ignore
+    }
+    commercialPromptShownRef.current = true;
+    toast.info(
+      `已管理 ${hosts.length} 台服务器：如用于公司/企业或商业项目，请购买商业授权（关于 → 商业授权激活）`,
+      {
+        duration: 8000,
+        action: {
+          label: "了解商业授权",
+          onClick: () => setAboutOpen(true),
+        },
+      }
+    );
+  }, [hosts.length, licenseBadge.paid, setAboutOpen]);
 
   useEffect(() => {
     if (!tabMenu) return;
@@ -140,6 +183,22 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         <span className="text-[12.5px] font-semibold tracking-tight text-[var(--text-primary)]">
           ArcShell
         </span>
+        <button
+          type="button"
+          onClick={() => setAboutOpen(true)}
+          title={
+            licenseBadge.paid
+              ? "已激活商业授权（点击查看授权详情）"
+              : "个人非商业免费版 — 企业或商业用途须购买商业授权（点击激活）"
+          }
+          className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold leading-none border cursor-pointer transition-colors ${
+            licenseBadge.paid
+              ? "bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]"
+              : "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-muted)] hover:border-[var(--sig-amber)]/50 hover:text-[var(--sig-amber)]"
+          }`}
+        >
+          {licenseBadge.label}
+        </button>
       </div>
 
       {/* Quick Connect Command Trigger */}

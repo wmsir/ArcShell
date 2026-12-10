@@ -93,6 +93,14 @@ jobs:
         with:
           command: check licenses
 
+      - name: Advisory Security Audit (cargo-deny advisories & npm audit)
+        if: matrix.run_clippy
+        continue-on-error: true
+        run: |
+          npm audit --omit=dev --audit-level=high || true
+          cargo install --locked cargo-audit >/dev/null 2>&1 || true
+          cargo audit || true
+
   harmonyos-build:
     name: HarmonyOS (arm64 HAP)
     runs-on: ubuntu-latest

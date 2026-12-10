@@ -5,6 +5,7 @@ import { DEFAULT_HIGHLIGHT_RULES } from "../lib/highlightEngine";
 import { disposePaneTerminal } from "../lib/terminalRegistry";
 import type {
   AppSettings,
+  AuthPromptEvent,
   ConfigBundleExportOptions,
   ConfigBundleImportResult,
   CreateTunnelRequest,
@@ -233,6 +234,9 @@ interface AppState {
   chmodState: ChmodState | null;
   hostKeyPrompt: HostKeyPromptEvent | null;
   hostKeyQueue: HostKeyPromptEvent[];
+  authPrompt: AuthPromptEvent | null;
+  authPromptQueue: AuthPromptEvent[];
+  appLocked: boolean;
   mcpApprovalPrompt: McpApprovalPromptEvent | null;
   mcpApprovalQueue: McpApprovalPromptEvent[];
   snippetModalOpen: boolean;
@@ -352,6 +356,9 @@ interface AppState {
   setHostKeyPrompt: (evt: HostKeyPromptEvent | null) => void;
   enqueueHostKeyPrompt: (evt: HostKeyPromptEvent) => void;
   shiftHostKeyPrompt: (promptId?: string) => void;
+  enqueueAuthPrompt: (evt: AuthPromptEvent) => void;
+  shiftAuthPrompt: (promptId?: string) => void;
+  setAppLocked: (locked: boolean) => void;
   enqueueMcpApprovalPrompt: (evt: McpApprovalPromptEvent) => void;
   shiftMcpApprovalPrompt: (promptId?: string) => void;
   openSnippetModal: (snippet?: Snippet | null) => void;
@@ -434,6 +441,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   chmodState: null,
   hostKeyPrompt: null,
   hostKeyQueue: [],
+  authPrompt: null,
+  authPromptQueue: [],
+  appLocked: false,
   mcpApprovalPrompt: null,
   mcpApprovalQueue: [],
   snippetModalOpen: false,
@@ -1946,6 +1956,22 @@ export const useAppStore = create<AppState>((set, get) => ({
         : s.hostKeyQueue.slice(1);
       return { hostKeyQueue: next, hostKeyPrompt: next[0] ?? null };
     }),
+  enqueueAuthPrompt: (evt) =>
+    set((s) => {
+      if (s.authPromptQueue.some((q) => q.promptId === evt.promptId)) {
+        return s;
+      }
+      const next = [...s.authPromptQueue, evt];
+      return { authPromptQueue: next, authPrompt: next[0] ?? null };
+    }),
+  shiftAuthPrompt: (promptId) =>
+    set((s) => {
+      const next = promptId
+        ? s.authPromptQueue.filter((q) => q.promptId !== promptId)
+        : s.authPromptQueue.slice(1);
+      return { authPromptQueue: next, authPrompt: next[0] ?? null };
+    }),
+  setAppLocked: (locked) => set({ appLocked: locked }),
   enqueueMcpApprovalPrompt: (evt) =>
     set((s) => {
       if (s.mcpApprovalQueue.some((q) => q.promptId === evt.promptId)) {

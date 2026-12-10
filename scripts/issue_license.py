@@ -197,6 +197,7 @@ def main() -> int:
     p_sign = sub.add_parser("sign", help="Issue a signed commercial license token")
     p_sign.add_argument("--private-key", type=Path, required=True)
     p_sign.add_argument("--license-id", required=True)
+    p_sign.add_argument("--order-id", default="", help="Optional payment order number for audit/revocation")
     p_sign.add_argument("--edition", choices=["pro", "team", "enterprise"], required=True)
     p_sign.add_argument("--licensee", required=True)
     p_sign.add_argument("--email", default="")
@@ -222,6 +223,7 @@ def main() -> int:
         now = int(time.time())
         payload: dict[str, Any] = {
             "licenseId": args.license_id,
+            "orderId": args.order_id.strip() or None,
             "edition": args.edition,
             "licensee": args.licensee,
             "email": args.email,

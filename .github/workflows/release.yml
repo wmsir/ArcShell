@@ -107,34 +107,30 @@ jobs:
             os: windows-latest
             rust_targets: x86_64-pc-windows-msvc
             build_cmds: |
-              npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
+              npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi -c src-tauri/tauri.sidecar.conf.json
           - label: windows-arm64
             os: windows-latest
             rust_targets: aarch64-pc-windows-msvc
             build_cmds: |
-              npx tauri build --target aarch64-pc-windows-msvc --bundles nsis
-          - label: macos-arm64
+              npx tauri build --target aarch64-pc-windows-msvc --bundles nsis -c src-tauri/tauri.sidecar.conf.json
+          - label: macos-universal
             os: macos-15
-            rust_targets: aarch64-apple-darwin
+            rust_targets: aarch64-apple-darwin x86_64-apple-darwin
             build_cmds: |
-              npx tauri build --target aarch64-apple-darwin
-          - label: macos-x64
-            os: macos-15
-            rust_targets: x86_64-apple-darwin
-            build_cmds: |
-              npx tauri build --target x86_64-apple-darwin
+              npx tauri build --target aarch64-apple-darwin -c src-tauri/tauri.sidecar.conf.json
+              npx tauri build --target x86_64-apple-darwin -c src-tauri/tauri.sidecar.conf.json
           - label: linux-x64
             os: ubuntu-22.04
             rust_targets: x86_64-unknown-linux-gnu
             build_cmds: |
-              npx tauri build --target x86_64-unknown-linux-gnu --bundles deb,rpm
-              npx tauri build --target x86_64-unknown-linux-gnu --bundles appimage || echo "::warning::AppImage bundle failed on linux-x64; deb/rpm artifacts preserved"
+              npx tauri build --target x86_64-unknown-linux-gnu --bundles deb,rpm -c src-tauri/tauri.sidecar.conf.json
+              npx tauri build --target x86_64-unknown-linux-gnu --bundles appimage -c src-tauri/tauri.sidecar.conf.json || echo "::warning::AppImage bundle failed on linux-x64; deb/rpm artifacts preserved"
           - label: linux-arm64
             os: ubuntu-24.04-arm
             rust_targets: aarch64-unknown-linux-gnu
             build_cmds: |
-              npx tauri build --target aarch64-unknown-linux-gnu --bundles deb,rpm
-              npx tauri build --target aarch64-unknown-linux-gnu --bundles appimage || echo "::warning::AppImage bundle failed on linux-arm64; deb/rpm artifacts preserved"
+              npx tauri build --target aarch64-unknown-linux-gnu --bundles deb,rpm -c src-tauri/tauri.sidecar.conf.json
+              npx tauri build --target aarch64-unknown-linux-gnu --bundles appimage -c src-tauri/tauri.sidecar.conf.json || echo "::warning::AppImage bundle failed on linux-arm64; deb/rpm artifacts preserved"
 
     runs-on: ${{ matrix.os }}
     env:
@@ -186,6 +182,23 @@ jobs:
       - name: Install Frontend Dependencies
         run: npm ci
 
+      - name: Build & Stage MCP Sidecar CLI (${{ matrix.label }})
+        shell: bash
+        env:
+          ARCSHELL_LICENSE_PUBKEY_B64: ${{ secrets.ARCSHELL_LICENSE_PUBKEY_B64 }}
+        run: |
+          set -e
+          mkdir -p src-tauri/binaries
+          for t in ${{ matrix.rust_targets }}; do
+            cargo build --release -p arcshell-mcp --target "$t"
+            if [[ "${{ matrix.label }}" == windows-* ]]; then
+              cp -v "target/$t/release/arcshell-mcp.exe" "src-tauri/binaries/arcshell-mcp-${t}.exe"
+            else
+              cp -v "target/$t/release/arcshell-mcp" "src-tauri/binaries/arcshell-mcp-${t}"
+              chmod +x "src-tauri/binaries/arcshell-mcp-${t}"
+            fi
+          done
+
       - name: Build Tauri Bundles (${{ matrix.label }})
         shell: bash
         env:
@@ -215,20 +228,10 @@ jobs:
           ARCSHELL_LICENSE_PUBKEY_B64: ${{ secrets.ARCSHELL_LICENSE_PUBKEY_B64 }}
         run: |
           set -e
-          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi -c src-tauri/tauri.enterprise-offline.conf.json
+          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi -c src-tauri/tauri.enterprise-offline.conf.json -c src-tauri/tauri.sidecar.conf.json
           mkdir -p upload-offline
           find target/x86_64-pc-windows-msvc/release/bundle/nsis -name "*.exe" -exec cp -v {} "upload-offline/ArcShell-${VERSION}-windows-x64-offline-setup.exe" \;
           find target/x86_64-pc-windows-msvc/release/bundle/msi -name "*.msi" -exec cp -v {} "upload-offline/ArcShell-${VERSION}-windows-x64-offline.msi" \;
-
-      - name: Build MCP Stdio CLI (${{ matrix.label }})
-        shell: bash
-        env:
-          ARCSHELL_LICENSE_PUBKEY_B64: ${{ secrets.ARCSHELL_LICENSE_PUBKEY_B64 }}
-        run: |
-          set -e
-          for t in ${{ matrix.rust_targets }}; do
-            cargo build --release -p arcshell-mcp --target "$t"
-          done
 
       - name: Collect Desktop Artifacts
         shell: bash
@@ -250,6 +253,15 @@ jobs:
               cp "target/$t/release/arcshell-mcp" "upload-bundle/arcshell-mcp-${VERSION}-${t}"
             fi
           done
+          if [ "${{ matrix.label }}" = "macos-universal" ] && \
+             [ -f "target/aarch64-apple-darwin/release/arcshell-mcp" ] && \
+             [ -f "target/x86_64-apple-darwin/release/arcshell-mcp" ]; then
+            lipo -create \
+              "target/aarch64-apple-darwin/release/arcshell-mcp" \
+              "target/x86_64-apple-darwin/release/arcshell-mcp" \
+              -output "upload-bundle/arcshell-mcp-${VERSION}-universal-apple-darwin"
+            chmod +x "upload-bundle/arcshell-mcp-${VERSION}-universal-apple-darwin"
+          fi
           if [ -d "upload-offline" ]; then
             cp -v upload-offline/* upload-bundle/
           fi
@@ -435,7 +447,9 @@ jobs:
           if [ -f "final-assets/arcshell-mcp-${VERSION}-windows-x64.exe" ]; then
             MCPB_ARGS+=(--win "final-assets/arcshell-mcp-${VERSION}-windows-x64.exe")
           fi
-          if [ -f "final-assets/arcshell-mcp-${VERSION}-aarch64-apple-darwin" ]; then
+          if [ -f "final-assets/arcshell-mcp-${VERSION}-universal-apple-darwin" ]; then
+            MCPB_ARGS+=(--darwin "final-assets/arcshell-mcp-${VERSION}-universal-apple-darwin")
+          elif [ -f "final-assets/arcshell-mcp-${VERSION}-aarch64-apple-darwin" ]; then
             MCPB_ARGS+=(--darwin "final-assets/arcshell-mcp-${VERSION}-aarch64-apple-darwin")
           elif [ -f "final-assets/arcshell-mcp-${VERSION}-x86_64-apple-darwin" ]; then
             MCPB_ARGS+=(--darwin "final-assets/arcshell-mcp-${VERSION}-x86_64-apple-darwin")
@@ -500,3 +514,16 @@ jobs:
           body_path: release-body.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Optional Publish dsh-arcshell to npm (if NPM_TOKEN configured)
+        if: startsWith(github.ref, 'refs/tags/') && needs.verify.outputs.is_prerelease != 'true'
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NPM_TOKEN secret not configured; skipping npm publish for dsh-arcshell (tarball attached to GitHub Release)."
+            exit 0
+          fi
+          echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
+          (cd plugins/dsh && npm publish --access public)

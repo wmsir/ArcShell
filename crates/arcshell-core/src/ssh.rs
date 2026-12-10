@@ -1,5 +1,6 @@
 use crate::models::{
-    ActiveSessionSummary, AuthType, ConnectResult, ExecResult, HostConfig, HostKeyPromptEvent,
+    ActiveSessionSummary, AuthPromptEvent, AuthPromptItem, AuthType, ConnectResult, ExecResult,
+    HostConfig, HostKeyPromptEvent,
 };
 use crate::storage::StorageManager;
 use anyhow::{anyhow, Context, Result};
@@ -8,10 +9,14 @@ use base64::{
     Engine,
 };
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse, Msg};
-use russh::keys::{decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate};
+use russh::keys::{
+    decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyBase64,
+    PublicKeyOrCertificate,
+};
 use russh::{ChannelMsg, ChannelWriteHalf, Disconnect};
 use russh_sftp::client::SftpSession;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::IpAddr;
@@ -56,7 +61,10 @@ type ConnectHandleFuture<'a> = Pin<
 pub type TerminalDataCallback = Arc<dyn Fn(String, Vec<u8>) + Send + Sync>;
 pub type TerminalCloseCallback = Arc<dyn Fn(String, Option<String>) + Send + Sync>;
 pub type HostKeyPromptCallback = Arc<dyn Fn(HostKeyPromptEvent) + Send + Sync>;
+pub type AuthPromptCallback = Arc<dyn Fn(AuthPromptEvent) + Send + Sync>;
 pub type RemoteForwardHandler = Arc<dyn Fn(russh::Channel<Msg>) + Send + Sync>;
+
+type PendingAuthMap = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Option<Vec<String>>>>>>;
 
 #[derive(Clone)]
 pub struct RemoteForwardTarget {
@@ -282,11 +290,36 @@ impl client::Handler for ClientHandler {
     }
 }
 
+struct AuthPromptCleanupGuard {
+    map: PendingAuthMap,
+    id: String,
+}
+
+impl AuthPromptCleanupGuard {
+    fn disarm(&mut self) {
+        self.id.clear();
+    }
+}
+
+impl Drop for AuthPromptCleanupGuard {
+    fn drop(&mut self) {
+        let id = std::mem::take(&mut self.id);
+        if id.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.map.lock() {
+            guard.remove(&id);
+        }
+    }
+}
+
 pub struct SshManager {
     storage: Arc<StorageManager>,
     sessions: Arc<RwLock<HashMap<String, Arc<SshSessionState>>>>,
     shells: Arc<RwLock<HashMap<String, ShellPaneHandle>>>,
     pending_prompts: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>>,
+    pending_auth_prompts: PendingAuthMap,
+    auth_prompt_cb: Arc<std::sync::Mutex<Option<AuthPromptCallback>>>,
 }
 
 impl SshManager {
@@ -296,6 +329,25 @@ impl SshManager {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             shells: Arc::new(RwLock::new(HashMap::new())),
             pending_prompts: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            pending_auth_prompts: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            auth_prompt_cb: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    pub fn set_auth_prompt_callback(&self, cb: AuthPromptCallback) {
+        if let Ok(mut guard) = self.auth_prompt_cb.lock() {
+            *guard = Some(cb);
+        }
+    }
+
+    pub async fn resolve_auth_prompt(&self, prompt_id: &str, responses: Option<Vec<String>>) {
+        let tx = self
+            .pending_auth_prompts
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(prompt_id));
+        if let Some(tx) = tx {
+            let _ = tx.send(responses);
         }
     }
 
@@ -427,6 +479,7 @@ impl SshManager {
                 keepalive_interval: keepalive,
                 keepalive_max: 4,
                 nodelay: true,
+                preferred: build_preferred(host.legacy_compat),
                 ..Default::default()
             });
 
@@ -499,7 +552,15 @@ impl SshManager {
                 .map_err(|_| anyhow!("SSH handshake timed out to {}:{}", host.host, host.port))??
             };
 
-            if let Err(e) = authenticate_handle(&mut handle, host).await {
+            let auth_cb = self.auth_prompt_cb.lock().ok().and_then(|g| g.clone());
+            if let Err(e) = authenticate_handle(
+                &mut handle,
+                host,
+                auth_cb,
+                self.pending_auth_prompts.clone(),
+            )
+            .await
+            {
                 let _ = handle.disconnect(Disconnect::ByApplication, "Auth failed", "en").await;
                 for jh in kept_jumps {
                     let _ = jh.disconnect(Disconnect::ByApplication, "Auth failed", "en").await;
@@ -1318,13 +1379,93 @@ pub fn expand_tilde_path(raw: &str) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
+fn build_preferred(legacy_compat: bool) -> russh::Preferred {
+    if !legacy_compat {
+        return russh::Preferred::DEFAULT;
+    }
+    let mut pref = russh::Preferred::DEFAULT;
+    let mut kex_list = pref.kex.to_vec();
+    for alg in [
+        russh::kex::DH_G14_SHA1,
+        russh::kex::DH_GEX_SHA1,
+        russh::kex::DH_G1_SHA1,
+    ] {
+        if !kex_list.contains(&alg) {
+            kex_list.push(alg);
+        }
+    }
+    let mut cipher_list = pref.cipher.to_vec();
+    for alg in [
+        russh::cipher::AES_256_CBC,
+        russh::cipher::AES_192_CBC,
+        russh::cipher::AES_128_CBC,
+        russh::cipher::TRIPLE_DES_CBC,
+    ] {
+        if !cipher_list.contains(&alg) {
+            cipher_list.push(alg);
+        }
+    }
+    let mut mac_list = pref.mac.to_vec();
+    for alg in [russh::mac::HMAC_SHA1_ETM, russh::mac::HMAC_SHA1] {
+        if !mac_list.contains(&alg) {
+            mac_list.push(alg);
+        }
+    }
+    pref.kex = Cow::Owned(kex_list);
+    pref.cipher = Cow::Owned(cipher_list);
+    pref.mac = Cow::Owned(mac_list);
+    pref
+}
+
+fn prompt_looks_like_otp(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    [
+        "otp",
+        "totp",
+        "verification code",
+        "authenticator",
+        "2fa",
+        "mfa",
+        "one-time",
+        "one time",
+        "passcode",
+        "dynamic",
+        "token",
+        "duo",
+        "google",
+        "验证码",
+        "动态口令",
+        "动态码",
+        "令牌",
+        "二次验证",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn prompt_looks_like_password(prompt: &str, echo: bool) -> bool {
+    if echo || prompt_looks_like_otp(prompt) {
+        return false;
+    }
+    let lower = prompt.to_ascii_lowercase();
+    ["password", "passphrase", "passwd", "密码", "口令"]
+        .iter()
+        .any(|kw| lower.contains(kw))
+}
+
+enum AuthStepOutcome {
+    Success,
+    PartialSuccess,
+    Failed,
+}
+
 async fn try_default_ssh_keys(
     handle: &mut client::Handle<ClientHandler>,
     username: &str,
     passphrase: Option<&str>,
-) -> bool {
+) -> AuthStepOutcome {
     let Some(home) = dirs::home_dir() else {
-        return false;
+        return AuthStepOutcome::Failed;
     };
     let ssh_dir = home.join(".ssh");
     for candidate in ["id_ed25519", "id_rsa", "id_ecdsa"] {
@@ -1341,117 +1482,505 @@ async fn try_default_ssh_keys(
             None
         };
         let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-        if matches!(
-            handle.authenticate_publickey(username, key_with_hash).await,
-            Ok(AuthResult::Success)
-        ) {
-            return true;
+        match handle.authenticate_publickey(username, key_with_hash).await {
+            Ok(AuthResult::Success) => return AuthStepOutcome::Success,
+            Ok(AuthResult::Failure {
+                partial_success: true,
+                ..
+            }) => return AuthStepOutcome::PartialSuccess,
+            _ => {}
         }
     }
-    false
+    AuthStepOutcome::Failed
+}
+
+#[cfg(any(unix, windows))]
+async fn authenticate_with_agent_client<S>(
+    handle: &mut client::Handle<ClientHandler>,
+    username: &str,
+    agent: &mut russh::keys::agent::client::AgentClient<S>,
+) -> Result<AuthStepOutcome>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
+{
+    let identities = agent
+        .request_identities()
+        .await
+        .map_err(|e| anyhow!("failed listing SSH agent identities: {e}"))?;
+    if identities.is_empty() {
+        return Err(anyhow!(
+            "SSH agent is running but has no loaded keys (run `ssh-add` first)"
+        ));
+    }
+    let rsa_hash = handle
+        .best_supported_rsa_hash()
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    for identity in identities {
+        let res = match identity {
+            russh::keys::agent::AgentIdentity::PublicKey { key, .. } => {
+                let hash_alg = if key.algorithm().is_rsa() {
+                    rsa_hash
+                } else {
+                    None
+                };
+                handle
+                    .authenticate_publickey_with(username, key, hash_alg, agent)
+                    .await
+            }
+            russh::keys::agent::AgentIdentity::Certificate { certificate, .. } => {
+                let hash_alg = if certificate.algorithm().is_rsa() {
+                    rsa_hash
+                } else {
+                    None
+                };
+                handle
+                    .authenticate_certificate_with(username, certificate, hash_alg, agent)
+                    .await
+            }
+        };
+        match res {
+            Ok(AuthResult::Success) => return Ok(AuthStepOutcome::Success),
+            Ok(AuthResult::Failure {
+                partial_success: true,
+                ..
+            }) => return Ok(AuthStepOutcome::PartialSuccess),
+            Ok(AuthResult::Failure { .. }) => continue,
+            Err(e) => {
+                log::warn!("SSH agent key signing attempt failed: {e}");
+                continue;
+            }
+        }
+    }
+    Ok(AuthStepOutcome::Failed)
+}
+
+async fn try_ssh_agent_auth(
+    handle: &mut client::Handle<ClientHandler>,
+    username: &str,
+) -> Result<AuthStepOutcome> {
+    #[cfg(unix)]
+    {
+        let mut agent = russh::keys::agent::client::AgentClient::connect_env()
+            .await
+            .map_err(|e| {
+                anyhow!("failed connecting to SSH agent via SSH_AUTH_SOCK: {e}")
+            })?;
+        return authenticate_with_agent_client(handle, username, &mut agent).await;
+    }
+
+    #[cfg(windows)]
+    {
+        if let Ok(mut agent) = russh::keys::agent::client::AgentClient::connect_named_pipe(
+            r"\\.\pipe\openssh-ssh-agent",
+        )
+        .await
+        {
+            return authenticate_with_agent_client(handle, username, &mut agent).await;
+        }
+        if let Ok(mut pageant) = russh::keys::agent::client::AgentClient::connect_pageant().await {
+            return authenticate_with_agent_client(handle, username, &mut pageant).await;
+        }
+        return Err(anyhow!(
+            "no running Windows OpenSSH Agent (\\\\.\\pipe\\openssh-ssh-agent), 1Password SSH Agent, or Pageant found"
+        ));
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (handle, username);
+        Err(anyhow!("SSH agent authentication is not supported on this platform"))
+    }
+}
+
+async fn run_keyboard_interactive(
+    handle: &mut client::Handle<ClientHandler>,
+    host: &HostConfig,
+    saved_password: Option<&str>,
+    auth_prompt_cb: Option<AuthPromptCallback>,
+    pending_auth_prompts: PendingAuthMap,
+) -> Result<bool> {
+    let mut ki = match handle
+        .authenticate_keyboard_interactive_start(&host.username, None::<String>)
+        .await
+    {
+        Ok(resp) => resp,
+        Err(_) => return Ok(false),
+    };
+
+    let mut password_sent = false;
+    let mut totp_sent = false;
+
+    for _ in 0..8 {
+        match ki {
+            KeyboardInteractiveAuthResponse::Success => return Ok(true),
+            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            KeyboardInteractiveAuthResponse::InfoRequest {
+                name,
+                instructions,
+                prompts,
+            } => {
+                if prompts.is_empty() {
+                    ki = handle
+                        .authenticate_keyboard_interactive_respond(Vec::new())
+                        .await?;
+                    continue;
+                }
+
+                // Only auto-answer a round if EVERY prompt unambiguously matches a saved credential
+                // (never send saved password to OTP/MFA/JumpServer prompts!).
+                let mut auto_answers: Vec<String> = Vec::with_capacity(prompts.len());
+                let mut can_auto_answer = true;
+                let mut used_pw_this_round = false;
+                let mut used_totp_this_round = false;
+
+                for item in &prompts {
+                    if prompt_looks_like_otp(&item.prompt)
+                        && !totp_sent
+                        && !used_totp_this_round
+                    {
+                        let maybe_code = host
+                            .totp_secret
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .and_then(|secret| {
+                                crate::crypto::generate_totp_code(
+                                    secret,
+                                    chrono::Utc::now().timestamp().max(0) as u64,
+                                )
+                                .ok()
+                            });
+                        if let Some(code) = maybe_code {
+                            auto_answers.push(code);
+                            used_totp_this_round = true;
+                            continue;
+                        }
+                    } else if prompt_looks_like_password(&item.prompt, item.echo)
+                        && !password_sent
+                        && !used_pw_this_round
+                    {
+                        let maybe_pw = saved_password.filter(|s| !s.is_empty());
+                        if let Some(pw) = maybe_pw {
+                            auto_answers.push(pw.to_string());
+                            used_pw_this_round = true;
+                            continue;
+                        }
+                    }
+                    can_auto_answer = false;
+                    break;
+                }
+
+                let mut responses = if can_auto_answer {
+                    if used_pw_this_round {
+                        password_sent = true;
+                    }
+                    if used_totp_this_round {
+                        totp_sent = true;
+                    }
+                    auto_answers
+                } else {
+                    for s in &mut auto_answers {
+                        s.zeroize();
+                    }
+                    let Some(cb) = auth_prompt_cb.as_ref() else {
+                        return Err(anyhow!(
+                            "interactive 2FA/OTP authentication required by {}@{} (configure host TOTP secret or connect interactively in ArcShell desktop)",
+                            host.username,
+                            host.host
+                        ));
+                    };
+
+                    let prompt_id = Uuid::new_v4().to_string();
+                    let (tx, rx) = oneshot::channel();
+                    if let Ok(mut map) = pending_auth_prompts.lock() {
+                        map.insert(prompt_id.clone(), tx);
+                    }
+                    let mut guard = AuthPromptCleanupGuard {
+                        map: pending_auth_prompts.clone(),
+                        id: prompt_id.clone(),
+                    };
+
+                    cb(AuthPromptEvent {
+                        prompt_id,
+                        host: host.host.clone(),
+                        port: host.port,
+                        username: host.username.clone(),
+                        name,
+                        instructions,
+                        prompts: prompts
+                            .iter()
+                            .map(|p| AuthPromptItem {
+                                prompt: p.prompt.clone(),
+                                echo: p.echo,
+                            })
+                            .collect(),
+                    });
+
+                    let answer = tokio::time::timeout(Duration::from_secs(120), rx)
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .flatten();
+                    guard.disarm();
+
+                    match answer {
+                        Some(vals) => vals,
+                        None => {
+                            return Err(anyhow!(
+                                "interactive authentication cancelled or timed out for {}@{}",
+                                host.username,
+                                host.host
+                            ));
+                        }
+                    }
+                };
+
+                let next = handle
+                    .authenticate_keyboard_interactive_respond(responses.clone())
+                    .await;
+                for s in &mut responses {
+                    s.zeroize();
+                }
+                ki = next?;
+            }
+        }
+    }
+    Ok(false)
 }
 
 async fn authenticate_handle(
     handle: &mut client::Handle<ClientHandler>,
     host: &HostConfig,
+    auth_prompt_cb: Option<AuthPromptCallback>,
+    pending_auth_prompts: PendingAuthMap,
 ) -> Result<()> {
     match host.auth_type {
         AuthType::Password => {
             let mut pw = host.password.clone().unwrap_or_default();
-            if pw.is_empty() && try_default_ssh_keys(handle, &host.username, None).await {
-                pw.zeroize();
-                return Ok(());
-            }
-            let res = handle.authenticate_password(&host.username, &pw).await?;
-            if res.success() {
-                pw.zeroize();
-                return Ok(());
-            }
-            // Fallback to keyboard-interactive for servers disabling plain password
-            if let Ok(mut ki) = handle
-                .authenticate_keyboard_interactive_start(&host.username, None::<String>)
-                .await
-            {
-                for _ in 0..4 {
-                    match ki {
-                        KeyboardInteractiveAuthResponse::Success => {
-                            pw.zeroize();
+            if pw.is_empty() {
+                match try_default_ssh_keys(handle, &host.username, None).await {
+                    AuthStepOutcome::Success => {
+                        pw.zeroize();
+                        return Ok(());
+                    }
+                    AuthStepOutcome::PartialSuccess => {
+                        let ok = run_keyboard_interactive(
+                            handle,
+                            host,
+                            None,
+                            auth_prompt_cb,
+                            pending_auth_prompts,
+                        )
+                        .await?;
+                        pw.zeroize();
+                        if ok {
                             return Ok(());
                         }
-                        KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                            let responses: Vec<String> =
-                                prompts.iter().map(|_| pw.clone()).collect();
-                            ki = handle
-                                .authenticate_keyboard_interactive_respond(responses)
-                                .await?;
-                        }
-                        KeyboardInteractiveAuthResponse::Failure { .. } => break,
+                        return Err(anyhow!(
+                            "multi-factor authentication failed for {}@{}",
+                            host.username,
+                            host.host
+                        ));
                     }
+                    AuthStepOutcome::Failed => {}
                 }
             }
+            if !pw.is_empty() {
+                match handle.authenticate_password(&host.username, &pw).await? {
+                    AuthResult::Success => {
+                        pw.zeroize();
+                        return Ok(());
+                    }
+                    AuthResult::Failure {
+                        partial_success: true,
+                        ..
+                    } => {
+                        // Password accepted, server demands second factor (OTP/MFA).
+                        // Never resend the password into the 2FA prompt.
+                        let ok = run_keyboard_interactive(
+                            handle,
+                            host,
+                            None,
+                            auth_prompt_cb,
+                            pending_auth_prompts,
+                        )
+                        .await?;
+                        pw.zeroize();
+                        if ok {
+                            return Ok(());
+                        }
+                        return Err(anyhow!(
+                            "2FA/OTP verification failed for {}@{}",
+                            host.username,
+                            host.host
+                        ));
+                    }
+                    AuthResult::Failure { .. } => {}
+                }
+            }
+
+            // Fallback to keyboard-interactive (PAM, JumpServer, 2FA/OTP)
+            let saved_pw = if pw.is_empty() {
+                None
+            } else {
+                Some(pw.as_str())
+            };
+            let ki_res = run_keyboard_interactive(
+                handle,
+                host,
+                saved_pw,
+                auth_prompt_cb,
+                pending_auth_prompts,
+            )
+            .await;
             pw.zeroize();
-            Err(anyhow!(
-                "authentication failed for {}@{}",
-                host.username,
-                host.host
-            ))
+            match ki_res {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(anyhow!(
+                    "authentication failed for {}@{}",
+                    host.username,
+                    host.host
+                )),
+                Err(e) => Err(e),
+            }
         }
         AuthType::PrivateKey => {
             let pass = host
                 .passphrase
                 .as_deref()
                 .filter(|s| !s.is_empty());
-            if let Some(pem) = host.private_key_pem.as_deref().filter(|s| !s.trim().is_empty()) {
-                let key = decode_secret_key(pem, pass).context("failed decoding private key PEM")?;
+            let step = if let Some(pem) = host
+                .private_key_pem
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                let key =
+                    decode_secret_key(pem, pass).context("failed decoding private key PEM")?;
                 let hash_alg = if key.algorithm().is_rsa() {
-                    handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+                    handle
+                        .best_supported_rsa_hash()
+                        .await
+                        .ok()
+                        .flatten()
+                        .flatten()
                 } else {
                     None
                 };
                 let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-                let res = handle
+                match handle
                     .authenticate_publickey(&host.username, key_with_hash)
-                    .await?;
-                return match res {
-                    AuthResult::Success => Ok(()),
-                    AuthResult::Failure { .. } => Err(anyhow!(
-                        "public key authentication rejected for {}@{}",
-                        host.username,
-                        host.host
-                    )),
-                };
-            }
-
-            if let Some(path) = host.private_key_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                    .await?
+                {
+                    AuthResult::Success => AuthStepOutcome::Success,
+                    AuthResult::Failure {
+                        partial_success: true,
+                        ..
+                    } => AuthStepOutcome::PartialSuccess,
+                    AuthResult::Failure { .. } => AuthStepOutcome::Failed,
+                }
+            } else if let Some(path) = host
+                .private_key_path
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 let resolved = expand_tilde_path(path);
-                let key = load_secret_key(&resolved, pass)
-                    .with_context(|| format!("failed loading private key file {}", resolved.display()))?;
+                let key = load_secret_key(&resolved, pass).with_context(|| {
+                    format!("failed loading private key file {}", resolved.display())
+                })?;
                 let hash_alg = if key.algorithm().is_rsa() {
-                    handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+                    handle
+                        .best_supported_rsa_hash()
+                        .await
+                        .ok()
+                        .flatten()
+                        .flatten()
                 } else {
                     None
                 };
                 let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-                let res = handle
+                match handle
                     .authenticate_publickey(&host.username, key_with_hash)
-                    .await?;
-                return match res {
-                    AuthResult::Success => Ok(()),
-                    AuthResult::Failure { .. } => Err(anyhow!(
-                        "public key authentication rejected for {}@{}",
-                        host.username,
-                        host.host
-                    )),
-                };
-            }
+                    .await?
+                {
+                    AuthResult::Success => AuthStepOutcome::Success,
+                    AuthResult::Failure {
+                        partial_success: true,
+                        ..
+                    } => AuthStepOutcome::PartialSuccess,
+                    AuthResult::Failure { .. } => AuthStepOutcome::Failed,
+                }
+            } else {
+                match try_default_ssh_keys(handle, &host.username, pass).await {
+                    AuthStepOutcome::Success => AuthStepOutcome::Success,
+                    AuthStepOutcome::PartialSuccess => AuthStepOutcome::PartialSuccess,
+                    AuthStepOutcome::Failed => {
+                        return Err(anyhow!(
+                            "private key path, PEM, or readable ~/.ssh default key is required"
+                        ));
+                    }
+                }
+            };
 
-            if try_default_ssh_keys(handle, &host.username, pass).await {
-                return Ok(());
+            match step {
+                AuthStepOutcome::Success => Ok(()),
+                AuthStepOutcome::PartialSuccess => {
+                    // Key accepted; continue into 2FA / OTP keyboard-interactive round.
+                    if run_keyboard_interactive(
+                        handle,
+                        host,
+                        host.password.as_deref(),
+                        auth_prompt_cb,
+                        pending_auth_prompts,
+                    )
+                    .await?
+                    {
+                        Ok(())
+                    } else {
+                        Err(anyhow!(
+                            "public key accepted, but 2FA/OTP verification failed for {}@{}",
+                            host.username,
+                            host.host
+                        ))
+                    }
+                }
+                AuthStepOutcome::Failed => Err(anyhow!(
+                    "public key authentication rejected for {}@{}",
+                    host.username,
+                    host.host
+                )),
             }
-
-            Err(anyhow!(
-                "private key path, PEM, or readable ~/.ssh default key is required"
-            ))
+        }
+        AuthType::Agent => {
+            match try_ssh_agent_auth(handle, &host.username).await? {
+                AuthStepOutcome::Success => Ok(()),
+                AuthStepOutcome::PartialSuccess => {
+                    if run_keyboard_interactive(
+                        handle,
+                        host,
+                        host.password.as_deref(),
+                        auth_prompt_cb,
+                        pending_auth_prompts,
+                    )
+                    .await?
+                    {
+                        Ok(())
+                    } else {
+                        Err(anyhow!(
+                            "SSH agent key accepted, but 2FA/OTP verification failed for {}@{}",
+                            host.username,
+                            host.host
+                        ))
+                    }
+                }
+                AuthStepOutcome::Failed => Err(anyhow!(
+                    "SSH agent authentication rejected for {}@{}",
+                    host.username,
+                    host.host
+                )),
+            }
         }
     }
 }
@@ -1590,5 +2119,21 @@ mod tests {
             rendered,
             "docker ps --format '{{.Names}}' && journalctl -u nginx -n 150"
         );
+    }
+
+    #[test]
+    fn distinguishes_otp_and_password_prompts_and_legacy_preferred() {
+        assert!(prompt_looks_like_otp("Verification code: "));
+        assert!(prompt_looks_like_otp("请输入动态口令 (OTP):"));
+        assert!(!prompt_looks_like_password("请输入动态口令 (OTP):", false));
+        assert!(prompt_looks_like_password("Password: ", false));
+        assert!(!prompt_looks_like_password("Password: ", true));
+
+        let modern = build_preferred(false);
+        assert!(!modern.kex.contains(&russh::kex::DH_G14_SHA1));
+        let legacy = build_preferred(true);
+        assert!(legacy.kex.contains(&russh::kex::DH_G14_SHA1));
+        assert!(legacy.cipher.contains(&russh::cipher::AES_128_CBC));
+        assert!(legacy.mac.contains(&russh::mac::HMAC_SHA1));
     }
 }
