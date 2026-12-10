@@ -18,6 +18,9 @@
       },
       {
         "name": "ohos.permission.GET_NETWORK_INFO"
+      },
+      {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
       }
     ],
     "abilities": [
@@ -33,6 +36,9 @@
           "fullscreen",
           "split",
           "floating"
+        ],
+        "backgroundModes": [
+          "dataTransfer"
         ],
         "exported": true,
         "skills": [

@@ -3,7 +3,7 @@
 
 @theme {
   --font-sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "Fira Code", "Sarasa Mono SC", "Noto Sans Mono CJK SC", "Microsoft YaHei Mono", Consolas, monospace;
 }
 
 :root,

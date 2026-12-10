@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ArcShell — 现代跨平台 SSH / 串口运维工作台 & AI 安全 MCP 网关</title>
+    <meta
+      name="description"
+      content="ArcShell 是面向国内运维、网工与 AI 开发者的现代全端终端工作台：支持 SSH/Telnet/串口、GBK/GB18030、ZMODEM、双栏 SFTP 断点续传、Asciicast 审计回放、系统钥匙串密库，以及 17 工具安全可控 AI MCP 插件。"
+    />
+    <style>
+      :root {
+        --bg: #070b14;
+        --surface: #0f1626;
+        --surface-2: #162038;
+        --border: rgba(148, 163, 184, 0.16);
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --emerald: #10b981;
+        --amber: #f59e0b;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: radial-gradient(circle at 20% 0%, rgba(56, 189, 248, 0.14), transparent 45%),
+          radial-gradient(circle at 80% 10%, rgba(16, 185, 129, 0.1), transparent 40%), var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .wrap {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 0 20px;
+      }
+      nav {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        backdrop-filter: blur(12px);
+        background: rgba(7, 11, 20, 0.8);
+        border-bottom: 1px solid var(--border);
+      }
+      .nav-in {
+        height: 62px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .brand {
+        font-weight: 700;
+        font-size: 18px;
+        letter-spacing: -0.02em;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .brand-dot {
+        width: 11px;
+        height: 11px;
+        border-radius: 3px;
+        background: linear-gradient(135deg, var(--accent), var(--emerald));
+      }
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .nav-links a:hover {
+        color: var(--text);
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 42px;
+        padding: 0 20px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: all 0.18s ease;
+      }
+      .btn-primary {
+        background: var(--accent);
+        color: #031524;
+      }
+      .btn-primary:hover {
+        filter: brightness(1.08);
+      }
+      .btn-ghost {
+        background: var(--surface);
+        border-color: var(--border);
+        color: var(--text);
+      }
+      .btn-ghost:hover {
+        border-color: var(--accent);
+      }
+      .hero {
+        padding: 76px 0 56px;
+        text-align: center;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 14px;
+        border-radius: 999px;
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        color: var(--accent);
+        font-size: 12.5px;
+        margin-bottom: 20px;
+      }
+      h1 {
+        font-size: clamp(32px, 5vw, 52px);
+        line-height: 1.15;
+        letter-spacing: -0.03em;
+        margin-bottom: 18px;
+      }
+      .hero p {
+        max-width: 720px;
+        margin: 0 auto 28px;
+        color: var(--muted);
+        font-size: 16.5px;
+      }
+      .hero-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 12px;
+      }
+      .platforms {
+        margin-top: 26px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      section {
+        padding: 56px 0;
+      }
+      .sec-title {
+        font-size: 28px;
+        margin-bottom: 10px;
+        text-align: center;
+      }
+      .sec-sub {
+        color: var(--muted);
+        text-align: center;
+        margin-bottom: 36px;
+        font-size: 15px;
+      }
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 18px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 22px;
+      }
+      .card h3 {
+        font-size: 16.5px;
+        margin-bottom: 8px;
+      }
+      .card p {
+        color: var(--muted);
+        font-size: 13.8px;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: rgba(16, 185, 129, 0.14);
+        color: var(--emerald);
+        margin-bottom: 10px;
+      }
+      .pricing-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 18px;
+      }
+      .price-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .price-card.featured {
+        border-color: var(--accent);
+        background: linear-gradient(180deg, rgba(56, 189, 248, 0.08), var(--surface));
+      }
+      .price {
+        font-size: 32px;
+        font-weight: 800;
+        margin: 12px 0;
+      }
+      .price small {
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--muted);
+      }
+      .price-card ul {
+        list-style: none;
+        margin: 16px 0 22px;
+        font-size: 13.5px;
+        color: var(--muted);
+      }
+      .price-card li {
+        padding: 4px 0;
+      }
+      .price-card li::before {
+        content: "✓ ";
+        color: var(--emerald);
+        font-weight: 700;
+      }
+      pre {
+        background: #04070d;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 18px;
+        overflow-x: auto;
+        font-size: 13px;
+        color: #cbd5e1;
+      }
+      footer {
+        border-top: 1px solid var(--border);
+        padding: 36px 0;
+        color: var(--muted);
+        font-size: 13px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <div class="wrap nav-in">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>ArcShell</span>
+        </div>
+        <div class="nav-links">
+          <a href="#features">核心特性</a>
+          <a href="#mcp">AI / MCP 插件</a>
+          <a href="#pricing">授权与定价</a>
+          <a href="https://github.com/wmsir/ArcShell/releases" target="_blank" rel="noreferrer">下载</a>
+        </div>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="wrap">
+        <div class="pill">v0.5.0 · Windows / macOS / Linux / HarmonyOS NEXT 全端原生</div>
+        <h1>为现代运维与 AI 时代打造的<br />安全跨平台终端工作台</h1>
+        <p>
+          集 SSH / Telnet / 串口 Console、GBK/GB18030 编码、ZMODEM、双栏 SFTP 断点续传、Asciicast v2 录像回放、系统钥匙串密库与
+          17 工具安全可控 AI MCP 内核于一体。个人非商业免费，商业与团队使用提供清晰离线授权。
+        </p>
+        <div class="hero-actions">
+          <a
+            class="btn btn-primary"
+            href="https://github.com/wmsir/ArcShell/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+          >
+            立即下载多端安装包
+          </a>
+          <a class="btn btn-ghost" href="./demo/index.html">
+            在线试用（免安装浏览器沙箱）
+          </a>
+          <a
+            class="btn btn-ghost"
+            href="https://github.com/wmsir/ArcShell"
+            target="_blank"
+            rel="noreferrer"
+          >
+            查看 GitHub 源码
+          </a>
+        </div>
+        <div class="platforms">
+          支持 Windows (x64 / ARM64) · macOS (Apple Silicon / Intel) · Linux (x64 / ARM64) · HarmonyOS NEXT (ARM64)
+        </div>
+      </div>
+    </header>
+
+    <section id="features">
+      <div class="wrap">
+        <h2 class="sec-title">为什么运维与网工团队选择 ArcShell</h2>
+        <p class="sec-sub">直击国内生产环境、网络设备调试与 AI 安全操作服务器的核心痛点</p>
+        <div class="grid-3">
+          <div class="card">
+            <span class="tag">ENTERPRISE SECURITY</span>
+            <h3>系统钥匙串密库 + Argon2id + 2FA/TOTP</h3>
+            <p>
+              主密钥受 Windows DPAPI / macOS Keychain / Linux Secret Service 保护；备份采用 Argon2id (pwenc:v2)；完整支持 JumpServer / PAM 交互式 2FA、TOTP 自动填充、SSH Agent 与闲置 PIN 锁屏。
+            </p>
+          </div>
+          <div class="card">
+            <span class="tag">DOMESTIC OPS PACK</span>
+            <h3>GBK / GB18030 · 串口 Console · ZMODEM</h3>
+            <p>
+              内置 UTF-8 / GBK / GB18030 / Big5 终端双向实时编码切换、老旧交换机 SHA-1/CBC 兼容模式、COM/ttyUSB 串口直连、经典 rz/sz ZMODEM 传输与 Windows PowerShell/CMD/WSL/Git Bash 本地终端。
+            </p>
+          </div>
+          <div class="card">
+            <span class="tag">SFTP PRO + AUDIT REPLAY</span>
+            <h3>双栏 SFTP 断点续传 + Asciicast v2 回放</h3>
+            <p>
+              支持独立双栏传输窗口、.part 断点续传、并发/分块/带宽限速调节，以及自动脱敏落盘的 Asciicast v2 (.cast) 会话录像与内置倍速进度条回放器。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="mcp">
+      <div class="wrap">
+        <h2 class="sec-title">让 AI 安全操作你的服务器（17 个 MCP 工具）</h2>
+        <p class="sec-sub">
+          凭据永不暴露给大模型 · 危险命令强审批 · 自动修改前快照与一键 sftp_rollback · SHA-256 防篡改审计链
+        </p>
+        <pre><code># 1. DeepSeek Harness (DSH) 插件一键安装
+npm install -g dsh-arcshell
+
+# 2. Claude Code / WorkBuddy / Cursor / Trae / 通义灵码
+# 安装 ArcShell 桌面端（自动内置 arcshell-mcp sidecar），在 设置 → AI / MCP 一键复制配置或安装插件包
+
+# 3. 17 工具单一事实源：包含一键只读 diagnose_host 健康诊断 + sftp_rollback 配置回滚</code></pre>
+      </div>
+    </section>
+
+    <section id="pricing">
+      <div class="wrap">
+        <h2 class="sec-title">透明的开源协议与商业授权</h2>
+        <p class="sec-sub">源码采用 PolyForm Noncommercial 1.0.0：个人学习与非商业使用永久免费，企业内部或商业用途请购买离线 Ed25519 商业授权</p>
+        <div class="pricing-grid">
+          <div class="price-card">
+            <div>
+              <h3>个人非商业版</h3>
+              <div class="price">¥0 <small>/ 永久免费</small></div>
+              <ul>
+                <li>全端桌面 + 鸿蒙完整终端与 SFTP</li>
+                <li>系统钥匙串加密 + 2FA/TOTP + 串口</li>
+                <li>本机 17 工具 MCP + 桌面审批弹窗</li>
+                <li>仅限个人学习与非商业用途</li>
+              </ul>
+            </div>
+            <a class="btn btn-ghost" href="https://github.com/wmsir/ArcShell/releases/latest">免费下载</a>
+          </div>
+
+          <div class="price-card featured">
+            <div>
+              <h3>Pro 个人商用版</h3>
+              <div class="price">¥249 <small>/ 年（首年早鸟）</small></div>
+              <ul>
+                <li>合法用于公司内部与商业项目</li>
+                <li>离线 Ed25519 商业授权文件（支持内网）</li>
+                <li>MCP 策略规则、输出脱敏与审计永久保存</li>
+                <li>优先工单支持与版本更新保障</li>
+              </ul>
+            </div>
+            <a class="btn btn-primary" href="mailto:admin@fwpt.cn?subject=ArcShell%20Pro%20商业授权咨询">购买 Pro 授权</a>
+          </div>
+
+          <div class="price-card">
+            <div>
+              <h3>Team 团队版</h3>
+              <div class="price">¥59 <small>/ 人 / 月</small></div>
+              <ul>
+                <li>5–50 人席位管理与对公发票/合同</li>
+                <li>统一安全策略、MCP 审批与集中审计导出</li>
+                <li>支持企业微信/钉钉/飞书工作流集成规划</li>
+                <li>专属运维技术响应支持</li>
+              </ul>
+            </div>
+            <a class="btn btn-ghost" href="mailto:admin@fwpt.cn?subject=ArcShell%20Team%20团队授权咨询">联系团队采购</a>
+          </div>
+
+          <div class="price-card">
+            <div>
+              <h3>Enterprise 企业私有化</h3>
+              <div class="price">定制 <small>/ 年付</small></div>
+              <ul>
+                <li>私有化 AI 运维 MCP 网关与 OAuth/SSO</li>
+                <li>信创 Linux（UOS/麒麟/ARM64）专项适配</li>
+                <li>合规审计白皮书、软著资质与 SLA 保障</li>
+                <li>源码级二次开发与商业再分发许可</li>
+              </ul>
+            </div>
+            <a class="btn btn-ghost" href="mailto:admin@fwpt.cn?subject=ArcShell%20企业私有化咨询">预约商务演示</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div class="wrap">
+        <p>© 2026 ArcShell Contributors · 商业授权与企业采购联系：admin@fwpt.cn · <a href="https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md">商业授权协议</a> · <a href="https://github.com/wmsir/ArcShell/blob/main/EULA.md">最终用户许可协议 (EULA)</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

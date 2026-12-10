@@ -1,4 +1,4 @@
-use crate::mcp_policy::redact_secrets;
+use crate::mcp_policy::redact_mcp_output_text;
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -132,7 +132,7 @@ impl SessionRecorderManager {
         }
         let elapsed = (rec.started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
         let text = String::from_utf8_lossy(raw_bytes);
-        let (redacted, _) = redact_secrets(&text);
+        let redacted = redact_mcp_output_text(&text);
         let line = format!("{}\n", json!([elapsed, "o", redacted]));
         if rec.writer.write_all(line.as_bytes()).is_ok() {
             let _ = rec.writer.flush();

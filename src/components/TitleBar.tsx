@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
 
 interface TitleBarProps {
@@ -67,6 +68,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const { t } = useI18n();
   const [licenseBadge, setLicenseBadge] = useState<{ label: string; paid: boolean }>({
     label: "非商业版",
     paid: false,
@@ -124,10 +126,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const menuTab = tabMenu ? tabs.find((t) => t.id === tabMenu.tabId) : undefined;
   const menuTabIndex = tabMenu ? tabs.findIndex((t) => t.id === tabMenu.tabId) : -1;
 
+  const isMacDesktop = isMac && isTauriRuntime();
+
   return (
     <header
       data-tauri-drag-region
-      className="h-[38px] shrink-0 flex items-center bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)] select-none"
+      className={`h-[38px] shrink-0 flex items-center bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)] select-none ${
+        isMacDesktop ? "pl-[76px]" : ""
+      }`}
     >
       {/* Compact viewport sidebar drawer toggle */}
       {compactLayout && onToggleDrawer && (
@@ -361,7 +367,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           type="button"
           onClick={() => setShortcutsOpen(true)}
           className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-          title={`快捷键一览 (${isMac ? "⌘/" : "Ctrl+/"})`}
+          title={`${t("nav.shortcuts")} (${isMac ? "⌘/" : "Ctrl+/"})`}
         >
           <Keyboard className="w-3.5 h-3.5" />
         </button>
@@ -369,7 +375,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           type="button"
           onClick={() => void cycleUiTheme()}
           className="h-full px-2.5 flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-          title={`切换界面主题 (当前: ${settings.theme})`}
+          title={`Theme (${settings.theme})`}
         >
           <SunMoon className="w-3.5 h-3.5" />
         </button>
@@ -377,7 +383,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           type="button"
           onClick={() => setAboutOpen(true)}
           className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-          title="关于 ArcShell · 检查更新与诊断包"
+          title={t("nav.about")}
         >
           <Info className="w-3.5 h-3.5" />
         </button>
@@ -385,13 +391,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           type="button"
           onClick={() => setSettingsOpen(true)}
           className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-          title="全局设置"
+          title={t("nav.settings")}
         >
           <Settings className="w-3.5 h-3.5" />
         </button>
 
-        {/* Native window chrome controls (Tauri desktop only; HarmonyOS uses system window buttons) */}
-        {isTauriRuntime() && (
+        {/* Native window chrome controls (Windows/Linux Tauri only; macOS uses native overlay traffic lights, HarmonyOS uses system chrome) */}
+        {isTauriRuntime() && !isMac && (
           <div
             data-testid="tauri-window-controls"
             className="flex items-center h-full border-l border-[var(--border-hairline)]"

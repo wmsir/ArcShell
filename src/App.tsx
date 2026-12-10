@@ -77,6 +77,9 @@ const SessionReplayModal = lazy(() =>
 const PrivacyConsentModal = lazy(() =>
   import("./components/PrivacyConsentModal").then((m) => ({ default: m.PrivacyConsentModal }))
 );
+const OnboardingModal = lazy(() =>
+  import("./components/OnboardingModal").then((m) => ({ default: m.OnboardingModal }))
+);
 
 export const App: React.FC = () => {
   const {
@@ -936,6 +939,7 @@ export const App: React.FC = () => {
         {mcpApprovalPrompt && <McpApprovalModal />}
         {appLocked && <LockScreenModal />}
         <PrivacyConsentModal />
+        <OnboardingModal />
       </Suspense>
       <Toaster
         position="bottom-right"

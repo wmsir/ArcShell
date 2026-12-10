@@ -338,6 +338,36 @@ export const SettingsModal: React.FC = () => {
         <div className="p-4 space-y-4 flex-1 overflow-y-auto">
           {activeTab === "general" && (
             <>
+              {/* Interface Language & Opt-In Anonymous Analytics */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)]">
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    界面语言 (Interface Language)
+                  </label>
+                  <select
+                    value={settings.locale || "zh-CN"}
+                    onChange={(e) => void updateSettings({ locale: e.target.value })}
+                    className="w-full h-8 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                  >
+                    <option value="zh-CN">简体中文 (zh-CN)</option>
+                    <option value="en-US">English (en-US)</option>
+                  </select>
+                </div>
+                <label className="flex items-start gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer pt-4 sm:pt-0">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.anonymousAnalytics)}
+                    onChange={(e) =>
+                      void updateSettings({ anonymousAnalytics: e.target.checked })
+                    }
+                    className="accent-[var(--accent)] mt-0.5"
+                  />
+                  <span>
+                    匿名使用统计（默认关闭；同意后仅记录脱敏功能频次，绝不采集主机、命令或凭据）
+                  </span>
+                </label>
+              </div>
+
               <div>
                 <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1.5">
                   工作台界面主题

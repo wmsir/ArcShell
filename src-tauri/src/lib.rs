@@ -1199,15 +1199,22 @@ async fn open_sftp_window(
         None => "index.html?mode=sftp".to_string(),
     };
 
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url_str.into()))
+    let sftp_win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url_str.into()))
         .title("ArcShell SFTP 双栏文件传输")
         .inner_size(1200.0, 760.0)
         .min_inner_size(840.0, 560.0)
-        .decorations(false)
+        .decorations(cfg!(target_os = "macos"))
         .resizable(true)
         .center()
         .build()
         .map_err(|e| format!("failed creating SFTP window: {e}"))?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = sftp_win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = sftp_win;
 
     Ok(label)
 }
@@ -1391,6 +1398,11 @@ pub fn run() {
                 local_shell,
                 mcp,
             });
+            #[cfg(target_os = "macos")]
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.set_decorations(true);
+                let _ = main_win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -297,12 +297,6 @@ impl McpEngine {
         }
         let response = match method {
             "initialize" => {
-                let has_elicitation = params
-                    .get("capabilities")
-                    .and_then(|c| c.get("elicitation"))
-                    .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
-                self.client_supports_elicitation
-                    .store(has_elicitation, std::sync::atomic::Ordering::Relaxed);
                 let negotiated = Self::negotiate_protocol_version(
                     params.get("protocolVersion").and_then(|v| v.as_str()),
                 );

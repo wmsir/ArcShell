@@ -1,4 +1,5 @@
-import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, UIAbility, Want, wantAgent } from '@kit.AbilityKit';
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { window } from '@kit.ArkUI';
 import {
   applyWindowTheme,
@@ -7,6 +8,8 @@ import {
 } from '../common/OhosHostState';
 
 export default class EntryAbility extends UIAbility {
+  private bgKeepaliveRunning: boolean = false;
+
   onCreate(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     ensureNativeInitialized(this.context);
   }
@@ -26,5 +29,57 @@ export default class EntryAbility extends UIAbility {
         // Ignore on devices where window customization is restricted
       }
     });
+  }
+
+  onBackground(): void {
+    void this.startSshBackgroundKeepalive();
+  }
+
+  onForeground(): void {
+    void this.stopSshBackgroundKeepalive();
+  }
+
+  onDestroy(): void {
+    void this.stopSshBackgroundKeepalive();
+  }
+
+  private async startSshBackgroundKeepalive(): Promise<void> {
+    if (this.bgKeepaliveRunning) {
+      return;
+    }
+    try {
+      const info: wantAgent.WantAgentInfo = {
+        wants: [
+          {
+            bundleName: this.context.abilityInfo.bundleName,
+            abilityName: this.context.abilityInfo.name
+          }
+        ],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: 0,
+        wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      };
+      const agent = await wantAgent.getWantAgent(info);
+      await backgroundTaskManager.startBackgroundRunning(
+        this.context,
+        backgroundTaskManager.BackgroundMode.DATA_TRANSFER,
+        agent
+      );
+      this.bgKeepaliveRunning = true;
+    } catch {
+      // Gracefully ignore on emulators or devices without background permission granted
+    }
+  }
+
+  private async stopSshBackgroundKeepalive(): Promise<void> {
+    if (!this.bgKeepaliveRunning) {
+      return;
+    }
+    this.bgKeepaliveRunning = false;
+    try {
+      await backgroundTaskManager.stopBackgroundRunning(this.context);
+    } catch {
+      // Ignore if already stopped by system
+    }
   }
 }

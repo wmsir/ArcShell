@@ -462,6 +462,11 @@ jobs:
           fi
 
           cp LICENSE EULA.md COMMERCIAL-LICENSE.md THIRD-PARTY-NOTICES.md final-assets/
+          python3 scripts/generate_update_manifest.py \
+            --version "${VERSION}" \
+            --assets-dir final-assets \
+            --output final-assets/latest.json \
+            --channel "$([ "${IS_PRE}" = "true" ] && echo beta || echo stable)"
           cd final-assets
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
