@@ -1242,7 +1242,10 @@ impl McpEngine {
                     startup_command: None,
                     term_type: None,
                     auto_tunnels: Vec::new(),
-                    ..Default::default()
+                    totp_secret: None,
+                    encoding: None,
+                    legacy_compat: false,
+                    serial_baud: None,
                 };
                 let cfg = req.into_host_config();
                 let res = self.core.connect_config(&cfg, cb).await?;
@@ -1881,7 +1884,10 @@ mod tests {
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2132,7 +2138,10 @@ mod tests {
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();

@@ -1399,7 +1399,6 @@ fn build_preferred(legacy_compat: bool) -> russh::Preferred {
         russh::cipher::AES_256_CBC,
         russh::cipher::AES_192_CBC,
         russh::cipher::AES_128_CBC,
-        russh::cipher::TRIPLE_DES_CBC,
     ] {
         if !cipher_list.contains(&alg) {
             cipher_list.push(alg);

@@ -1,11 +1,20 @@
 use anyhow::{anyhow, Result};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalShellOption {
+    pub id: String,
+    pub label: String,
+    pub available: bool,
+}
 
 pub type LocalDataCallback = Arc<dyn Fn(String, Vec<u8>) + Send + Sync>;
 pub type LocalCloseCallback = Arc<dyn Fn(String, Option<String>) + Send + Sync>;
@@ -39,15 +48,169 @@ impl Default for LocalShellManager {
 }
 
 #[cfg(target_os = "windows")]
-fn resolve_windows_shell() -> &'static str {
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            if dir.join("pwsh.exe").is_file() {
-                return "pwsh.exe";
-            }
+fn find_in_path(exe: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&paths) {
+        let candidate = dir.join(exe);
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
-    "powershell.exe"
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn find_git_bash() -> Option<std::path::PathBuf> {
+    for candidate in [
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files\Git\usr\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+    ] {
+        let p = std::path::PathBuf::from(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let from_git = find_in_path("git.exe")
+        .and_then(|git_exe| git_exe.parent().and_then(|p| p.parent()).map(std::path::Path::to_path_buf))
+        .map(|root| root.join("bin").join("bash.exe"))
+        .filter(|bash| bash.is_file());
+    from_git
+}
+
+#[cfg(target_os = "windows")]
+fn build_windows_shell_command(preferred: &str) -> CommandBuilder {
+    let pref = preferred.trim().to_ascii_lowercase();
+    let mut c = match pref.as_str() {
+        "cmd" => CommandBuilder::new("cmd.exe"),
+        "wsl" => CommandBuilder::new("wsl.exe"),
+        "powershell" => {
+            let mut cmd = CommandBuilder::new("powershell.exe");
+            cmd.arg("-NoLogo");
+            cmd
+        }
+        "pwsh" => {
+            let exe = if find_in_path("pwsh.exe").is_some() {
+                "pwsh.exe"
+            } else {
+                "powershell.exe"
+            };
+            let mut cmd = CommandBuilder::new(exe);
+            cmd.arg("-NoLogo");
+            cmd
+        }
+        "git-bash" => {
+            if let Some(bash) = find_git_bash() {
+                let mut cmd = CommandBuilder::new(bash);
+                cmd.arg("--login");
+                cmd.arg("-i");
+                cmd
+            } else {
+                let mut cmd = CommandBuilder::new("powershell.exe");
+                cmd.arg("-NoLogo");
+                cmd
+            }
+        }
+        _ => {
+            let exe = if find_in_path("pwsh.exe").is_some() {
+                "pwsh.exe"
+            } else {
+                "powershell.exe"
+            };
+            let mut cmd = CommandBuilder::new(exe);
+            cmd.arg("-NoLogo");
+            cmd
+        }
+    };
+    c.env("TERM", "xterm-256color");
+    c
+}
+
+#[cfg(not(target_os = "windows"))]
+fn build_unix_shell_command(preferred: &str) -> CommandBuilder {
+    let pref = preferred.trim().to_ascii_lowercase();
+    let shell = match pref.as_str() {
+        "bash" if std::path::Path::new("/bin/bash").is_file() => "/bin/bash".to_string(),
+        "zsh" if std::path::Path::new("/bin/zsh").is_file() => "/bin/zsh".to_string(),
+        "fish" if std::path::Path::new("/usr/bin/fish").is_file() => "/usr/bin/fish".to_string(),
+        "fish" if std::path::Path::new("/opt/homebrew/bin/fish").is_file() => {
+            "/opt/homebrew/bin/fish".to_string()
+        }
+        "sh" => "/bin/sh".to_string(),
+        _ => std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string()),
+    };
+    let mut c = CommandBuilder::new(shell);
+    c.env("TERM", "xterm-256color");
+    c
+}
+
+pub fn list_available_local_shells() -> Vec<LocalShellOption> {
+    #[cfg(target_os = "windows")]
+    {
+        vec![
+            LocalShellOption {
+                id: "auto".into(),
+                label: "自动检测 (优先 PowerShell 7)".into(),
+                available: true,
+            },
+            LocalShellOption {
+                id: "pwsh".into(),
+                label: "PowerShell 7 (pwsh)".into(),
+                available: find_in_path("pwsh.exe").is_some(),
+            },
+            LocalShellOption {
+                id: "powershell".into(),
+                label: "Windows PowerShell 5.1".into(),
+                available: true,
+            },
+            LocalShellOption {
+                id: "cmd".into(),
+                label: "命令提示符 (CMD)".into(),
+                available: true,
+            },
+            LocalShellOption {
+                id: "wsl".into(),
+                label: "WSL (Linux 子系统)".into(),
+                available: find_in_path("wsl.exe").is_some(),
+            },
+            LocalShellOption {
+                id: "git-bash".into(),
+                label: "Git Bash".into(),
+                available: find_git_bash().is_some(),
+            },
+        ]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        vec![
+            LocalShellOption {
+                id: "auto".into(),
+                label: "系统默认 ($SHELL)".into(),
+                available: true,
+            },
+            LocalShellOption {
+                id: "zsh".into(),
+                label: "Zsh (/bin/zsh)".into(),
+                available: std::path::Path::new("/bin/zsh").is_file(),
+            },
+            LocalShellOption {
+                id: "bash".into(),
+                label: "Bash (/bin/bash)".into(),
+                available: std::path::Path::new("/bin/bash").is_file(),
+            },
+            LocalShellOption {
+                id: "fish".into(),
+                label: "Fish".into(),
+                available: std::path::Path::new("/usr/bin/fish").is_file()
+                    || std::path::Path::new("/opt/homebrew/bin/fish").is_file(),
+            },
+            LocalShellOption {
+                id: "sh".into(),
+                label: "POSIX sh (/bin/sh)".into(),
+                available: true,
+            },
+        ]
+    }
 }
 
 impl LocalShellManager {
@@ -62,10 +225,12 @@ impl LocalShellManager {
         pane_id: &str,
         cols: u16,
         rows: u16,
+        shell_preference: Option<String>,
         on_data: LocalDataCallback,
         on_close: LocalCloseCallback,
     ) -> Result<()> {
         let instance_id = Uuid::new_v4();
+        let pref = shell_preference.unwrap_or_else(|| "auto".to_string());
         let (handle, mut reader, mut child) = tokio::task::spawn_blocking(move || -> Result<_> {
             let pty_system = native_pty_system();
             let pair = pty_system.openpty(PtySize {
@@ -76,20 +241,10 @@ impl LocalShellManager {
             })?;
 
             #[cfg(target_os = "windows")]
-            let mut cmd = {
-                let mut c = CommandBuilder::new(resolve_windows_shell());
-                c.arg("-NoLogo");
-                c.env("TERM", "xterm-256color");
-                c
-            };
+            let mut cmd = build_windows_shell_command(&pref);
 
             #[cfg(not(target_os = "windows"))]
-            let mut cmd = {
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-                let mut c = CommandBuilder::new(shell);
-                c.env("TERM", "xterm-256color");
-                c
-            };
+            let mut cmd = build_unix_shell_command(&pref);
 
             if let Some(home) = dirs::home_dir() {
                 cmd.cwd(home);

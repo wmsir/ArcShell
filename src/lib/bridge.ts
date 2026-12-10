@@ -36,6 +36,7 @@ import type {
   LicenseStatus,
   LocalFsEntry,
   LocalRootItem,
+  LocalShellOption,
   McpApprovalPromptEvent,
   McpApprovalScope,
   McpAuditChainStatus,
@@ -43,6 +44,7 @@ import type {
   McpServerStatus,
   McpSettings,
   QuickConnectRequest,
+  SerialPortInfo,
   ServerMetrics,
   SftpEntry,
   Snippet,
@@ -771,14 +773,15 @@ export const bridge = {
     cols: number,
     rows: number,
     protocol: HostProtocol = "ssh",
-    hostLabel?: string
+    hostLabel?: string,
+    shell?: string
   ): Promise<void> {
     if (kind === "demo") {
       demoEngine.openPane(paneId, protocol, hostLabel);
       return;
     }
     if (kind === "local") {
-      return callBackend<void>("open_local_pane", { paneId, cols, rows });
+      return callBackend<void>("open_local_pane", { paneId, cols, rows, shell: shell || null });
     }
     return callBackend<void>("open_shell_pane", { sessionId, paneId, cols, rows });
   },
@@ -786,7 +789,8 @@ export const bridge = {
   async writeShellPane(
     kind: "ssh" | "local" | "demo",
     paneId: string,
-    data: string
+    data: string,
+    encoding?: string
   ): Promise<void> {
     if (kind === "demo") {
       demoEngine.writePane(paneId, data);
@@ -795,7 +799,54 @@ export const bridge = {
     if (kind === "local") {
       return callBackend<void>("write_local_pane", { paneId, data });
     }
-    return callBackend<void>("write_shell_pane", { paneId, data });
+    return callBackend<void>("write_shell_pane", {
+      paneId,
+      data,
+      encoding: encoding && encoding !== "utf-8" ? encoding : null,
+    });
+  },
+
+  async listSerialPorts(): Promise<SerialPortInfo[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<SerialPortInfo[]>("list_serial_ports");
+    }
+    return [];
+  },
+
+  async listAvailableLocalShells(): Promise<LocalShellOption[]> {
+    if (isTauriRuntime()) {
+      return callBackend<LocalShellOption[]>("list_available_local_shells");
+    }
+    return [];
+  },
+
+  async zmodemSendFile(paneId: string, localPath: string): Promise<{ fileName: string; size: number }> {
+    return callBackend<{ fileName: string; size: number }>("zmodem_send_file", {
+      paneId,
+      localPath,
+    });
+  },
+
+  async zmodemAbort(paneId: string): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      await callBackend<void>("zmodem_abort", { paneId });
+    }
+  },
+
+  async zmodemSendZrinit(paneId: string): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      await callBackend<void>("zmodem_send_zrinit", { paneId });
+    }
+  },
+
+  async zmodemFinishReceive(
+    paneId: string,
+    dataB64: string
+  ): Promise<Array<{ path: string; size: number }>> {
+    return callBackend<Array<{ path: string; size: number }>>("zmodem_finish_receive", {
+      paneId,
+      dataB64,
+    });
   },
 
   async resizeShellPane(

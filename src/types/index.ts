@@ -485,10 +485,22 @@ export interface ConnectResult {
 
 export type SessionKind = "ssh" | "local" | "demo";
 
+export interface SerialPortInfo {
+  path: string;
+  label: string;
+}
+
+export interface LocalShellOption {
+  id: string;
+  label: string;
+  available: boolean;
+}
+
 export interface SessionMeta {
   sessionId: string;
   kind: SessionKind;
   protocol?: HostProtocol;
+  encoding?: string;
   label: string;
   hostLabel: string;
   hostId?: string;

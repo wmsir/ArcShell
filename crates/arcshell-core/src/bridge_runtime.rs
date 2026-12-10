@@ -103,6 +103,8 @@ struct OpenShellArgs {
 struct WriteShellArgs {
     pane_id: String,
     data: String,
+    #[serde(default)]
+    encoding: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -811,10 +813,58 @@ async fn dispatch_command(
         }
         "write_shell_pane" => {
             let p: WriteShellArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
-            core.write_shell(&p.pane_id, p.data.as_bytes())
+            core.write_shell_encoded(&p.pane_id, &p.data, p.encoding.as_deref())
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(Value::Null)
+        }
+        "list_serial_ports" => {
+            let ports = crate::serial::list_serial_ports().map_err(|e| e.to_string())?;
+            Ok(json!(ports))
+        }
+        "list_available_local_shells" => Ok(json!([])),
+        "zmodem_send_file" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            let path = args["localPath"].as_str().unwrap_or("");
+            let (name, size) = core
+                .zmodem_send_file(pid, path)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!({ "fileName": name, "size": size }))
+        }
+        "zmodem_abort" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            core.zmodem_abort(pid).await.map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "zmodem_send_zrinit" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            let hdr = crate::zmodem::build_zhex_header(crate::zmodem::ZRINIT, [0, 0, 0, 0x23]);
+            core.write_shell(pid, &hdr)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "zmodem_finish_receive" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            let data_b64 = args["dataB64"].as_str().unwrap_or("");
+            let bytes = B64
+                .decode(data_b64.trim())
+                .map_err(|e| format!("invalid zmodem base64 payload: {e}"))?;
+            let dl_dir = download_dir.clone();
+            let saved = tokio::task::spawn_blocking(move || {
+                crate::zmodem::extract_zmodem_file_to_dir(&bytes, &dl_dir)
+            })
+            .await
+            .map_err(|e| format!("zmodem extract task failed: {e}"))?
+            .map_err(|e| format!("{e:#}"))?;
+            let mut fin = crate::zmodem::build_zhex_header(crate::zmodem::ZFIN, [0, 0, 0, 0]);
+            fin.extend_from_slice(b"OO");
+            let _ = core.write_shell(pid, &fin).await;
+            Ok(json!(saved
+                .into_iter()
+                .map(|(p, sz)| json!({ "path": strip_win_verbatim(&p.to_string_lossy()), "size": sz }))
+                .collect::<Vec<_>>()))
         }
         "resize_shell_pane" => {
             let p: ResizeShellArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;

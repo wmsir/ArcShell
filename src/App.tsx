@@ -21,7 +21,11 @@ import {
   isTauriRuntime,
 } from "./lib/bridge";
 import { checkForUpdates } from "./lib/updater";
-import { writeToPaneTerminal } from "./lib/terminalRegistry";
+import {
+  cancelPaneZmodemCapture,
+  encodeBytesToBase64,
+  writeToPaneTerminal,
+} from "./lib/terminalRegistry";
 import { collectLeafPanes, useAppStore, type SidebarView } from "./store/useAppStore";
 import type { TabItem } from "./types";
 
@@ -392,7 +396,8 @@ export const App: React.FC = () => {
                   if (
                     sess &&
                     (sess.kind === "ssh" || sess.kind === "demo") &&
-                    sess.protocol !== "telnet"
+                    sess.protocol !== "telnet" &&
+                    sess.protocol !== "serial"
                   ) {
                     latest.setSftpTargetPath(leaf.sessionId, cwd);
                   }
@@ -408,7 +413,65 @@ export const App: React.FC = () => {
             enabled: cur.highlightEnabled,
             rules: cur.highlightRules,
           },
-          onCwdDetected
+          onCwdDetected,
+          {
+            onCwdDetected,
+            onZmodemTrigger: (pid, kind) => {
+              if (kind === "sz_receive") {
+                toast.info("检测到 ZMODEM (sz) 文件传输，正在自动接收至下载目录...");
+                void bridge.zmodemSendZrinit(pid).catch((err) => {
+                  cancelPaneZmodemCapture(pid);
+                  toast.error(`ZMODEM 初始化失败: ${String(err)}`);
+                });
+              } else if (kind === "rz_send") {
+                toast.info("检测到 ZMODEM (rz) 上传请求，请选择要发送的本地文件");
+                void bridge
+                  .pickLocalFiles()
+                  .then(async (paths) => {
+                    if (!paths || paths.length === 0) {
+                      await bridge.zmodemAbort(pid);
+                      toast.info("已取消 ZMODEM 上传");
+                      return;
+                    }
+                    for (const filePath of paths) {
+                      const tId = toast.loading(`正在通过 ZMODEM 发送 ${filePath}...`);
+                      try {
+                        const res = await bridge.zmodemSendFile(pid, filePath);
+                        toast.success(`ZMODEM 上传完成：${res.fileName} (${res.size} B)`, {
+                          id: tId,
+                        });
+                      } catch (err) {
+                        await bridge.zmodemAbort(pid);
+                        toast.error(`ZMODEM 上传失败: ${String(err)}`, { id: tId });
+                      }
+                    }
+                  })
+                  .catch(() => {
+                    void bridge.zmodemAbort(pid);
+                  });
+              } else {
+                toast.info(
+                  "检测到 trzsz 传输协议：请确认已使用内置 SFTP 双栏传输或经典 rz/sz ZMODEM 传输"
+                );
+              }
+            },
+            onZmodemReceiveComplete: (pid, payload) => {
+              const b64 = encodeBytesToBase64(payload);
+              void bridge
+                .zmodemFinishReceive(pid, b64)
+                .then((saved) => {
+                  if (saved.length > 0) {
+                    const first = saved[0];
+                    toast.success(`ZMODEM (sz) 接收完成 → ${first.path} (${first.size} B)`);
+                  } else {
+                    toast.info("ZMODEM (sz) 会话结束");
+                  }
+                })
+                .catch((err) => {
+                  toast.error(`ZMODEM 接收解码失败: ${String(err)}`);
+                });
+            },
+          }
         );
       })
     );

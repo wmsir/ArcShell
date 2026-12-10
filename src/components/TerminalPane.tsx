@@ -30,11 +30,15 @@ import { bridge } from "../lib/bridge";
 import {
   disposePaneTerminal,
   getPaneAuditLog,
+  getPaneEncoding,
   hasPaneAuditLog,
   isPaneRecording,
+  normalizeTerminalEncoding,
   resetPaneParserState,
+  setPaneEncoding,
   setPaneRecording,
   termRegistry,
+  type TerminalEncodingId,
 } from "../lib/terminalRegistry";
 import { TERMINAL_THEMES } from "../lib/themes";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
@@ -86,6 +90,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [recording, setRecording] = useState(() => isPaneRecording(paneId));
+  const [paneEncoding, setPaneEncodingState] = useState<TerminalEncodingId>(() =>
+    normalizeTerminalEncoding(sessions[sessionId]?.encoding || getPaneEncoding(paneId))
+  );
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
 
   const attemptPasteText = useCallback(
@@ -214,6 +221,24 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         })
       );
 
+      const initialEnc = normalizeTerminalEncoding(
+        useAppStore.getState().sessions[sessionId]?.encoding
+      );
+      const initialDecoder = (() => {
+        try {
+          return new TextDecoder(initialEnc, { fatal: false });
+        } catch {
+          return new TextDecoder("utf-8", { fatal: false });
+        }
+      })();
+      const initialHlDecoder = (() => {
+        try {
+          return new TextDecoder(initialEnc, { fatal: false });
+        } catch {
+          return new TextDecoder("utf-8", { fatal: false });
+        }
+      })();
+
       rec = {
         term,
         fit,
@@ -222,16 +247,22 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         opened: false,
         openedSessionId: sessionId,
         reconnectNonce,
+        encoding: initialEnc,
         recording: false,
         auditChunks: [],
         auditBytes: 0,
-        decoder: new TextDecoder("utf-8", { fatal: false }),
-        highlightDecoder: new TextDecoder("utf-8", { fatal: false }),
+        decoder: initialDecoder,
+        highlightDecoder: initialHlDecoder,
         altScreen: false,
         pendingAnsiTail: "",
         auditPendingTail: "",
+        zmodemReceiving: false,
+        zmodemChunks: [],
+        zmodemBytes: 0,
+        zmodemLastTriggerAt: 0,
       };
       termRegistry.set(paneId, rec);
+      setPaneEncodingState(initialEnc);
     }
 
     // Bind custom key handler on every mount so split/reorder remounts use fresh closures
@@ -343,11 +374,16 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (tab?.broadcastMode) {
         for (const leaf of collectLeafPanes(tab.root)) {
           if (!state.lockedPanes[leaf.paneId]) {
-            void bridge.writeShellPane(leaf.kind, leaf.paneId, data);
+            void bridge.writeShellPane(
+              leaf.kind,
+              leaf.paneId,
+              data,
+              getPaneEncoding(leaf.paneId)
+            );
           }
         }
       } else {
-        void bridge.writeShellPane(kind, paneId, data);
+        void bridge.writeShellPane(kind, paneId, data, getPaneEncoding(paneId));
       }
     });
 
@@ -544,7 +580,27 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          {(kind === "ssh" || kind === "demo") && sessions[sessionId]?.protocol !== "telnet" && (
+          {kind !== "local" && (
+            <select
+              value={paneEncoding}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                const nextEnc = setPaneEncoding(paneId, e.target.value);
+                setPaneEncodingState(nextEnc);
+                toast.info(`终端字符编码已切换为 ${nextEnc.toUpperCase()}`);
+              }}
+              className="h-5 px-1 mr-0.5 rounded bg-[var(--bg-void)]/75 border border-[var(--border-hairline)] text-[9.5px] font-mono-code text-[var(--text-secondary)] hover:text-[var(--text-primary)] outline-none cursor-pointer"
+              title="切换终端字符编码（支持老旧网络设备/国产系统 GBK/GB18030/Big5）"
+            >
+              <option value="utf-8">UTF-8</option>
+              <option value="gb18030">GB18030</option>
+              <option value="gbk">GBK</option>
+              <option value="big5">Big5</option>
+            </select>
+          )}
+          {(kind === "ssh" || kind === "demo") &&
+            sessions[sessionId]?.protocol !== "telnet" &&
+            sessions[sessionId]?.protocol !== "serial" && (
             <button
               type="button"
               onClick={(e) => {

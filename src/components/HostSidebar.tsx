@@ -348,6 +348,7 @@ export const HostSidebar: React.FC = () => {
                   {items.map((h) => {
                     const isOnline = connectedHostIds.has(h.id);
                     const isTelnet = h.protocol === "telnet";
+                    const isSerial = h.protocol === "serial";
                     return (
                       <div
                         key={h.id}
@@ -372,6 +373,10 @@ export const HostSidebar: React.FC = () => {
                               <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/15 text-[var(--sig-amber)] shrink-0">
                                 TELNET
                               </span>
+                            ) : isSerial ? (
+                              <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)] shrink-0">
+                                SERIAL
+                              </span>
                             ) : h.authType === "private_key" ? (
                               <KeyRound className="w-2.5 h-2.5 text-[var(--sig-amber)] shrink-0" />
                             ) : (
@@ -379,7 +384,11 @@ export const HostSidebar: React.FC = () => {
                             )}
                           </div>
                           <div className="text-[10.5px] font-mono-code text-[var(--text-muted)] truncate tabular-nums">
-                            {isTelnet ? `telnet://${h.host}:${h.port}` : `${h.username}@${h.host}:${h.port}`}
+                            {isTelnet
+                              ? `telnet://${h.host}:${h.port}`
+                              : isSerial
+                                ? `${h.host} @ ${h.serialBaud ?? 115200} bps`
+                                : `${h.username}@${h.host}:${h.port}`}
                           </div>
                         </div>
 
@@ -501,7 +510,7 @@ export const HostSidebar: React.FC = () => {
             <Play className="w-3.5 h-3.5 fill-current" />
             <span>连接主机</span>
           </button>
-          {hostCtxMenu.host.protocol !== "telnet" && (
+          {hostCtxMenu.host.protocol !== "telnet" && hostCtxMenu.host.protocol !== "serial" && (
             <button
               type="button"
               onClick={async () => {
@@ -509,7 +518,7 @@ export const HostSidebar: React.FC = () => {
                 const before = new Set(Object.keys(useAppStore.getState().sessions));
                 await connectSavedHost(targetHost);
                 const created = Object.values(useAppStore.getState().sessions).find(
-                  (s) => !before.has(s.sessionId) && s.protocol !== "telnet"
+                  (s) => !before.has(s.sessionId) && s.protocol !== "telnet" && s.protocol !== "serial"
                 );
                 if (created) openSftpTab(created.sessionId);
               }}

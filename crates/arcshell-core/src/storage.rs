@@ -1673,7 +1673,10 @@ pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
         startup_command,
         term_type,
         auto_tunnels: Vec::new(),
-        ..Default::default()
+        totp_secret: None,
+        encoding: None,
+        legacy_compat: false,
+        serial_baud: None,
     })
 }
 
@@ -1713,7 +1716,10 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 let first_alias = val.split_whitespace().next().unwrap_or(&val).to_string();
                 current = Some(Block {
                     alias: first_alias,
-                    ..Default::default()
+                    totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
                 });
             }
         } else if let Some(b) = current.as_mut() {
@@ -1770,7 +1776,10 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             }
         })
         .collect()
@@ -2318,7 +2327,10 @@ Host *
                 startup_command: None,
                 term_type: Some("xterm-256color".into()),
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2477,7 +2489,10 @@ Host *
             startup_command: Some("cd /srv".into()),
             term_type: Some("xterm-256color".into()),
             auto_tunnels: Vec::new(),
-            ..Default::default()
+            totp_secret: None,
+        encoding: None,
+        legacy_compat: false,
+        serial_baud: None,
         })
         .await
         .unwrap();
@@ -2535,7 +2550,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2564,7 +2582,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2599,7 +2620,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2676,7 +2700,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2733,7 +2760,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2770,7 +2800,10 @@ Host *
                     remote_port: 5432,
                     enabled: true,
                 }],
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2820,7 +2853,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2832,7 +2868,10 @@ Host *
             .export_config_bundle(ConfigBundleExportOptions {
                 include_secrets: true,
                 encrypt_passphrase: Some("BundleKey#99".into()),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2889,7 +2928,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();
@@ -2927,7 +2969,10 @@ Host *
                 startup_command: None,
                 term_type: None,
                 auto_tunnels: Vec::new(),
-                ..Default::default()
+                totp_secret: None,
+                encoding: None,
+                legacy_compat: false,
+                serial_baud: None,
             })
             .await
             .unwrap();

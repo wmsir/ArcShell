@@ -489,12 +489,90 @@ async fn write_shell_pane(
     state: State<'_, AppState>,
     pane_id: String,
     data: String,
+    encoding: Option<String>,
 ) -> Result<(), String> {
     state
         .core
-        .write_shell(&pane_id, data.as_bytes())
+        .write_shell_encoded(&pane_id, &data, encoding.as_deref())
         .await
         .map_err(map_err)
+}
+
+#[tauri::command]
+async fn list_serial_ports() -> Result<Vec<arcshell_core::serial::SerialPortInfo>, String> {
+    arcshell_core::serial::list_serial_ports().map_err(map_err)
+}
+
+#[tauri::command]
+async fn list_available_local_shells() -> Result<Vec<local_shell::LocalShellOption>, String> {
+    Ok(local_shell::list_available_local_shells())
+}
+
+#[tauri::command]
+async fn zmodem_send_file(
+    state: State<'_, AppState>,
+    pane_id: String,
+    local_path: String,
+) -> Result<serde_json::Value, String> {
+    let (name, size) = state
+        .core
+        .zmodem_send_file(&pane_id, &local_path)
+        .await
+        .map_err(map_err)?;
+    Ok(serde_json::json!({ "fileName": name, "size": size }))
+}
+
+#[tauri::command]
+async fn zmodem_abort(state: State<'_, AppState>, pane_id: String) -> Result<(), String> {
+    state.core.zmodem_abort(&pane_id).await.map_err(map_err)
+}
+
+#[tauri::command]
+async fn zmodem_send_zrinit(state: State<'_, AppState>, pane_id: String) -> Result<(), String> {
+    let hdr = arcshell_core::zmodem::build_zhex_header(
+        arcshell_core::zmodem::ZRINIT,
+        [0, 0, 0, 0x23],
+    );
+    state
+        .core
+        .write_shell(&pane_id, &hdr)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn zmodem_finish_receive(
+    state: State<'_, AppState>,
+    pane_id: String,
+    data_b64: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let bytes = B64
+        .decode(data_b64.trim())
+        .map_err(|e| format!("invalid zmodem base64 payload: {e}"))?;
+    let settings = state.core.storage.get_settings().await;
+    let dl_dir = if settings.default_download_dir.trim().is_empty() {
+        dirs::download_dir().unwrap_or_else(|| state.core.storage.data_dir().join("downloads"))
+    } else {
+        PathBuf::from(settings.default_download_dir.trim())
+    };
+    let saved = tokio::task::spawn_blocking(move || {
+        arcshell_core::zmodem::extract_zmodem_file_to_dir(&bytes, &dl_dir)
+    })
+    .await
+    .map_err(|e| format!("zmodem extract task failed: {e}"))?
+    .map_err(map_err)?;
+
+    let mut fin = arcshell_core::zmodem::build_zhex_header(
+        arcshell_core::zmodem::ZFIN,
+        [0, 0, 0, 0],
+    );
+    fin.extend_from_slice(b"OO");
+    let _ = state.core.write_shell(&pane_id, &fin).await;
+
+    Ok(saved
+        .into_iter()
+        .map(|(p, sz)| serde_json::json!({ "path": display_path(&p), "size": sz }))
+        .collect())
 }
 
 #[tauri::command]
@@ -541,7 +619,15 @@ async fn open_local_pane(
     pane_id: String,
     cols: u16,
     rows: u16,
+    shell: Option<String>,
 ) -> Result<(), String> {
+    let preferred_shell = match shell.filter(|s| !s.trim().is_empty()) {
+        Some(s) => Some(s),
+        None => {
+            let cur = state.core.storage.get_settings().await;
+            Some(cur.local_shell)
+        }
+    };
     let app_data = app.clone();
     let on_data = Arc::new(move |pid: String, data: Vec<u8>| {
         let _ = app_data.emit(
@@ -564,7 +650,7 @@ async fn open_local_pane(
     });
     state
         .local_shell
-        .open_shell(&pane_id, cols, rows, on_data, on_close)
+        .open_shell(&pane_id, cols, rows, preferred_shell, on_data, on_close)
         .await
         .map_err(map_err)
 }
@@ -1287,6 +1373,12 @@ pub fn run() {
             stop_tunnel,
             open_shell_pane,
             write_shell_pane,
+            list_serial_ports,
+            list_available_local_shells,
+            zmodem_send_file,
+            zmodem_abort,
+            zmodem_send_zrinit,
+            zmodem_finish_receive,
             resize_shell_pane,
             close_shell_pane,
             exec_remote_command,

@@ -1,22 +1,26 @@
 pub mod bridge_runtime;
 pub mod crypto;
 pub mod diagnostics;
+pub mod encoding;
 pub mod keygen;
 pub mod license;
 pub mod mcp;
 pub mod mcp_http;
 pub mod mcp_policy;
 pub mod models;
+pub mod serial;
 pub mod sftp;
 pub mod ssh;
 pub mod storage;
 pub mod telemetry;
 pub mod telnet;
 pub mod tunnel;
+pub mod zmodem;
 
 use crate::models::{
     ConnectResult, GenerateKeyRequest, HostConfig, HostProtocol, ServerMetrics, SshKeyInfo,
 };
+use crate::serial::SerialManager;
 use crate::sftp::SftpManager;
 use crate::ssh::{HostKeyPromptCallback, SshManager, TerminalCloseCallback, TerminalDataCallback};
 use crate::storage::StorageManager;
@@ -34,6 +38,7 @@ pub struct ArcShellCore {
     pub storage: Arc<StorageManager>,
     pub ssh: Arc<SshManager>,
     pub telnet: Arc<TelnetManager>,
+    pub serial: Arc<SerialManager>,
     pub sftp: Arc<SftpManager>,
     pub tunnels: Arc<TunnelManager>,
     net_snapshots: Arc<Mutex<HashMap<String, NetSnapshot>>>,
@@ -45,12 +50,14 @@ impl ArcShellCore {
         let storage = Arc::new(StorageManager::init(data_dir)?);
         let ssh = Arc::new(SshManager::new(storage.clone()));
         let telnet = Arc::new(TelnetManager::new());
+        let serial = Arc::new(SerialManager::new());
         let sftp = Arc::new(SftpManager::new(ssh.clone()));
         let tunnels = Arc::new(TunnelManager::new(ssh.clone()));
         Ok(Self {
             storage,
             ssh,
             telnet,
+            serial,
             sftp,
             tunnels,
             net_snapshots: Arc::new(Mutex::new(HashMap::new())),
@@ -81,10 +88,8 @@ impl ArcShellCore {
         );
         let res = match host.protocol {
             HostProtocol::Telnet => self.telnet.connect_config(host).await,
+            HostProtocol::Serial => self.serial.connect_config(host).await,
             HostProtocol::Ssh => self.ssh.connect_config(host, on_host_key_prompt).await,
-            HostProtocol::Serial => Err(anyhow::anyhow!(
-                "Serial console sessions are being enabled in the next milestone"
-            )),
         };
         if let Err(ref err) = res {
             log::warn!("Session connect failed (protocol={:?}): {err:#}", host.protocol);
@@ -105,6 +110,10 @@ impl ArcShellCore {
             self.telnet
                 .open_shell(session_id, pane_id, cols, rows, on_data, on_close)
                 .await
+        } else if self.serial.has_session(session_id).await {
+            self.serial
+                .open_shell(session_id, pane_id, on_data, on_close)
+                .await
         } else {
             self.ssh
                 .open_shell(session_id, pane_id, cols, rows, on_data, on_close)
@@ -115,14 +124,45 @@ impl ArcShellCore {
     pub async fn write_shell(&self, pane_id: &str, data: &[u8]) -> Result<()> {
         if self.telnet.has_pane(pane_id).await {
             self.telnet.write_shell(pane_id, data).await
+        } else if self.serial.has_pane(pane_id).await {
+            self.serial.write_shell(pane_id, data).await
         } else {
             self.ssh.write_shell(pane_id, data).await
         }
     }
 
+    pub async fn write_shell_encoded(
+        &self,
+        pane_id: &str,
+        text: &str,
+        encoding: Option<&str>,
+    ) -> Result<()> {
+        let bytes = encoding::encode_text_for_terminal(text, encoding);
+        self.write_shell(pane_id, &bytes).await
+    }
+
+    pub async fn zmodem_send_file(&self, pane_id: &str, local_path: &str) -> Result<(String, u64)> {
+        let path = PathBuf::from(local_path);
+        let (file_name, file_size, wire) = tokio::task::spawn_blocking(move || {
+            zmodem::build_zmodem_file_stream(&path)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("ZMODEM encode task failed: {e}"))??;
+        for chunk in wire.chunks(8192) {
+            self.write_shell(pane_id, chunk).await?;
+        }
+        Ok((file_name, file_size))
+    }
+
+    pub async fn zmodem_abort(&self, pane_id: &str) -> Result<()> {
+        self.write_shell(pane_id, zmodem::ZMODEM_ABORT_SEQ).await
+    }
+
     pub async fn resize_shell(&self, pane_id: &str, cols: u32, rows: u32) -> Result<()> {
         if self.telnet.has_pane(pane_id).await {
             self.telnet.resize_shell(pane_id, cols, rows).await
+        } else if self.serial.has_pane(pane_id).await {
+            Ok(())
         } else {
             self.ssh.resize_shell(pane_id, cols, rows).await
         }
@@ -131,6 +171,8 @@ impl ArcShellCore {
     pub async fn close_shell(&self, pane_id: &str) -> Result<()> {
         if self.telnet.has_pane(pane_id).await {
             self.telnet.close_shell(pane_id).await
+        } else if self.serial.has_pane(pane_id).await {
+            self.serial.close_shell(pane_id).await
         } else {
             self.ssh.close_shell(pane_id).await
         }
@@ -183,6 +225,9 @@ impl ArcShellCore {
     pub async fn disconnect_session(&self, session_id: &str) -> Result<()> {
         if self.telnet.has_session(session_id).await {
             return self.telnet.disconnect_session(session_id).await;
+        }
+        if self.serial.has_session(session_id).await {
+            return self.serial.disconnect_session(session_id).await;
         }
         self.sftp.cancel_session_transfers(session_id).await;
         self.clear_telemetry_state(session_id).await;

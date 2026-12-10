@@ -1,8 +1,14 @@
 import React, { useEffect, useState } from "react";
-import { Cable, FolderOpen, KeyRound, Lock, Plus, Shield, Trash2, X } from "lucide-react";
+import { Cable, FolderOpen, KeyRound, Lock, Plus, RefreshCw, Shield, Trash2, X } from "lucide-react";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
-import type { AuthType, HostProtocol, SavedTunnelSpec, TunnelKind } from "../types";
+import type {
+  AuthType,
+  HostProtocol,
+  SavedTunnelSpec,
+  SerialPortInfo,
+  TunnelKind,
+} from "../types";
 
 const COLOR_SWATCHES = ["#38BDF8", "#10B981", "#F59E0B", "#A78BFA", "#F43F5E", "#94A3B8"];
 
@@ -35,6 +41,8 @@ export const HostModal: React.FC = () => {
   const [termType, setTermType] = useState("xterm-256color");
   const [encoding, setEncoding] = useState("utf-8");
   const [legacyCompat, setLegacyCompat] = useState(false);
+  const [serialBaud, setSerialBaud] = useState(115200);
+  const [serialPorts, setSerialPorts] = useState<SerialPortInfo[]>([]);
   const [autoTunnels, setAutoTunnels] = useState<SavedTunnelSpec[]>([]);
   const [colorTag, setColorTag] = useState("#38BDF8");
   const [keepaliveSec, setKeepaliveSec] = useState(15);
@@ -76,6 +84,7 @@ export const HostModal: React.FC = () => {
       setTermType(editingHost.termType || "xterm-256color");
       setEncoding(editingHost.encoding || "utf-8");
       setLegacyCompat(Boolean(editingHost.legacyCompat));
+      setSerialBaud(editingHost.serialBaud || 115200);
       setAutoTunnels(editingHost.autoTunnels ?? []);
       setColorTag(editingHost.colorTag || "#38BDF8");
       setKeepaliveSec(
@@ -103,6 +112,7 @@ export const HostModal: React.FC = () => {
       setTermType("xterm-256color");
       setEncoding("utf-8");
       setLegacyCompat(false);
+      setSerialBaud(115200);
       setAutoTunnels([]);
       setColorTag("#38BDF8");
       setKeepaliveSec(15);
@@ -111,12 +121,35 @@ export const HostModal: React.FC = () => {
     }
   }, [hostModalOpen, editingHost]);
 
+  const refreshSerialPorts = () => {
+    void bridge
+      .listSerialPorts()
+      .then((ports) => {
+        setSerialPorts(ports);
+        if (!host && ports.length > 0) {
+          setHost(ports[0].path);
+        }
+      })
+      .catch(() => setSerialPorts([]));
+  };
+
+  useEffect(() => {
+    if (hostModalOpen && protocol === "serial") {
+      refreshSerialPorts();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostModalOpen, protocol]);
+
   if (!hostModalOpen) return null;
 
   const handleProtocolSwitch = (next: HostProtocol) => {
     setProtocol(next);
-    if (next === "telnet" && port === 22) setPort(23);
-    if (next === "ssh" && port === 23) setPort(22);
+    if (next === "telnet" && (port === 22 || port === 0)) setPort(23);
+    if (next === "ssh" && (port === 23 || port === 0)) setPort(22);
+    if (next === "serial") {
+      setPort(0);
+      if (username === "root") setUsername("");
+    }
   };
 
   const handleBrowseKey = async () => {
@@ -152,11 +185,15 @@ export const HostModal: React.FC = () => {
         .filter(Boolean);
       await saveHost({
         id: editingHost?.id,
-        name: name.trim() || `${effectiveUser}@${host.trim()}`,
+        name:
+          name.trim() ||
+          (protocol === "serial"
+            ? `${host.trim()} @ ${serialBaud}`
+            : `${effectiveUser}@${host.trim()}`),
         group: group.trim() || "Default",
         host: host.trim(),
-        port: Number(port) || (protocol === "telnet" ? 23 : 22),
-        username: effectiveUser,
+        port: protocol === "serial" ? 0 : Number(port) || (protocol === "telnet" ? 23 : 22),
+        username: protocol === "serial" ? "" : effectiveUser,
         authType,
         password: password || undefined,
         privateKeyPath: privateKeyPath.trim() || undefined,
@@ -175,6 +212,7 @@ export const HostModal: React.FC = () => {
         termType: termType.trim() || "xterm-256color",
         encoding: encoding || "utf-8",
         legacyCompat,
+        serialBaud: protocol === "serial" ? Number(serialBaud) || 115200 : undefined,
         autoTunnels,
       });
     } finally {
@@ -209,11 +247,11 @@ export const HostModal: React.FC = () => {
         <form onSubmit={handleSubmit} className="p-4 space-y-3.5 max-h-[80vh] overflow-y-auto">
           {/* Protocol & Name & Group */}
           <div className="grid grid-cols-12 gap-2.5">
-            <div className="col-span-3">
+            <div className="col-span-4">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
                 连接协议
               </label>
-              <div className="grid grid-cols-2 gap-1 p-0.5 h-8 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11px]">
+              <div className="grid grid-cols-3 gap-1 p-0.5 h-8 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11px]">
                 <button
                   type="button"
                   onClick={() => handleProtocolSwitch("ssh")}
@@ -236,9 +274,20 @@ export const HostModal: React.FC = () => {
                 >
                   Telnet
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleProtocolSwitch("serial")}
+                  className={`rounded-[4px] cursor-pointer ${
+                    protocol === "serial"
+                      ? "bg-[var(--sig-emerald)] text-[var(--accent-fg)] font-semibold"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  串口
+                </button>
               </div>
             </div>
-            <div className="col-span-5">
+            <div className="col-span-4">
               <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
                 显示名称
               </label>
@@ -246,7 +295,7 @@ export const HostModal: React.FC = () => {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如: 华东生产 API-01"
+                placeholder={protocol === "serial" ? "核心交换机 Console" : "例如: 华东生产 API-01"}
                 className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] text-[var(--text-primary)]"
               />
             </div>
@@ -258,53 +307,115 @@ export const HostModal: React.FC = () => {
                 type="text"
                 value={group}
                 onChange={(e) => setGroup(e.target.value)}
-                placeholder="Production / Staging"
+                placeholder="Production / Network"
                 className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] text-[var(--text-primary)]"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-12 gap-2.5">
-            <div className="col-span-6">
-              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                主机地址 / IP *
-              </label>
-              <input
-                type="text"
-                required
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                placeholder="192.168.1.100 或 server.domain.com"
-                className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] font-mono-code text-[var(--text-primary)]"
-              />
+          {protocol === "serial" ? (
+            <div className="grid grid-cols-12 gap-2.5">
+              <div className="col-span-7">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] text-[var(--text-secondary)]">
+                    串口设备路径 (COM / ttyUSB / cu.*) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={refreshSerialPorts}
+                    className="text-[10.5px] text-[var(--accent)] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    刷新串口 ({serialPorts.length})
+                  </button>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    required
+                    value={host}
+                    onChange={(e) => setHost(e.target.value)}
+                    placeholder="COM3 或 /dev/ttyUSB0"
+                    className="flex-1 h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12px] font-mono-code text-[var(--text-primary)]"
+                  />
+                  {serialPorts.length > 0 && (
+                    <select
+                      value={serialPorts.some((p) => p.path === host) ? host : ""}
+                      onChange={(e) => {
+                        if (e.target.value) setHost(e.target.value);
+                      }}
+                      className="h-8 px-2 rounded-[6px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[11.5px] font-mono-code text-[var(--text-primary)] outline-none"
+                    >
+                      <option value="">已检测串口...</option>
+                      {serialPorts.map((p) => (
+                        <option key={p.path} value={p.path}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+              <div className="col-span-5">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                  波特率 (Baud Rate)
+                </label>
+                <select
+                  value={serialBaud}
+                  onChange={(e) => setSerialBaud(Number(e.target.value))}
+                  className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
+                >
+                  {[9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600].map((b) => (
+                    <option key={b} value={b}>
+                      {b} bps {b === 9600 ? "(常见交换机 Console)" : b === 115200 ? "(默认)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div className="col-span-2">
-              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                端口
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(e) => setPort(Number(e.target.value))}
-                className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] font-mono-code tabular-nums text-[var(--text-primary)]"
-              />
+          ) : (
+            <div className="grid grid-cols-12 gap-2.5">
+              <div className="col-span-6">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                  主机地址 / IP *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={host}
+                  onChange={(e) => setHost(e.target.value)}
+                  placeholder="192.168.1.100 或 server.domain.com"
+                  className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] font-mono-code text-[var(--text-primary)]"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                  端口
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={port}
+                  onChange={(e) => setPort(Number(e.target.value))}
+                  className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] font-mono-code tabular-nums text-[var(--text-primary)]"
+                />
+              </div>
+              <div className="col-span-4">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                  用户名 {protocol === "ssh" ? "*" : "(可选)"}
+                </label>
+                <input
+                  type="text"
+                  required={protocol === "ssh"}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="root"
+                  className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] font-mono-code text-[var(--text-primary)]"
+                />
+              </div>
             </div>
-            <div className="col-span-4">
-              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                用户名 {protocol === "ssh" ? "*" : "(可选)"}
-              </label>
-              <input
-                type="text"
-                required={protocol === "ssh"}
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="root"
-                className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[12.5px] font-mono-code text-[var(--text-primary)]"
-              />
-            </div>
-          </div>
+          )}
 
           {/* Auth type switcher (SSH only) */}
           {protocol === "ssh" && (

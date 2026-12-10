@@ -563,6 +563,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       proxyUrl: host.proxyUrl ?? undefined,
       startupCommand: host.startupCommand ?? undefined,
       termType: host.termType ?? undefined,
+      encoding: host.encoding ?? undefined,
+      legacyCompat: Boolean(host.legacyCompat),
+      serialBaud: host.serialBaud ?? undefined,
       autoTunnels: host.autoTunnels ?? [],
     });
     set((s) => ({ hosts: [...s.hosts, saved] }));
@@ -871,9 +874,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       return;
     }
-    const protocol: HostProtocol = host.protocol === "telnet" ? "telnet" : "ssh";
+    const protocol: HostProtocol =
+      host.protocol === "telnet"
+        ? "telnet"
+        : host.protocol === "serial"
+          ? "serial"
+          : "ssh";
     const toastId = toast.loading(
-      `正在通过 ${protocol.toUpperCase()} 连接 ${host.username}@${host.host}:${host.port}...`
+      protocol === "serial"
+        ? `正在打开串口 ${host.host} @ ${host.serialBaud ?? 115200} baud...`
+        : `正在通过 ${protocol.toUpperCase()} 连接 ${host.username}@${host.host}:${host.port}...`
     );
     try {
       const res = await bridge.connectHost(host.id);
@@ -883,8 +893,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessionId: res.sessionId,
         kind: "ssh",
         protocol,
+        encoding: host.encoding || "utf-8",
         label: host.name,
-        hostLabel: `${host.username}@${host.host}:${host.port}`,
+        hostLabel:
+          protocol === "serial"
+            ? `${host.host} @ ${host.serialBaud ?? 115200}`
+            : `${host.username}@${host.host}:${host.port}`,
         hostId: host.id,
         colorTag: host.colorTag || "#38BDF8",
         homeDir: res.homeDir || "/",
@@ -914,12 +928,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions: { ...s.sessions, [res.sessionId]: sessionMeta },
         tabs: [...s.tabs, tab],
         activeTabId: tabId,
-        sidebarView: protocol === "telnet" ? "hosts" : "sftp",
+        sidebarView: protocol === "ssh" ? "sftp" : "hosts",
       }));
       toast.success(`已连接 ${host.name}`, { id: toastId });
 
       // Start configured auto-tunnels for SSH sessions
-      if (protocol !== "telnet" && Array.isArray(host.autoTunnels) && host.autoTunnels.length > 0) {
+      if (protocol === "ssh" && Array.isArray(host.autoTunnels) && host.autoTunnels.length > 0) {
         for (const spec of host.autoTunnels) {
           if (!spec.enabled) continue;
           await get().createTunnel({
@@ -939,9 +953,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   quickConnect: async (req) => {
-    const protocol: HostProtocol = req.protocol === "telnet" ? "telnet" : "ssh";
-    const label = `${req.username}@${req.host}`;
-    const toastId = toast.loading(`正在连接 ${label}:${req.port}...`);
+    const protocol: HostProtocol =
+      req.protocol === "telnet"
+        ? "telnet"
+        : req.protocol === "serial"
+          ? "serial"
+          : "ssh";
+    const label = protocol === "serial" ? req.host : `${req.username}@${req.host}`;
+    const toastId = toast.loading(
+      protocol === "serial"
+        ? `正在打开串口 ${req.host} @ ${req.serialBaud ?? 115200}...`
+        : `正在连接 ${label}:${req.port}...`
+    );
     try {
       const res = await bridge.quickConnect(req);
       const paneId = uid("pane");
@@ -950,8 +973,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessionId: res.sessionId,
         kind: "ssh",
         protocol,
+        encoding: req.encoding || "utf-8",
         label,
-        hostLabel: `${label}:${req.port}`,
+        hostLabel:
+          protocol === "serial"
+            ? `${req.host} @ ${req.serialBaud ?? 115200}`
+            : `${label}:${req.port}`,
         quickConnectReq: req,
         colorTag: "#38BDF8",
         homeDir: res.homeDir || "/",
@@ -981,7 +1008,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions: { ...s.sessions, [res.sessionId]: sessionMeta },
         tabs: [...s.tabs, tab],
         activeTabId: tabId,
-        sidebarView: protocol === "telnet" ? "hosts" : "sftp",
+        sidebarView: protocol === "ssh" ? "sftp" : "hosts",
       }));
       toast.success(`已连接 ${label}`, { id: toastId });
     } catch (err) {

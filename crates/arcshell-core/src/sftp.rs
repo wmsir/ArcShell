@@ -437,7 +437,7 @@ impl SftpManager {
         if bytes.len() > MAX_EDITABLE_BYTES {
             return Err(anyhow!("file exceeds 2 MB inline editor limit"));
         }
-        Ok(String::from_utf8_lossy(&bytes).to_string())
+        Ok(crate::encoding::decode_remote_text(&bytes, None))
     }
 
     pub async fn write_text_file(&self, session_id: &str, path: &str, content: &str) -> Result<()> {

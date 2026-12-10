@@ -9,6 +9,10 @@ import {
   scanAltScreenState,
 } from "./highlightEngine";
 
+export type TerminalEncodingId = "utf-8" | "gbk" | "gb18030" | "big5";
+
+export type ZmodemTriggerKind = "sz_receive" | "rz_send" | "trzsz_receive" | "trzsz_send";
+
 export interface TermRecord {
   term: Terminal;
   fit: FitAddon;
@@ -17,6 +21,7 @@ export interface TermRecord {
   opened: boolean;
   openedSessionId: string;
   reconnectNonce: number;
+  encoding: TerminalEncodingId;
   recording: boolean;
   auditChunks: string[];
   auditBytes: number;
@@ -25,11 +30,32 @@ export interface TermRecord {
   altScreen: boolean;
   pendingAnsiTail: string;
   auditPendingTail: string;
+  zmodemReceiving: boolean;
+  zmodemChunks: Uint8Array[];
+  zmodemBytes: number;
+  zmodemLastTriggerAt: number;
 }
 
 export const termRegistry = new Map<string, TermRecord>();
 
 const MAX_AUDIT_CHARS = 4 * 1024 * 1024; // 4 MB cap per pane session log
+const MAX_ZMODEM_CAPTURE_BYTES = 64 * 1024 * 1024; // 64 MB safety cap
+
+export function normalizeTerminalEncoding(enc?: string | null): TerminalEncodingId {
+  const norm = (enc || "").trim().toLowerCase();
+  if (norm === "gbk" || norm === "cp936" || norm === "gb2312") return "gbk";
+  if (norm === "gb18030") return "gb18030";
+  if (norm === "big5" || norm === "cp950") return "big5";
+  return "utf-8";
+}
+
+function makeDecoder(encoding: TerminalEncodingId): TextDecoder {
+  try {
+    return new TextDecoder(encoding, { fatal: false });
+  } catch {
+    return new TextDecoder("utf-8", { fatal: false });
+  }
+}
 
 // Strip CSI / OSC / C0 control sequences (except \t, \n, \r) for clean readable .log export
 function stripAnsi(input: string): string {
@@ -51,20 +77,122 @@ export function decodeBase64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
+export function encodeBytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
+    bin += String.fromCharCode(...slice);
+  }
+  return btoa(bin);
+}
+
+function indexOfBytes(haystack: Uint8Array, needle: Uint8Array): number {
+  if (needle.length === 0 || haystack.length < needle.length) return -1;
+  outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+const SIG_SZ = new Uint8Array([0x2a, 0x18, 0x42, 0x30, 0x30]); // *\x18B00 (ZRQINIT)
+const SIG_RZ = new Uint8Array([0x2a, 0x18, 0x42, 0x30, 0x31]); // *\x18B01 (ZRINIT)
+const SIG_ZFIN = new Uint8Array([0x2a, 0x18, 0x42, 0x30, 0x38]); // *\x18B08 (ZFIN)
+const SIG_TRZSZ_S = new TextEncoder().encode("::TRZSZ:TRANSFER:S:");
+const SIG_TRZSZ_R = new TextEncoder().encode("::TRZSZ:TRANSFER:R:");
+
+export interface TerminalStreamHooks {
+  onCwdDetected?: (cwd: string) => void;
+  onZmodemTrigger?: (paneId: string, kind: ZmodemTriggerKind) => void;
+  onZmodemReceiveComplete?: (paneId: string, payload: Uint8Array) => void;
+}
+
+export function setPaneEncoding(paneId: string, encoding: string): TerminalEncodingId {
+  const norm = normalizeTerminalEncoding(encoding);
+  const rec = termRegistry.get(paneId);
+  if (rec && rec.encoding !== norm) {
+    rec.encoding = norm;
+    rec.decoder = makeDecoder(norm);
+    rec.highlightDecoder = makeDecoder(norm);
+    rec.pendingAnsiTail = "";
+    rec.auditPendingTail = "";
+  }
+  return norm;
+}
+
+export function getPaneEncoding(paneId: string): TerminalEncodingId {
+  return termRegistry.get(paneId)?.encoding ?? "utf-8";
+}
+
+export function cancelPaneZmodemCapture(paneId: string): void {
+  const rec = termRegistry.get(paneId);
+  if (!rec) return;
+  rec.zmodemReceiving = false;
+  rec.zmodemChunks = [];
+  rec.zmodemBytes = 0;
+}
+
 export function writeToPaneTerminal(
   paneId: string,
   bytes: number[] | Uint8Array,
   highlight?: { enabled: boolean; rules: HighlightRule[] },
-  onCwdDetected?: (cwd: string) => void
+  onCwdDetected?: (cwd: string) => void,
+  hooks?: TerminalStreamHooks
 ): void {
   const rec = termRegistry.get(paneId);
   if (!rec) return;
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (u8.length === 0) return;
 
+  // Handle active ZMODEM `sz` download stream capture
+  if (rec.zmodemReceiving) {
+    rec.zmodemChunks.push(u8);
+    rec.zmodemBytes += u8.length;
+    if (indexOfBytes(u8, SIG_ZFIN) >= 0 || rec.zmodemBytes >= MAX_ZMODEM_CAPTURE_BYTES) {
+      const merged = new Uint8Array(rec.zmodemBytes);
+      let offset = 0;
+      for (const c of rec.zmodemChunks) {
+        merged.set(c, offset);
+        offset += c.length;
+      }
+      rec.zmodemReceiving = false;
+      rec.zmodemChunks = [];
+      rec.zmodemBytes = 0;
+      hooks?.onZmodemReceiveComplete?.(paneId, merged);
+    }
+    return;
+  }
+
+  // Detect ZMODEM (sz/rz) or trzsz stream triggers (debounced 1.5s)
+  if (hooks?.onZmodemTrigger && Date.now() - rec.zmodemLastTriggerAt > 1500) {
+    if (indexOfBytes(u8, SIG_SZ) >= 0) {
+      rec.zmodemLastTriggerAt = Date.now();
+      rec.zmodemReceiving = true;
+      rec.zmodemChunks = [u8];
+      rec.zmodemBytes = u8.length;
+      hooks.onZmodemTrigger(paneId, "sz_receive");
+      return;
+    }
+    if (indexOfBytes(u8, SIG_RZ) >= 0) {
+      rec.zmodemLastTriggerAt = Date.now();
+      hooks.onZmodemTrigger(paneId, "rz_send");
+    } else if (indexOfBytes(u8, SIG_TRZSZ_S) >= 0) {
+      rec.zmodemLastTriggerAt = Date.now();
+      hooks.onZmodemTrigger(paneId, "trzsz_receive");
+    } else if (indexOfBytes(u8, SIG_TRZSZ_R) >= 0) {
+      rec.zmodemLastTriggerAt = Date.now();
+      hooks.onZmodemTrigger(paneId, "trzsz_send");
+    }
+  }
+
+  const cwdCb = hooks?.onCwdDetected ?? onCwdDetected;
   const needText = Boolean(
-    (highlight?.enabled && highlight.rules.length > 0) ||
-      onCwdDetected ||
+    rec.encoding !== "utf-8" ||
+      (highlight?.enabled && highlight.rules.length > 0) ||
+      cwdCb ||
       rec.pendingAnsiTail.length > 0
   );
 
@@ -75,9 +203,9 @@ export function writeToPaneTerminal(
     rec.pendingAnsiTail = nextTail;
 
     if (completeText) {
-      if (onCwdDetected) {
+      if (cwdCb) {
         const cwd = extractCwdFromOutput(completeText);
-        if (cwd) onCwdDetected(cwd);
+        if (cwd) cwdCb(cwd);
       }
 
       if (highlight?.enabled && highlight.rules.length > 0) {
@@ -115,14 +243,17 @@ export function resetPaneParserState(paneId: string): void {
   rec.altScreen = false;
   rec.pendingAnsiTail = "";
   rec.auditPendingTail = "";
-  rec.highlightDecoder = new TextDecoder("utf-8", { fatal: false });
+  rec.zmodemReceiving = false;
+  rec.zmodemChunks = [];
+  rec.zmodemBytes = 0;
+  rec.highlightDecoder = makeDecoder(rec.encoding);
 }
 
 export function setPaneRecording(paneId: string, enabled: boolean): void {
   const rec = termRegistry.get(paneId);
   if (!rec) return;
   if (enabled && !rec.recording) {
-    rec.decoder = new TextDecoder("utf-8", { fatal: false });
+    rec.decoder = makeDecoder(rec.encoding);
     rec.auditPendingTail = "";
     const stamp = new Date().toISOString();
     const header = `\n=== ArcShell Session Audit Started: ${stamp} ===\n`;

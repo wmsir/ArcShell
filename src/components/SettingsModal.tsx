@@ -44,6 +44,7 @@ import { TERMINAL_THEMES, UI_THEMES } from "../lib/themes";
 import { useAppStore } from "../store/useAppStore";
 import type {
   HighlightRule,
+  LocalShellOption,
   McpDefaultPolicy,
   McpHostAccessMode,
   McpSettings,
@@ -95,6 +96,7 @@ export const SettingsModal: React.FC = () => {
 
   const [dataDir, setDataDir] = useState("");
   const [vaultMode, setVaultMode] = useState("");
+  const [localShells, setLocalShells] = useState<LocalShellOption[]>([]);
   const [currentPinInput, setCurrentPinInput] = useState("");
   const [newPinInput, setNewPinInput] = useState("");
   const [pinSaving, setPinSaving] = useState(false);
@@ -126,6 +128,10 @@ export const SettingsModal: React.FC = () => {
       .getAppMeta()
       .then((meta) => setVaultMode(meta.vaultProtectionMode || ""))
       .catch(() => {});
+    void bridge
+      .listAvailableLocalShells()
+      .then((shells) => setLocalShells(shells))
+      .catch(() => setLocalShells([]));
   }, [settingsOpen, settingsInitialTab, loadKnownHosts, refreshMcpState]);
 
   useEffect(() => {
@@ -438,16 +444,47 @@ export const SettingsModal: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                  默认 SFTP 双栏本地下载目录
-                </label>
-                <input
-                  type="text"
-                  value={settings.defaultDownloadDir}
-                  onChange={(e) => void updateSettings({ defaultDownloadDir: e.target.value })}
-                  className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    默认 SFTP / ZMODEM 本地下载目录
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.defaultDownloadDir}
+                    onChange={(e) => void updateSettings({ defaultDownloadDir: e.target.value })}
+                    className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+                {isTauriRuntime() && (
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      本地终端 Shell（PowerShell / CMD / WSL / Git Bash）
+                    </label>
+                    <select
+                      value={settings.localShell || "auto"}
+                      onChange={(e) => void updateSettings({ localShell: e.target.value })}
+                      className="w-full h-8 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                    >
+                      {(localShells.length > 0
+                        ? localShells
+                        : [
+                            { id: "auto", label: "自动检测 (默认)", available: true },
+                            { id: "pwsh", label: "PowerShell 7 (pwsh)", available: true },
+                            { id: "powershell", label: "Windows PowerShell 5.1", available: true },
+                            { id: "cmd", label: "命令提示符 (CMD)", available: true },
+                            { id: "wsl", label: "WSL (Linux 子系统)", available: true },
+                            { id: "git-bash", label: "Git Bash", available: true },
+                          ]
+                      ).map((sh) => (
+                        <option key={sh.id} value={sh.id} disabled={!sh.available}>
+                          {sh.label}
+                          {!sh.available ? " (未安装)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Portable Config Directory Card */}
