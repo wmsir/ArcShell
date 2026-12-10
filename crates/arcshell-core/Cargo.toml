@@ -18,7 +18,7 @@ chrono = { version = "0.4", features = ["serde"] }
 aes-gcm = "0.10"
 argon2 = "0.6"
 ring = "0.17"
-sha2 = "0.10"
+sha2 = "0.11"
 base64 = "0.22"
 rand = "0.8"
 dirs = "6"
