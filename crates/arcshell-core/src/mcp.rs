@@ -65,6 +65,7 @@ pub struct McpEngine {
     policy: Arc<dyn McpPolicyEvaluator>,
     audit_store: Arc<McpAuditStore>,
     client_name: Arc<Mutex<String>>,
+    client_supports_elicitation: std::sync::atomic::AtomicBool,
     pending_approvals: Arc<Mutex<HashMap<String, oneshot::Sender<McpApprovalScope>>>>,
     session_grants: Arc<Mutex<HashSet<(String, String)>>>,
     host_temp_grants: Arc<Mutex<HashMap<String, i64>>>,
@@ -87,10 +88,16 @@ impl McpEngine {
             policy: default_policy_evaluator(),
             audit_store,
             client_name: Arc::new(Mutex::new("unknown-mcp-client".to_string())),
+            client_supports_elicitation: std::sync::atomic::AtomicBool::new(false),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
             session_grants: Arc::new(Mutex::new(HashSet::new())),
             host_temp_grants: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn client_supports_elicitation(&self) -> bool {
+        self.client_supports_elicitation
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn with_approval_callback(mut self, cb: Option<McpApprovalCallback>) -> Self {
@@ -290,6 +297,12 @@ impl McpEngine {
         }
         let response = match method {
             "initialize" => {
+                let has_elicitation = params
+                    .get("capabilities")
+                    .and_then(|c| c.get("elicitation"))
+                    .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+                self.client_supports_elicitation
+                    .store(has_elicitation, std::sync::atomic::Ordering::Relaxed);
                 let negotiated = Self::negotiate_protocol_version(
                     params.get("protocolVersion").and_then(|v| v.as_str()),
                 );
@@ -381,6 +394,12 @@ impl McpEngine {
                         *self.client_name.lock().await = full;
                     }
                 }
+                let has_elicitation = params
+                    .get("capabilities")
+                    .and_then(|c| c.get("elicitation"))
+                    .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+                self.client_supports_elicitation
+                    .store(has_elicitation, std::sync::atomic::Ordering::Relaxed);
                 let negotiated = Self::negotiate_protocol_version(
                     params.get("protocolVersion").and_then(|v| v.as_str()),
                 );
@@ -705,6 +724,16 @@ impl McpEngine {
                     ),
                 };
                 Ok((None, act, path, preview))
+            }
+            "sftp_rollback" => {
+                let bpath = opt_str(args, "backup_path").unwrap_or_default();
+                let tpath = opt_str(args, "target_path");
+                let preview = format!(
+                    "sftp_rollback {} -> {}",
+                    bpath,
+                    tpath.as_deref().unwrap_or("")
+                );
+                Ok((None, Some("rollback".into()), tpath, preview))
             }
             "ssh_connect" => {
                 let h = opt_str(args, "host").unwrap_or_default();
@@ -1038,7 +1067,10 @@ impl McpEngine {
                 if settings.mcp.redact_output_secrets
                     && (is_exec_tool(name)
                         || is_sftp_write_tool(name)
-                        || matches!(name, "sftp_read_file" | "server_telemetry"))
+                        || matches!(
+                            name,
+                            "sftp_read_file" | "server_telemetry" | "diagnose_host"
+                        ))
                 {
                     redact_mcp_value(&mut payload);
                 }
@@ -1428,8 +1460,14 @@ impl McpEngine {
                 let sid = required_str(&args, "session_id")?;
                 let remote_path = required_str(&args, "remote_path")?;
                 let content = required_str(&args, "content")?;
+                let backup_path = self.try_backup_remote_text_file(sid, remote_path).await;
                 self.core.sftp.write_text_file(sid, remote_path, content).await?;
-                Ok(json!({ "written": true, "remotePath": remote_path, "bytes": content.len() }))
+                Ok(json!({
+                    "written": true,
+                    "remotePath": remote_path,
+                    "bytes": content.len(),
+                    "backupPath": backup_path
+                }))
             }
             "sftp_upload" => {
                 if !settings.mcp.allow_sftp_write {
@@ -1476,10 +1514,12 @@ impl McpEngine {
                 let sid = required_str(&args, "session_id")?;
                 let action = required_str(&args, "action")?;
                 let path = required_str(&args, "path")?;
+                let mut backup_path: Option<String> = None;
                 match action {
                     "mkdir" => self.core.sftp.create_dir(sid, path).await?,
                     "rename" => {
                         let new_path = required_str(&args, "new_path")?;
+                        backup_path = self.try_backup_remote_text_file(sid, path).await;
                         self.core.sftp.rename(sid, path, new_path).await?;
                     }
                     "chmod" => {
@@ -1491,19 +1531,198 @@ impl McpEngine {
                             Some(v) => v,
                             None => self.core.sftp.is_remote_dir(sid, path).await.unwrap_or(false),
                         };
+                        if !is_dir {
+                            backup_path = self.try_backup_remote_text_file(sid, path).await;
+                        }
                         self.core.sftp.delete_entry(sid, path, is_dir).await?;
                     }
                     other => return Err(anyhow!("unsupported sftp_manage action: '{other}'")),
                 }
-                Ok(json!({ "ok": true, "action": action, "path": path }))
+                Ok(json!({ "ok": true, "action": action, "path": path, "backupPath": backup_path }))
+            }
+            "sftp_rollback" => {
+                if !settings.mcp.allow_sftp_write {
+                    return Err(anyhow!("MCP SFTP write operations are disabled by ArcShell settings (allowSftpWrite = false)"));
+                }
+                let sid = required_str(&args, "session_id")?;
+                let backup_path = required_str(&args, "backup_path")?;
+                let target_path = required_str(&args, "target_path")?;
+                if !backup_path.starts_with("/tmp/.arcshell-mcp-backups/")
+                    || backup_path.contains("..")
+                {
+                    return Err(anyhow!(
+                        "INVALID_BACKUP_PATH: backup_path must start with /tmp/.arcshell-mcp-backups/"
+                    ));
+                }
+                let content = self.core.sftp.read_text_file(sid, backup_path).await?;
+                self.core
+                    .sftp
+                    .write_text_file(sid, target_path, &content)
+                    .await?;
+                Ok(json!({
+                    "restored": true,
+                    "backupPath": backup_path,
+                    "targetPath": target_path,
+                    "bytes": content.len()
+                }))
             }
             "server_telemetry" => {
                 let sid = required_str(&args, "session_id")?;
                 let metrics = self.core.poll_telemetry(sid).await?;
                 Ok(serde_json::to_value(metrics)?)
             }
+            "diagnose_host" => {
+                let sid = self.resolve_or_auto_connect_session(&args).await?;
+                let journal_lines = args
+                    .get("include_journal_lines")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(30)
+                    .clamp(5, 100);
+                let metrics = self.core.poll_telemetry(&sid).await.ok();
+                let diag_cmd = format!(
+                    "printf '===FAILED_UNITS===\\n'; \
+                     (systemctl --failed --no-legend --no-pager 2>/dev/null | head -n 20 || true); \
+                     printf '===RECENT_ERRORS===\\n'; \
+                     (journalctl -p err -n {journal_lines} --no-pager 2>/dev/null || dmesg -T 2>/dev/null | tail -n {journal_lines} || true); \
+                     printf '===OOM_CHECK===\\n'; \
+                     (dmesg 2>/dev/null | grep -iE 'out of memory|oom-killer|killed process' | tail -n 10 || true)"
+                );
+                let probe = self
+                    .core
+                    .ssh
+                    .exec_command_with_timeout(&sid, &diag_cmd, Duration::from_secs(20))
+                    .await?;
+                let mut findings: Vec<Value> = Vec::new();
+                if let Some(ref m) = metrics {
+                    if m.cpu_percent >= 85.0 {
+                        findings.push(json!({
+                            "severity": "critical",
+                            "area": "cpu",
+                            "message": format!("High CPU usage: {:.1}%", m.cpu_percent)
+                        }));
+                    } else if m.cpu_percent >= 70.0 {
+                        findings.push(json!({
+                            "severity": "warn",
+                            "area": "cpu",
+                            "message": format!("Elevated CPU usage: {:.1}%", m.cpu_percent)
+                        }));
+                    }
+                    let mem_pct = if m.mem_total_kb > 0 {
+                        (m.mem_used_kb as f64 / m.mem_total_kb as f64) * 100.0
+                    } else {
+                        0.0
+                    };
+                    if mem_pct >= 90.0 {
+                        findings.push(json!({
+                            "severity": "critical",
+                            "area": "memory",
+                            "message": format!("High memory pressure: {:.1}% used", mem_pct)
+                        }));
+                    } else if mem_pct >= 80.0 {
+                        findings.push(json!({
+                            "severity": "warn",
+                            "area": "memory",
+                            "message": format!("Elevated memory usage: {:.1}% used", mem_pct)
+                        }));
+                    }
+                    for d in &m.disks {
+                        if d.use_percent >= 90.0 {
+                            findings.push(json!({
+                                "severity": "critical",
+                                "area": "disk",
+                                "message": format!("Disk {} ({}) is {:.1}% full", d.mount_point, d.filesystem, d.use_percent)
+                            }));
+                        } else if d.use_percent >= 80.0 {
+                            findings.push(json!({
+                                "severity": "warn",
+                                "area": "disk",
+                                "message": format!("Disk {} ({}) is {:.1}% full", d.mount_point, d.filesystem, d.use_percent)
+                            }));
+                        }
+                    }
+                }
+                let failed_units = extract_diag_section(&probe.stdout, "===FAILED_UNITS===", "===RECENT_ERRORS===");
+                let recent_errors = extract_diag_section(&probe.stdout, "===RECENT_ERRORS===", "===OOM_CHECK===");
+                let oom_events = extract_diag_section(&probe.stdout, "===OOM_CHECK===", "");
+                if !failed_units.is_empty() {
+                    findings.push(json!({
+                        "severity": "critical",
+                        "area": "systemd",
+                        "message": format!("{} failed systemd unit(s) detected", failed_units.lines().count())
+                    }));
+                }
+                if !oom_events.is_empty() {
+                    findings.push(json!({
+                        "severity": "critical",
+                        "area": "kernel_oom",
+                        "message": "Kernel OOM-killer events found in dmesg"
+                    }));
+                }
+                let overall_status = if findings.iter().any(|f| f["severity"] == "critical") {
+                    "critical"
+                } else if findings.iter().any(|f| f["severity"] == "warn") {
+                    "degraded"
+                } else {
+                    "healthy"
+                };
+                Ok(json!({
+                    "sessionId": sid,
+                    "overallStatus": overall_status,
+                    "findings": findings,
+                    "telemetry": metrics,
+                    "failedSystemdUnits": failed_units,
+                    "recentErrors": recent_errors,
+                    "oomEvents": oom_events
+                }))
+            }
             other => Err(anyhow!("unknown MCP tool: '{other}'")),
         }
+    }
+
+    async fn try_backup_remote_text_file(&self, session_id: &str, remote_path: &str) -> Option<String> {
+        let existing = self.core.sftp.read_text_file(session_id, remote_path).await.ok()?;
+        let _ = self.core.sftp.create_dir(session_id, "/tmp/.arcshell-mcp-backups").await;
+        let base = remote_path
+            .rsplit('/')
+            .find(|s| !s.is_empty())
+            .unwrap_or("file");
+        let clean: String = base
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+            .take(48)
+            .collect();
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+        let backup_path = format!("/tmp/.arcshell-mcp-backups/{stamp}_{clean}");
+        self.core
+            .sftp
+            .write_text_file(session_id, &backup_path, &existing)
+            .await
+            .ok()?;
+        Some(backup_path)
+    }
+
+    async fn resolve_or_auto_connect_session(&self, args: &Value) -> Result<String> {
+        if let Some(sid) = opt_str(args, "session_id") {
+            return Ok(sid);
+        }
+        let host_ref = opt_str(args, "host_name")
+            .or_else(|| opt_str(args, "host_id"))
+            .ok_or_else(|| anyhow!("session_id or host_name is required"))?;
+        let saved = self.core.storage.list_hosts().await;
+        let matched = saved
+            .iter()
+            .find(|h| h.id == host_ref || h.name.eq_ignore_ascii_case(&host_ref))
+            .ok_or_else(|| anyhow!("saved host not found: '{host_ref}'"))?;
+        let active = self.core.ssh.list_active_sessions().await;
+        if let Some(existing) = active
+            .iter()
+            .find(|s| s.source_host_id.as_deref() == Some(matched.id.as_str()))
+        {
+            return Ok(existing.session_id.clone());
+        }
+        let cb = self.host_key_cb.clone();
+        let res = self.core.connect_saved_host(&matched.id, cb).await?;
+        Ok(res.session_id)
     }
 
     async fn execute_awaited_transfer(
@@ -1720,6 +1939,14 @@ fn summarize_tool_args(tool: &str, args: &Value) -> String {
             opt_str(args, "action").unwrap_or_default(),
             opt_str(args, "path").unwrap_or_default()
         ),
+        "sftp_rollback" => format!(
+            "{} -> {}",
+            opt_str(args, "backup_path").unwrap_or_default(),
+            opt_str(args, "target_path").unwrap_or_default()
+        ),
+        "diagnose_host" => opt_str(args, "host_name")
+            .or_else(|| opt_str(args, "session_id"))
+            .unwrap_or_else(|| "host".into()),
         _ => tool.to_string(),
     }
 }
@@ -1851,6 +2078,21 @@ fn jsonrpc_err(id: Option<Value>, code: i64, message: &str) -> Value {
     })
 }
 
+fn extract_diag_section(raw: &str, start_marker: &str, end_marker: &str) -> String {
+    let Some(pos) = raw.find(start_marker) else {
+        return String::new();
+    };
+    let after = &raw[pos + start_marker.len()..];
+    let slice = if end_marker.is_empty() {
+        after
+    } else if let Some(end_pos) = after.find(end_marker) {
+        &after[..end_pos]
+    } else {
+        after
+    };
+    slice.trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1948,7 +2190,7 @@ mod tests {
             .await
             .unwrap();
         let tools_arr = tools["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools_arr.len(), 15);
+        assert_eq!(tools_arr.len(), 17);
         // Verify annotations & stripped credential schema on ssh_connect
         let list_hosts_tool = tools_arr.iter().find(|t| t["name"] == "list_hosts").unwrap();
         assert_eq!(list_hosts_tool["annotations"]["readOnlyHint"], true);

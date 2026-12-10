@@ -1,23 +1,32 @@
 use crate::models::{SftpEntry, TransferDirection, TransferProgressEvent, TransferStatus};
 use crate::ssh::SshManager;
+use crate::storage::StorageManager;
 use anyhow::{anyhow, Context, Result};
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, FilePermissions, OpenFlags};
 use std::collections::{HashMap, HashSet};
+use std::io::SeekFrom;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{watch, Mutex, Semaphore};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
 pub type ProgressCallback = Arc<dyn Fn(TransferProgressEvent) + Send + Sync>;
 
-const CHUNK_SIZE: usize = 256 * 1024;
-const MAX_CONCURRENT_TRANSFERS: usize = 3;
+const DEFAULT_CHUNK_SIZE: usize = 256 * 1024;
+const DEFAULT_MAX_CONCURRENT_TRANSFERS: usize = 3;
 const MAX_RECURSION_DEPTH: usize = 64;
 const MAX_EDITABLE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy)]
+struct SftpTransferTuning {
+    concurrency: usize,
+    chunk_size_bytes: usize,
+    speed_limit_bps: u64,
+}
 
 #[derive(Clone)]
 struct CancelHandle {
@@ -53,17 +62,49 @@ impl CancelHandle {
 
 pub struct SftpManager {
     ssh: Arc<SshManager>,
+    storage: Arc<StorageManager>,
     cancels: Arc<Mutex<HashMap<String, (String, CancelHandle)>>>,
-    semaphore: Arc<Semaphore>,
+    semaphore: Arc<Mutex<(usize, Arc<Semaphore>)>>,
 }
 
 impl SftpManager {
-    pub fn new(ssh: Arc<SshManager>) -> Self {
+    pub fn new(ssh: Arc<SshManager>, storage: Arc<StorageManager>) -> Self {
         Self {
             ssh,
+            storage,
             cancels: Arc::new(Mutex::new(HashMap::new())),
-            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSFERS)),
+            semaphore: Arc::new(Mutex::new((
+                DEFAULT_MAX_CONCURRENT_TRANSFERS,
+                Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_TRANSFERS)),
+            ))),
         }
+    }
+
+    async fn resolve_tuning(&self) -> (SftpTransferTuning, Arc<Semaphore>) {
+        let s = self.storage.get_settings().await;
+        let concurrency = (s.sftp_concurrency as usize).clamp(1, 16);
+        let chunk_kb = (s.sftp_chunk_size_kb as usize).clamp(32, 4096);
+        let chunk_size_bytes = chunk_kb * 1024;
+        let speed_limit_bps = u64::from(s.sftp_speed_limit_kbps) * 1024;
+        let sem = {
+            let mut guard = self.semaphore.lock().await;
+            if guard.0 != concurrency {
+                *guard = (concurrency, Arc::new(Semaphore::new(concurrency)));
+            }
+            guard.1.clone()
+        };
+        (
+            SftpTransferTuning {
+                concurrency,
+                chunk_size_bytes: if chunk_size_bytes == 0 {
+                    DEFAULT_CHUNK_SIZE
+                } else {
+                    chunk_size_bytes
+                },
+                speed_limit_bps,
+            },
+            sem,
+        )
     }
 
     async fn get_sftp(&self, session_id: &str) -> Result<Arc<SftpSession>> {
@@ -552,6 +593,8 @@ impl SftpManager {
             ensure_remote_dir_recursive(&sftp, &dir).await?;
         }
 
+        let (tuning, sem_shared) = self.resolve_tuning().await;
+        let _ = tuning.concurrency;
         let mut task_ids = Vec::with_capacity(pending_files.len());
         for (local_path, remote_path, total_bytes) in pending_files {
             let task_id = Uuid::new_v4().to_string();
@@ -577,7 +620,7 @@ impl SftpManager {
             });
 
             let sftp_cloned = sftp.clone();
-            let sem = self.semaphore.clone();
+            let sem = sem_shared.clone();
             let cancels_map = self.cancels.clone();
             let cb = on_progress.clone();
             let sid = session_id.to_string();
@@ -596,6 +639,7 @@ impl SftpManager {
                     remote_path,
                     file_name,
                     total_bytes,
+                    tuning,
                     cb,
                 )
                 .await;
@@ -683,6 +727,8 @@ impl SftpManager {
             }
         }
 
+        let (tuning, sem_shared) = self.resolve_tuning().await;
+        let _ = tuning.concurrency;
         let mut task_ids = Vec::with_capacity(pending_files.len());
         for (remote_file, local_file, known_size) in pending_files {
             let task_id = Uuid::new_v4().to_string();
@@ -708,7 +754,7 @@ impl SftpManager {
             });
 
             let sftp_cloned = sftp.clone();
-            let sem = self.semaphore.clone();
+            let sem = sem_shared.clone();
             let cancels_map = self.cancels.clone();
             let cb = on_progress.clone();
             let sid = session_id.to_string();
@@ -727,6 +773,7 @@ impl SftpManager {
                     local_str,
                     file_name,
                     known_size,
+                    tuning,
                     cb,
                 )
                 .await;
@@ -737,6 +784,28 @@ impl SftpManager {
 
         Ok(task_ids)
     }
+}
+
+async fn pace_bandwidth(
+    session_bytes: u64,
+    started: Instant,
+    speed_limit_bps: u64,
+    cancel_handle: &CancelHandle,
+) -> Result<()> {
+    if speed_limit_bps == 0 || session_bytes == 0 {
+        return Ok(());
+    }
+    let expected_secs = session_bytes as f64 / speed_limit_bps as f64;
+    let actual_secs = started.elapsed().as_secs_f64();
+    if expected_secs > actual_secs + 0.005 {
+        let wait = Duration::from_secs_f64((expected_secs - actual_secs).min(2.0));
+        tokio::select! {
+            biased;
+            _ = cancel_handle.cancelled() => return Err(anyhow!("cancelled")),
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -752,6 +821,7 @@ async fn run_upload_task(
     remote_path: String,
     file_name: String,
     total_bytes: u64,
+    tuning: SftpTransferTuning,
     on_progress: ProgressCallback,
 ) {
     let permit = tokio::select! {
@@ -817,7 +887,7 @@ async fn run_upload_task(
     let result: Result<u64> = async {
         let mut local_file = tokio::fs::File::open(&local_path).await?;
         let mut remote_file = sftp.create(&remote_path).await?;
-        let mut buf = vec![0u8; CHUNK_SIZE];
+        let mut buf = vec![0u8; tuning.chunk_size_bytes];
         let mut transferred = 0u64;
         let started = Instant::now();
         let mut last_emit = Instant::now();
@@ -850,6 +920,10 @@ async fn run_upload_task(
             }
 
             transferred += read_res as u64;
+            if let Err(e) = pace_bandwidth(transferred, started, tuning.speed_limit_bps, &cancel_handle).await {
+                let _ = remote_file.shutdown().await;
+                return Err(e);
+            }
 
             if last_emit.elapsed().as_millis() >= 80 {
                 let elapsed = started.elapsed().as_secs_f64().max(0.05);
@@ -931,6 +1005,7 @@ async fn run_download_task(
     local_str: String,
     file_name: String,
     known_size: u64,
+    tuning: SftpTransferTuning,
     on_progress: ProgressCallback,
 ) {
     let permit = tokio::select! {
@@ -1003,30 +1078,54 @@ async fn run_download_task(
         error: None,
     });
 
-    // Stage download into a sibling .part file so cancelling or failing never destroys
-    // a pre-existing local file at `local_path`.
-    let part_path = PathBuf::from(format!(
-        "{}.arcshell.{}.part",
-        local_path.display(),
-        &task_id[..8.min(task_id.len())]
-    ));
+    // Deterministic sibling .arcshell.part file enables byte-offset download resume
+    // while never destroying an existing completed file at `local_path`.
+    let part_path = PathBuf::from(format!("{}.arcshell.part", local_path.display()));
 
     let result: Result<u64> = async {
         if let Some(parent) = local_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        if let Ok(meta) = tokio::fs::symlink_metadata(&local_path).await {
-            if meta.file_type().is_symlink() {
-                return Err(anyhow!(
-                    "refusing to overwrite local symlink '{}'",
-                    local_path.display()
-                ));
-            }
+        let is_symlink = tokio::fs::symlink_metadata(&local_path)
+            .await
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+        if is_symlink {
+            return Err(anyhow!(
+                "refusing to overwrite local symlink '{}'",
+                local_path.display()
+            ));
         }
+
+        let existing_part_len = tokio::fs::metadata(&part_path)
+            .await
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .unwrap_or(0);
+
         let mut remote_file = sftp.open(&remote_path).await?;
-        let mut local_file = tokio::fs::File::create(&part_path).await?;
-        let mut buf = vec![0u8; CHUNK_SIZE];
-        let mut transferred = 0u64;
+        let (mut local_file, resume_offset) =
+            if existing_part_len > 0 && total_bytes > 0 && existing_part_len < total_bytes {
+                remote_file.seek(SeekFrom::Start(existing_part_len)).await?;
+                let f = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .append(true)
+                    .open(&part_path)
+                    .await?;
+                log::info!(
+                    "Resuming SFTP download '{}' from offset {} / {}",
+                    file_name,
+                    existing_part_len,
+                    total_bytes
+                );
+                (f, existing_part_len)
+            } else {
+                (tokio::fs::File::create(&part_path).await?, 0u64)
+            };
+
+        let mut buf = vec![0u8; tuning.chunk_size_bytes];
+        let mut transferred = resume_offset;
+        let mut session_bytes = 0u64;
         let started = Instant::now();
         let mut last_emit = Instant::now();
 
@@ -1046,10 +1145,12 @@ async fn run_download_task(
             }
             local_file.write_all(&buf[..n]).await?;
             transferred += n as u64;
+            session_bytes += n as u64;
+            pace_bandwidth(session_bytes, started, tuning.speed_limit_bps, &cancel_handle).await?;
 
             if last_emit.elapsed().as_millis() >= 80 {
                 let elapsed = started.elapsed().as_secs_f64().max(0.05);
-                let speed_bps = (transferred as f64 / elapsed) as u64;
+                let speed_bps = (session_bytes as f64 / elapsed) as u64;
                 on_progress(TransferProgressEvent {
                     task_id: task_id.clone(),
                     session_id: session_id.clone(),
@@ -1102,7 +1203,14 @@ async fn run_download_task(
             });
         }
         Err(e) => {
-            let _ = tokio::fs::remove_file(&part_path).await;
+            // Preserve non-empty .arcshell.part so retrying resumes from interrupted offset.
+            let keep_partial = tokio::fs::metadata(&part_path)
+                .await
+                .ok()
+                .is_some_and(|m| m.len() > 0 && total_bytes > 0 && m.len() < total_bytes);
+            if !keep_partial {
+                let _ = tokio::fs::remove_file(&part_path).await;
+            }
             let is_cancel = cancel_handle.is_cancelled();
             on_progress(TransferProgressEvent {
                 task_id,

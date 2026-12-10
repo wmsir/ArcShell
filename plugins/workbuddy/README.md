@@ -8,7 +8,7 @@
 
 - [`mcp.stdio.json`](mcp.stdio.json)：WorkBuddy 本地 Stdio 连接器配置（推荐，无需配置 Token，自动桥接正在运行的 ArcShell 桌面端审批弹窗）。
 - [`mcp.http.json`](mcp.http.json)：WorkBuddy Streamable HTTP 连接器配置（Token 通过 `${ARCSHELL_MCP_TOKEN}` 环境变量注入，绝不硬编码）。
-- [`permissions.recommended.json`](permissions.recommended.json)：基于工具行为标注自动生成的 WorkBuddy 权限矩阵（6 个只读/低危工具自动放行，6 个写/执行工具默认 `ask`）。
+- [`permissions.recommended.json`](permissions.recommended.json)：基于工具行为标注自动生成的 WorkBuddy 权限矩阵（7 个只读/低危工具自动放行，7 个写/执行工具默认 `ask`）。
 - [`skills/arcshell-ops/SKILL.md`](skills/arcshell-ops/SKILL.md)：WorkBuddy 标准 Skill 技能包，可直接导入 `~/.workbuddy/skills/arcshell-ops/`。
 - [`install.mjs`](install.mjs)：零依赖跨平台一键安装/卸载脚本。
 

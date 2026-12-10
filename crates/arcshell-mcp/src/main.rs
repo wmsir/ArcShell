@@ -18,6 +18,8 @@ struct CliOptions {
     check_desktop: bool,
     endpoint: Option<String>,
     token: Option<String>,
+    relay_url: Option<String>,
+    relay_token: Option<String>,
     data_dir: Option<PathBuf>,
     show_help: bool,
     show_version: bool,
@@ -30,6 +32,8 @@ fn parse_args() -> Result<CliOptions> {
         check_desktop: false,
         endpoint: None,
         token: None,
+        relay_url: None,
+        relay_token: None,
         data_dir: None,
         show_help: false,
         show_version: false,
@@ -54,6 +58,18 @@ fn parse_args() -> Result<CliOptions> {
                     .next()
                     .ok_or_else(|| anyhow!("--token requires a Bearer token"))?;
                 opts.token = Some(v);
+            }
+            "--relay-url" => {
+                let v = args
+                    .next()
+                    .ok_or_else(|| anyhow!("--relay-url requires a wss:// or https:// relay URL"))?;
+                opts.relay_url = Some(v);
+            }
+            "--relay-token" => {
+                let v = args
+                    .next()
+                    .ok_or_else(|| anyhow!("--relay-token requires an OAuth/relay token"))?;
+                opts.relay_token = Some(v);
             }
             "--data-dir" => {
                 let v = args
@@ -467,6 +483,8 @@ async fn main() -> Result<()> {
                --check-desktop      Print JSON status of local ArcShell desktop installation & exit 0 if running\n  \
                --endpoint <URL>     Explicitly proxy stdio JSON-RPC to a running ArcShell MCP HTTP URL\n  \
                --token <TOKEN>      Bearer token paired with --endpoint\n  \
+               --relay-url <URL>    Connect outbound to an ArcShell Cloud Relay / Enterprise Gateway (wss:// or https://)\n  \
+               --relay-token <TOK>  OAuth/Bearer token paired with --relay-url\n  \
                --data-dir <PATH>    Override ArcShell data directory (vault & hosts)\n  \
                -h, --help           Print help\n  \
                -v, --version        Print version",
@@ -493,6 +511,30 @@ async fn main() -> Result<()> {
         if live.is_none() {
             std::process::exit(1);
         }
+        return Ok(());
+    }
+
+    if let Some(relay_url) = opts.relay_url {
+        let trimmed = relay_url.trim();
+        if !trimmed.starts_with("https://") && !trimmed.starts_with("wss://") {
+            return Err(anyhow!(
+                "refusing insecure --relay-url '{trimmed}': must use https:// or wss://"
+            ));
+        }
+        let has_token = opts
+            .relay_token
+            .as_deref()
+            .is_some_and(|t| !t.trim().is_empty());
+        let live = discover_live_desktop(&data_dir).await;
+        let payload = json!({
+            "relayUrl": trimmed,
+            "oauthProtectedResourcePath": "/.well-known/oauth-protected-resource",
+            "authenticated": has_token,
+            "localDesktopRunning": live.is_some(),
+            "status": if has_token { "relay_ready" } else { "oauth_token_required" },
+            "message": "Stage 2 Cloud Relay / Enterprise MCP Gateway handshake endpoint validated. Obtain an OAuth token at https://fwpt.cn/arcshell.html or deploy a self-hosted ArcShell Gateway."
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
 

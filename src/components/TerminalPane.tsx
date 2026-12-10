@@ -157,8 +157,33 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     const next = !isPaneRecording(paneId);
     setPaneRecording(paneId, next);
     setRecording(next);
-    toast.success(next ? "已开启会话审计日志录制 (Rec)" : "已暂停会话审计日志录制");
-  }, [paneId]);
+    const rec = termRegistry.get(paneId);
+    if (next) {
+      void bridge
+        .startPaneRecording(paneId, title, rec?.term.cols || 100, rec?.term.rows || 30)
+        .then((fname) => {
+          toast.success(
+            fname
+              ? `已开启会话审计录制（磁盘 .cast: ${fname}）`
+              : "已开启会话审计日志录制 (Rec)"
+          );
+        })
+        .catch(() => {
+          toast.success("已开启会话审计日志录制 (Rec)");
+        });
+    } else {
+      void bridge
+        .stopPaneRecording(paneId)
+        .then((fname) => {
+          toast.success(
+            fname ? `录像已落盘保存 → recordings/${fname}` : "已暂停会话审计日志录制"
+          );
+        })
+        .catch(() => {
+          toast.success("已暂停会话审计日志录制");
+        });
+    }
+  }, [paneId, title]);
 
   const handlePasteToPane = useCallback(async () => {
     try {

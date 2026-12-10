@@ -18,7 +18,9 @@
 | `sftp_upload` | `medium` | `false` | `true` | `session_id`, `local_paths`, `remote_dir` | Upload local files or folders via SFTP |
 | `sftp_download` | `low` | `false` | `false` | `session_id`, `remote_path`, `local_dir` | Download remote files or folders via SFTP |
 | `sftp_manage` | `high` | `false` | `true` | `session_id`, `action`, `path` | Manage remote files (mkdir/rename/chmod/delete) |
+| `sftp_rollback` | `medium` | `false` | `true` | `session_id`, `backup_path`, `target_path` | Rollback a remote file from automatic MCP backup |
 | `server_telemetry` | `low` | `true` | `false` | `session_id` | Collect live Linux server telemetry |
+| `diagnose_host` | `low` | `true` | `false` | — | Run one-shot structured host health diagnosis |
 
 ## Tool Details
 
@@ -140,11 +142,27 @@ Perform a single remote SFTP filesystem mutation: mkdir, rename, chmod, or delet
 - `mode`: Octal permission mode string such as "755" or "644" (required when action is "chmod").
 - `is_dir`: Optional boolean for action="delete" indicating whether path is a directory (auto-detected if omitted).
 
+### `sftp_rollback`
+
+Restore a remote file from a backup_path created automatically before sftp_write_file or sftp_manage. Use immediately when a config edit caused a service check (e.g. nginx -t) to fail. Only restores backups located under /tmp/.arcshell-mcp-backups/.
+
+- `session_id` (required): Active SSH session ID returned by ssh_connect or list_sessions.
+- `backup_path` (required): Backup file path returned in backupPath by a previous sftp_write_file or sftp_manage call.
+- `target_path` (required): Destination remote file path to restore, e.g. "/etc/nginx/conf.d/app.conf".
+
 ### `server_telemetry`
 
 Collect structured real-time Linux server metrics in ONE read-only call: CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux host.
 
 - `session_id` (required): Active SSH session ID returned by ssh_connect or list_sessions.
+
+### `diagnose_host`
+
+Run a single read-only diagnostic bundle on an active SSH session (uptime, CPU/memory/disk pressure, failed systemd units, top processes, recent OOM/kernel errors, listening ports) and return a structured JSON health report with findings and severity. Prefer this over chaining 5+ ssh_exec commands during incident triage — saves tokens and requires no destructive shell approval. Pass session_id (or host_name to auto-connect).
+
+- `session_id`: Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name`: Optional saved host name or ID to auto-connect if session_id is omitted.
+- `include_journal_lines`: Optional number of recent error journal lines to inspect (default 30, max 100).
 
 ## Error Codes & Next Steps
 

@@ -1716,10 +1716,7 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 let first_alias = val.split_whitespace().next().unwrap_or(&val).to_string();
                 current = Some(Block {
                     alias: first_alias,
-                    totp_secret: None,
-                encoding: None,
-                legacy_compat: false,
-                serial_baud: None,
+                    ..Default::default()
                 });
             }
         } else if let Some(b) = current.as_mut() {
@@ -2868,10 +2865,10 @@ Host *
             .export_config_bundle(ConfigBundleExportOptions {
                 include_secrets: true,
                 encrypt_passphrase: Some("BundleKey#99".into()),
-                totp_secret: None,
-                encoding: None,
-                legacy_compat: false,
-                serial_baud: None,
+                include_hosts: true,
+                include_snippets: true,
+                include_settings: true,
+                include_known_hosts: true,
             })
             .await
             .unwrap();

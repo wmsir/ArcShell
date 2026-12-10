@@ -366,6 +366,27 @@ async fn handle_http_connection(
         return Ok(());
     }
 
+    if method == "GET" && path == "/.well-known/oauth-protected-resource" {
+        let host_hdr = headers
+            .get("host")
+            .map(String::as_str)
+            .unwrap_or("127.0.0.1:17890");
+        write_http_json(
+            &mut stream,
+            200,
+            "OK",
+            &json!({
+                "resource": format!("http://{host_hdr}/mcp"),
+                "authorization_servers": [format!("http://{host_hdr}")],
+                "bearer_methods_supported": ["header"],
+                "scopes_supported": ["arcshell:read", "arcshell:exec", "arcshell:sftp"],
+                "resource_documentation": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/security-model.md"
+            }),
+        )
+        .await?;
+        return Ok(());
+    }
+
     if path != "/mcp" {
         write_http_json(&mut stream, 404, "Not Found", &json!({ "error": "endpoint not found" })).await?;
         return Ok(());

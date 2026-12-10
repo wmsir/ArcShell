@@ -8,6 +8,7 @@ pub mod mcp;
 pub mod mcp_http;
 pub mod mcp_policy;
 pub mod models;
+pub mod recorder;
 pub mod serial;
 pub mod sftp;
 pub mod ssh;
@@ -20,6 +21,7 @@ pub mod zmodem;
 use crate::models::{
     ConnectResult, GenerateKeyRequest, HostConfig, HostProtocol, ServerMetrics, SshKeyInfo,
 };
+use crate::recorder::SessionRecorderManager;
 use crate::serial::SerialManager;
 use crate::sftp::SftpManager;
 use crate::ssh::{HostKeyPromptCallback, SshManager, TerminalCloseCallback, TerminalDataCallback};
@@ -41,6 +43,7 @@ pub struct ArcShellCore {
     pub serial: Arc<SerialManager>,
     pub sftp: Arc<SftpManager>,
     pub tunnels: Arc<TunnelManager>,
+    pub recorder: Arc<SessionRecorderManager>,
     net_snapshots: Arc<Mutex<HashMap<String, NetSnapshot>>>,
 }
 
@@ -51,8 +54,9 @@ impl ArcShellCore {
         let ssh = Arc::new(SshManager::new(storage.clone()));
         let telnet = Arc::new(TelnetManager::new());
         let serial = Arc::new(SerialManager::new());
-        let sftp = Arc::new(SftpManager::new(ssh.clone()));
+        let sftp = Arc::new(SftpManager::new(ssh.clone(), storage.clone()));
         let tunnels = Arc::new(TunnelManager::new(ssh.clone()));
+        let recorder = Arc::new(SessionRecorderManager::new(storage.data_dir()));
         Ok(Self {
             storage,
             ssh,
@@ -60,6 +64,7 @@ impl ArcShellCore {
             serial,
             sftp,
             tunnels,
+            recorder,
             net_snapshots: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -106,17 +111,39 @@ impl ArcShellCore {
         on_data: TerminalDataCallback,
         on_close: TerminalCloseCallback,
     ) -> Result<()> {
+        let settings = self.storage.get_settings().await;
+        if settings.auto_record_sessions {
+            let title = self
+                .ssh
+                .get_session(session_id)
+                .await
+                .map(|s| s.host_label.clone())
+                .unwrap_or_else(|_| session_id.to_string());
+            let _ = self.recorder.start_recording(pane_id, &title, cols, rows);
+        }
+
+        let rec_data = self.recorder.clone();
+        let wrapped_data: TerminalDataCallback = Arc::new(move |pid, bytes| {
+            rec_data.record_output(&pid, &bytes);
+            on_data(pid, bytes);
+        });
+        let rec_close = self.recorder.clone();
+        let wrapped_close: TerminalCloseCallback = Arc::new(move |pid, reason| {
+            rec_close.stop_recording(&pid);
+            on_close(pid, reason);
+        });
+
         if self.telnet.has_session(session_id).await {
             self.telnet
-                .open_shell(session_id, pane_id, cols, rows, on_data, on_close)
+                .open_shell(session_id, pane_id, cols, rows, wrapped_data, wrapped_close)
                 .await
         } else if self.serial.has_session(session_id).await {
             self.serial
-                .open_shell(session_id, pane_id, on_data, on_close)
+                .open_shell(session_id, pane_id, wrapped_data, wrapped_close)
                 .await
         } else {
             self.ssh
-                .open_shell(session_id, pane_id, cols, rows, on_data, on_close)
+                .open_shell(session_id, pane_id, cols, rows, wrapped_data, wrapped_close)
                 .await
         }
     }

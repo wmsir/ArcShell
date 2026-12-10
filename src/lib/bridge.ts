@@ -46,6 +46,7 @@ import type {
   QuickConnectRequest,
   SerialPortInfo,
   ServerMetrics,
+  SessionRecordingInfo,
   SftpEntry,
   Snippet,
   SshKeyInfo,
@@ -847,6 +848,42 @@ export const bridge = {
       paneId,
       dataB64,
     });
+  },
+
+  async startPaneRecording(
+    paneId: string,
+    title: string,
+    cols: number,
+    rows: number
+  ): Promise<string | null> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string>("start_pane_recording", { paneId, title, cols, rows });
+    }
+    return null;
+  },
+
+  async stopPaneRecording(paneId: string): Promise<string | null> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<string | null>("stop_pane_recording", { paneId });
+    }
+    return null;
+  },
+
+  async listSessionRecordings(): Promise<SessionRecordingInfo[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<SessionRecordingInfo[]>("list_session_recordings");
+    }
+    return [];
+  },
+
+  async readSessionRecording(fileName: string): Promise<string> {
+    return callBackend<string>("read_session_recording", { fileName });
+  },
+
+  async deleteSessionRecording(fileName: string): Promise<void> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      await callBackend<void>("delete_session_recording", { fileName });
+    }
   },
 
   async resizeShellPane(

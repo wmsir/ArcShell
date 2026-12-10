@@ -52,7 +52,9 @@ TOOL_ORDER = [
     "sftp_upload",
     "sftp_download",
     "sftp_manage",
+    "sftp_rollback",
     "server_telemetry",
+    "diagnose_host",
 ]
 
 REQUIRED_PROTOCOL_VERSIONS = [

@@ -64,7 +64,9 @@
 | `sftp_upload` | 上传本地文件或目录到服务器 | `medium` | — | ⚠️ | 将本机文件或文件夹批量上传至远程服务器的指定目录 | [中文](mcp/zh/tools/sftp_upload.md) / [EN](mcp/en/tools/sftp_upload.md) |
 | `sftp_download` | 从服务器下载文件或目录到本地 | `low` | — | — | 将远程服务器上的文件或文件夹下载到本机指定目录（不修改远端） | [中文](mcp/zh/tools/sftp_download.md) / [EN](mcp/en/tools/sftp_download.md) |
 | `sftp_manage` | 管理远程文件（新建目录/重命名/权限/删除） | `high` | — | ⚠️ | 对远程文件或目录执行创建目录、重命名、修改权限（chmod）或删除操作 | [中文](mcp/zh/tools/sftp_manage.md) / [EN](mcp/en/tools/sftp_manage.md) |
+| `sftp_rollback` | 从自动备份回滚远程文件 | `medium` | — | ⚠️ | 将远程文件从 MCP 修改前自动生成的快照备份安全回滚还原 | [中文](mcp/zh/tools/sftp_rollback.md) / [EN](mcp/en/tools/sftp_rollback.md) |
 | `server_telemetry` | 采集服务器实时健康与负载指标 | `low` | ✅ | — | 一键只读采集 Linux 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标 | [中文](mcp/zh/tools/server_telemetry.md) / [EN](mcp/en/tools/server_telemetry.md) |
+| `diagnose_host` | 一键生成服务器健康诊断报告 | `low` | ✅ | — | 一次只读调用完成服务器全面健康诊断（负载、磁盘、内存、失败服务、OOM 日志与监听端口） | [中文](mcp/zh/tools/diagnose_host.md) / [EN](mcp/en/tools/diagnose_host.md) |
 
 ## 三、内置运维剧本（MCP Prompts）
 

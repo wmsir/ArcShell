@@ -499,6 +499,40 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
     }
   },
   {
+    "name": "sftp_rollback",
+    "risk": "medium",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "title": {
+      "zh": "从自动备份回滚远程文件",
+      "en": "Rollback a remote file from automatic MCP backup"
+    },
+    "summary": {
+      "zh": "将远程文件从 MCP 修改前自动生成的快照备份安全回滚还原",
+      "en": "Restore a remote file from the automatic pre-write backup snapshot"
+    },
+    "approval": {
+      "zh": "AI（{client}）请求在 {host} 回滚文件：{summary}",
+      "en": "AI ({client}) requested to rollback file on {host}: {summary}"
+    },
+    "docsMd": "mcp/zh/tools/sftp_rollback.md",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_rollback.md",
+    "requiredParams": [
+      "session_id",
+      "backup_path",
+      "target_path"
+    ],
+    "params": {
+      "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
+      "backup_path": "Backup file path returned in backupPath by a previous sftp_write_file or sftp_manage call.",
+      "target_path": "Destination remote file path to restore, e.g. \"/etc/nginx/conf.d/app.conf\"."
+    }
+  },
+  {
     "name": "server_telemetry",
     "risk": "low",
     "annotations": {
@@ -526,6 +560,36 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
     ],
     "params": {
       "session_id": "Active SSH session ID returned by ssh_connect or list_sessions."
+    }
+  },
+  {
+    "name": "diagnose_host",
+    "risk": "low",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "title": {
+      "zh": "一键生成服务器健康诊断报告",
+      "en": "Run one-shot structured host health diagnosis"
+    },
+    "summary": {
+      "zh": "一次只读调用完成服务器全面健康诊断（负载、磁盘、内存、失败服务、OOM 日志与监听端口）",
+      "en": "One-shot read-only server diagnosis covering load, disk, memory, failed services, OOM logs, and ports"
+    },
+    "approval": {
+      "zh": "AI（{client}）请求对 {host} 执行只读健康诊断报告",
+      "en": "AI ({client}) requested a read-only health diagnosis on {host}"
+    },
+    "docsMd": "mcp/zh/tools/diagnose_host.md",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/diagnose_host.md",
+    "requiredParams": [],
+    "params": {
+      "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
+      "host_name": "Optional saved host name or ID to auto-connect if session_id is omitted.",
+      "include_journal_lines": "Optional number of recent error journal lines to inspect (default 30, max 100)."
     }
   }
 ];

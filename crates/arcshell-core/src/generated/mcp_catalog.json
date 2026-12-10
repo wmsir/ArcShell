@@ -577,6 +577,40 @@
       }
     },
     {
+      "name": "sftp_rollback",
+      "title": "从自动备份回滚远程文件",
+      "description": "Restore a remote file from a backup_path created automatically before sftp_write_file or sftp_manage. Use immediately when a config edit caused a service check (e.g. nginx -t) to fail. Only restores backups located under /tmp/.arcshell-mcp-backups/.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Active SSH session ID returned by ssh_connect or list_sessions."
+          },
+          "backup_path": {
+            "type": "string",
+            "description": "Backup file path returned in backupPath by a previous sftp_write_file or sftp_manage call."
+          },
+          "target_path": {
+            "type": "string",
+            "description": "Destination remote file path to restore, e.g. \"/etc/nginx/conf.d/app.conf\"."
+          }
+        },
+        "required": [
+          "session_id",
+          "backup_path",
+          "target_path"
+        ]
+      },
+      "annotations": {
+        "title": "从自动备份回滚远程文件",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "server_telemetry",
       "title": "采集服务器实时健康与负载指标",
       "description": "Collect structured real-time Linux server metrics in ONE read-only call: CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux host.",
@@ -594,6 +628,35 @@
       },
       "annotations": {
         "title": "采集服务器实时健康与负载指标",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "diagnose_host",
+      "title": "一键生成服务器健康诊断报告",
+      "description": "Run a single read-only diagnostic bundle on an active SSH session (uptime, CPU/memory/disk pressure, failed systemd units, top processes, recent OOM/kernel errors, listening ports) and return a structured JSON health report with findings and severity. Prefer this over chaining 5+ ssh_exec commands during incident triage — saves tokens and requires no destructive shell approval. Pass session_id (or host_name to auto-connect).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Active SSH session ID returned by ssh_connect or list_sessions."
+          },
+          "host_name": {
+            "type": "string",
+            "description": "Optional saved host name or ID to auto-connect if session_id is omitted."
+          },
+          "include_journal_lines": {
+            "type": "integer",
+            "description": "Optional number of recent error journal lines to inspect (default 30, max 100)."
+          }
+        }
+      },
+      "annotations": {
+        "title": "一键生成服务器健康诊断报告",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,

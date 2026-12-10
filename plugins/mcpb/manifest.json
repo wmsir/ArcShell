@@ -95,8 +95,16 @@
       "description": "Manage remote files (mkdir/rename/chmod/delete)"
     },
     {
+      "name": "sftp_rollback",
+      "description": "Rollback a remote file from automatic MCP backup"
+    },
+    {
       "name": "server_telemetry",
       "description": "Collect live Linux server telemetry"
+    },
+    {
+      "name": "diagnose_host",
+      "description": "Run one-shot structured host health diagnosis"
     }
   ],
   "prompts": [

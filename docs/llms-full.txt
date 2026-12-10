@@ -305,6 +305,22 @@ Errors:
 - `SFTP_WRITE_DISABLED`: SFTP file management is disabled (allowSftpWrite=false). Inform the user.
 - `POLICY_DENIED`: Operation blocked by ArcShell policy. Do not fall back to ssh_exec rm/chmod.
 
+### `sftp_rollback` — Rollback a remote file from automatic MCP backup (从自动备份回滚远程文件)
+
+- Risk: `medium` | `readOnlyHint=false` | `destructiveHint=true` | `idempotentHint=true` | `openWorldHint=true`
+
+Restore a remote file from a backup_path created automatically before sftp_write_file or sftp_manage. Use immediately when a config edit caused a service check (e.g. nginx -t) to fail. Only restores backups located under /tmp/.arcshell-mcp-backups/.
+
+Parameters:
+- `session_id` (`string`, required): Active SSH session ID returned by ssh_connect or list_sessions.
+- `backup_path` (`string`, required): Backup file path returned in backupPath by a previous sftp_write_file or sftp_manage call.
+- `target_path` (`string`, required): Destination remote file path to restore, e.g. "/etc/nginx/conf.d/app.conf".
+
+Errors:
+- `INVALID_BACKUP_PATH`: backup_path must be under /tmp/.arcshell-mcp-backups/ as returned by sftp_write_file or sftp_manage.
+- `SFTP_WRITE_DISABLED`: SFTP writes are disabled in ArcShell settings. Ask the user to enable allowSftpWrite.
+- `POLICY_DENIED`: Rollback was blocked by ArcShell policy. Explain the backup_path to the user so they can restore manually.
+
 ### `server_telemetry` — Collect live Linux server telemetry (采集服务器实时健康与负载指标)
 
 - Risk: `low` | `readOnlyHint=true` | `destructiveHint=false` | `idempotentHint=true` | `openWorldHint=true`
@@ -317,3 +333,18 @@ Parameters:
 Errors:
 - `SESSION_NOT_FOUND`: Session not found. Call ssh_connect(host_name=...) first.
 - `NON_LINUX_HOST`: Telemetry probe reads Linux /proc. For non-Linux hosts, use read-only ssh_exec commands instead.
+
+### `diagnose_host` — Run one-shot structured host health diagnosis (一键生成服务器健康诊断报告)
+
+- Risk: `low` | `readOnlyHint=true` | `destructiveHint=false` | `idempotentHint=true` | `openWorldHint=true`
+
+Run a single read-only diagnostic bundle on an active SSH session (uptime, CPU/memory/disk pressure, failed systemd units, top processes, recent OOM/kernel errors, listening ports) and return a structured JSON health report with findings and severity. Prefer this over chaining 5+ ssh_exec commands during incident triage — saves tokens and requires no destructive shell approval. Pass session_id (or host_name to auto-connect).
+
+Parameters:
+- `session_id` (`string`, optional): Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name` (`string`, optional): Optional saved host name or ID to auto-connect if session_id is omitted.
+- `include_journal_lines` (`integer`, optional): Optional number of recent error journal lines to inspect (default 30, max 100).
+
+Errors:
+- `SESSION_NOT_FOUND`: No active session found. Pass host_name from list_hosts, or call ssh_connect first.
+- `HOST_NOT_FOUND`: Saved host not found. Call list_hosts to inspect available host names.

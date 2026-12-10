@@ -1,0 +1,39 @@
+name: diagnose_host
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 一键生成服务器健康诊断报告
+  en: Run one-shot structured host health diagnosis
+agent:
+  description: >
+    Run a single read-only diagnostic bundle on an active SSH session (uptime, CPU/memory/disk pressure, failed systemd units, top processes, recent OOM/kernel errors, listening ports) and return a structured JSON health report with findings and severity.
+    Prefer this over chaining 5+ ssh_exec commands during incident triage — saves tokens and requires no destructive shell approval.
+    Pass session_id (or host_name to auto-connect).
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    host_name: Optional saved host name or ID to auto-connect if session_id is omitted.
+    include_journal_lines: Optional number of recent error journal lines to inspect (default 30, max 100).
+  required: []
+  param_types:
+    session_id: string
+    host_name: string
+    include_journal_lines: integer
+  examples:
+    - session_id: sess-01
+    - host_name: prod-web-01
+      include_journal_lines: 40
+human:
+  summary:
+    zh: 一次只读调用完成服务器全面健康诊断（负载、磁盘、内存、失败服务、OOM 日志与监听端口）
+    en: One-shot read-only server diagnosis covering load, disk, memory, failed services, OOM logs, and ports
+  approval:
+    zh: "AI（{client}）请求对 {host} 执行只读健康诊断报告"
+    en: "AI ({client}) requested a read-only health diagnosis on {host}"
+  docs_md: mcp/zh/tools/diagnose_host.md
+errors:
+  SESSION_NOT_FOUND: "No active session found. Pass host_name from list_hosts, or call ssh_connect first."
+  HOST_NOT_FOUND: "Saved host not found. Call list_hosts to inspect available host names."

@@ -54,7 +54,9 @@ dsh plugin --profile web add dsh-arcshell
 | `mcp__arcshell__sftp_upload` | 上传本地文件或目录到服务器 | — | `medium` |
 | `mcp__arcshell__sftp_download` | 从服务器下载文件或目录到本地 | — | `low` |
 | `mcp__arcshell__sftp_manage` | 管理远程文件（新建目录/重命名/权限/删除） | — | `high` |
+| `mcp__arcshell__sftp_rollback` | 从自动备份回滚远程文件 | — | `medium` |
 | `mcp__arcshell__server_telemetry` | 采集服务器实时健康与负载指标 | ✅ | `low` |
+| `mcp__arcshell__diagnose_host` | 一键生成服务器健康诊断报告 | ✅ | `low` |
 
 ## 诊断与排错
 

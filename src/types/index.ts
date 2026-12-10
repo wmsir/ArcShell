@@ -496,6 +496,15 @@ export interface LocalShellOption {
   available: boolean;
 }
 
+export interface SessionRecordingInfo {
+  fileName: string;
+  title: string;
+  createdAt: number;
+  sizeBytes: number;
+  width: number;
+  height: number;
+}
+
 export interface SessionMeta {
   sessionId: string;
   kind: SessionKind;

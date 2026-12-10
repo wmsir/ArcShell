@@ -28,4 +28,6 @@
 - `sftp_upload`（上传本地文件或目录到服务器）：[中文](zh/tools/sftp_upload.md) · [English](en/tools/sftp_upload.md)
 - `sftp_download`（从服务器下载文件或目录到本地）：[中文](zh/tools/sftp_download.md) · [English](en/tools/sftp_download.md)
 - `sftp_manage`（管理远程文件（新建目录/重命名/权限/删除））：[中文](zh/tools/sftp_manage.md) · [English](en/tools/sftp_manage.md)
+- `sftp_rollback`（从自动备份回滚远程文件）：[中文](zh/tools/sftp_rollback.md) · [English](en/tools/sftp_rollback.md)
 - `server_telemetry`（采集服务器实时健康与负载指标）：[中文](zh/tools/server_telemetry.md) · [English](en/tools/server_telemetry.md)
+- `diagnose_host`（一键生成服务器健康诊断报告）：[中文](zh/tools/diagnose_host.md) · [English](en/tools/diagnose_host.md)

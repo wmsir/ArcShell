@@ -822,6 +822,43 @@ async fn dispatch_command(
             let ports = crate::serial::list_serial_ports().map_err(|e| e.to_string())?;
             Ok(json!(ports))
         }
+        "start_pane_recording" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            let title = args["title"].as_str().unwrap_or("session");
+            let cols = args["cols"].as_u64().unwrap_or(100) as u32;
+            let rows = args["rows"].as_u64().unwrap_or(30) as u32;
+            let fname = core
+                .recorder
+                .start_recording(pid, title, cols, rows)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(fname))
+        }
+        "stop_pane_recording" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            Ok(json!(core.recorder.stop_recording(pid)))
+        }
+        "list_session_recordings" => {
+            let list = core
+                .recorder
+                .list_recordings()
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(list))
+        }
+        "read_session_recording" => {
+            let fname = args["fileName"].as_str().unwrap_or("");
+            let raw = core
+                .recorder
+                .read_recording(fname)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(raw))
+        }
+        "delete_session_recording" => {
+            let fname = args["fileName"].as_str().unwrap_or("");
+            core.recorder
+                .delete_recording(fname)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Value::Null)
+        }
         "list_available_local_shells" => Ok(json!([])),
         "zmodem_send_file" => {
             let pid = args["paneId"].as_str().unwrap_or("");

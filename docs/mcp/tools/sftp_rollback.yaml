@@ -1,0 +1,43 @@
+name: sftp_rollback
+risk: medium
+annotations:
+  readOnlyHint: false
+  destructiveHint: true
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 从自动备份回滚远程文件
+  en: Rollback a remote file from automatic MCP backup
+agent:
+  description: >
+    Restore a remote file from a backup_path created automatically before sftp_write_file or sftp_manage.
+    Use immediately when a config edit caused a service check (e.g. nginx -t) to fail.
+    Only restores backups located under /tmp/.arcshell-mcp-backups/.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    backup_path: Backup file path returned in backupPath by a previous sftp_write_file or sftp_manage call.
+    target_path: Destination remote file path to restore, e.g. "/etc/nginx/conf.d/app.conf".
+  required:
+    - session_id
+    - backup_path
+    - target_path
+  param_types:
+    session_id: string
+    backup_path: string
+    target_path: string
+  examples:
+    - session_id: sess-01
+      backup_path: /tmp/.arcshell-mcp-backups/20261210-120000_app.conf
+      target_path: /etc/nginx/conf.d/app.conf
+human:
+  summary:
+    zh: 将远程文件从 MCP 修改前自动生成的快照备份安全回滚还原
+    en: Restore a remote file from the automatic pre-write backup snapshot
+  approval:
+    zh: "AI（{client}）请求在 {host} 回滚文件：{summary}"
+    en: "AI ({client}) requested to rollback file on {host}: {summary}"
+  docs_md: mcp/zh/tools/sftp_rollback.md
+errors:
+  INVALID_BACKUP_PATH: "backup_path must be under /tmp/.arcshell-mcp-backups/ as returned by sftp_write_file or sftp_manage."
+  SFTP_WRITE_DISABLED: "SFTP writes are disabled in ArcShell settings. Ask the user to enable allowSftpWrite."
+  POLICY_DENIED: "Rollback was blocked by ArcShell policy. Explain the backup_path to the user so they can restore manually."

@@ -71,6 +71,9 @@ const ShortcutsModal = lazy(() =>
 const AboutModal = lazy(() =>
   import("./components/AboutModal").then((m) => ({ default: m.AboutModal }))
 );
+const SessionReplayModal = lazy(() =>
+  import("./components/SessionReplayModal").then((m) => ({ default: m.SessionReplayModal }))
+);
 const PrivacyConsentModal = lazy(() =>
   import("./components/PrivacyConsentModal").then((m) => ({ default: m.PrivacyConsentModal }))
 );
@@ -120,6 +123,7 @@ export const App: React.FC = () => {
     settingsOpen,
     shortcutsOpen,
     aboutOpen,
+    replayModalOpen,
     keyManagerOpen,
     pendingMultilinePaste,
     editorState,
@@ -922,6 +926,7 @@ export const App: React.FC = () => {
         {settingsOpen && <SettingsModal />}
         {shortcutsOpen && <ShortcutsModal />}
         {aboutOpen && <AboutModal />}
+        {replayModalOpen && <SessionReplayModal />}
         {keyManagerOpen && <KeyManagerModal />}
         {pendingMultilinePaste && <PasteConfirmModal />}
         {editorState && <FileEditorModal />}

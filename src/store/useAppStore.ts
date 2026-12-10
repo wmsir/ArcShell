@@ -229,6 +229,7 @@ interface AppState {
   settingsOpen: boolean;
   shortcutsOpen: boolean;
   aboutOpen: boolean;
+  replayModalOpen: boolean;
   keyManagerOpen: boolean;
   editorState: EditorState | null;
   chmodState: ChmodState | null;
@@ -350,6 +351,7 @@ interface AppState {
   setSettingsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
+  setReplayModalOpen: (open: boolean) => void;
   setKeyManagerOpen: (open: boolean) => void;
   setEditorState: (s: EditorState | null) => void;
   setChmodState: (s: ChmodState | null) => void;
@@ -436,6 +438,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   settingsOpen: false,
   shortcutsOpen: false,
   aboutOpen: false,
+  replayModalOpen: false,
   keyManagerOpen: false,
   editorState: null,
   chmodState: null,
@@ -1961,6 +1964,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setAboutOpen: (open) => set({ aboutOpen: open }),
+  setReplayModalOpen: (open) => set({ replayModalOpen: open }),
   setKeyManagerOpen: (open) => set({ keyManagerOpen: open }),
   setEditorState: (s) => set({ editorState: s }),
   setChmodState: (s) => set({ chmodState: s }),

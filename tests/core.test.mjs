@@ -199,7 +199,7 @@ test("mcpPresets: generates valid configs for domestic and international clients
 });
 
 test("mcpCatalog: single-source generated catalog integrity and human formatters", () => {
-  assert.equal(mcpCatalog.MCP_TOOL_CATALOG.length, 15);
+  assert.equal(mcpCatalog.MCP_TOOL_CATALOG.length, 17);
   assert.equal(mcpCatalog.MCP_PROMPTS.length, 4);
   assert.equal(mcpCatalog.MCP_SERVER_META.defaultProtocolVersion, "2025-06-18");
   assert.equal(

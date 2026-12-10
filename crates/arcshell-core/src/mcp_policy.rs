@@ -71,6 +71,7 @@ pub fn is_read_only_tool(tool: &str) -> bool {
             | "sftp_read_file"
             | "sftp_download"
             | "server_telemetry"
+            | "diagnose_host"
             | "ssh_disconnect"
     )
 }
@@ -80,7 +81,10 @@ pub fn is_exec_tool(tool: &str) -> bool {
 }
 
 pub fn is_sftp_write_tool(tool: &str) -> bool {
-    matches!(tool, "sftp_write_file" | "sftp_upload" | "sftp_manage")
+    matches!(
+        tool,
+        "sftp_write_file" | "sftp_upload" | "sftp_manage" | "sftp_rollback"
+    )
 }
 
 pub fn is_prod_host_meta(group: &str, tags: &[String], label: &str) -> bool {
@@ -770,6 +774,10 @@ impl McpPolicyEvaluator for DefaultMcpPolicyEngine {
                         push_unique(&mut rs, format!("远程文件目录变更 (sftp_manage {act})"));
                     }
                     ctx.sftp_path.as_ref().map(|p| format!("{act}:{p}"))
+                }
+                "sftp_rollback" => {
+                    push_unique(&mut rs, "从自动备份快照回滚远程文件");
+                    ctx.sftp_path.clone()
                 }
                 _ => None,
             };

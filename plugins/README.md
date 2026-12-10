@@ -21,7 +21,7 @@
 | **Claude Desktop (`.mcpb`)** | [`mcpb/`](mcpb/README.md) | MCPB v0.3 二进制扩展包 (stdio) | 供官网手动下载安装（配合 `scripts/build_mcpb.py` 打包签名二进制） |
 | **通用 MCP 客户端** | [`generic/`](generic/README.md) | Stdio / Streamable HTTP | Cursor、Trae、通义灵码、WorkBuddy、CodeBuddy、Cline 现成 JSON 配置 |
 
-- 共暴露 **15 个 MCP 工具** 与 **4 套内置只读排障剧本**。
+- 共暴露 **17 个 MCP 工具** 与 **4 套内置只读排障剧本**。
 - ArcShell 官网下载：https://fwpt.cn/arcshell.html
 - 重新生成与漂移校验：`python scripts/generate_mcp_catalog.py --check`
 

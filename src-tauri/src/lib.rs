@@ -499,6 +499,60 @@ async fn write_shell_pane(
 }
 
 #[tauri::command]
+async fn start_pane_recording(
+    state: State<'_, AppState>,
+    pane_id: String,
+    title: String,
+    cols: u32,
+    rows: u32,
+) -> Result<String, String> {
+    state
+        .core
+        .recorder
+        .start_recording(&pane_id, &title, cols, rows)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn stop_pane_recording(
+    state: State<'_, AppState>,
+    pane_id: String,
+) -> Result<Option<String>, String> {
+    Ok(state.core.recorder.stop_recording(&pane_id))
+}
+
+#[tauri::command]
+async fn list_session_recordings(
+    state: State<'_, AppState>,
+) -> Result<Vec<arcshell_core::recorder::SessionRecordingInfo>, String> {
+    state.core.recorder.list_recordings().map_err(map_err)
+}
+
+#[tauri::command]
+async fn read_session_recording(
+    state: State<'_, AppState>,
+    file_name: String,
+) -> Result<String, String> {
+    state
+        .core
+        .recorder
+        .read_recording(&file_name)
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn delete_session_recording(
+    state: State<'_, AppState>,
+    file_name: String,
+) -> Result<(), String> {
+    state
+        .core
+        .recorder
+        .delete_recording(&file_name)
+        .map_err(map_err)
+}
+
+#[tauri::command]
 async fn list_serial_ports() -> Result<Vec<arcshell_core::serial::SerialPortInfo>, String> {
     arcshell_core::serial::list_serial_ports().map_err(map_err)
 }
@@ -1379,6 +1433,11 @@ pub fn run() {
             zmodem_abort,
             zmodem_send_zrinit,
             zmodem_finish_receive,
+            start_pane_recording,
+            stop_pane_recording,
+            list_session_recordings,
+            read_session_recording,
+            delete_session_recording,
             resize_shell_pane,
             close_shell_pane,
             exec_remote_command,

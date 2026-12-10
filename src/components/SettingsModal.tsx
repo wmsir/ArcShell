@@ -78,6 +78,7 @@ export const SettingsModal: React.FC = () => {
     regenerateMcpToken,
     removeMcpApprovedPattern,
     setAppLocked,
+    setReplayModalOpen,
     refreshSettingsFromBackend,
   } = useAppStore();
 
@@ -487,6 +488,70 @@ export const SettingsModal: React.FC = () => {
                 )}
               </div>
 
+              {/* SFTP Transfer Performance & Resume Tuning */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11.5px] font-semibold text-[var(--text-primary)]">
+                    SFTP 传输引擎参数（支持 .part 断点续传）
+                  </span>
+                  <span className="text-[10.5px] text-[var(--text-muted)]">
+                    中断后重试自动续传
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      最大并发数 (1–16)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={16}
+                      value={settings.sftpConcurrency ?? 3}
+                      onChange={(e) => {
+                        const v = Math.max(1, Math.min(16, Math.round(Number(e.target.value) || 3)));
+                        void updateSettings({ sftpConcurrency: v });
+                      }}
+                      className="w-full h-7 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] font-mono-code text-[var(--text-primary)] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      分块大小 (KB)
+                    </label>
+                    <select
+                      value={settings.sftpChunkSizeKb ?? 256}
+                      onChange={(e) =>
+                        void updateSettings({ sftpChunkSizeKb: Number(e.target.value) })
+                      }
+                      className="w-full h-7 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] font-mono-code text-[var(--text-primary)] outline-none"
+                    >
+                      <option value={64}>64 KB</option>
+                      <option value={128}>128 KB</option>
+                      <option value={256}>256 KB (默认)</option>
+                      <option value={512}>512 KB</option>
+                      <option value={1024}>1024 KB</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
+                      传输限速 (KB/s · 0不限)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={256}
+                      value={settings.sftpSpeedLimitKbps ?? 0}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.round(Number(e.target.value) || 0));
+                        void updateSettings({ sftpSpeedLimitKbps: v });
+                      }}
+                      className="w-full h-7 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] font-mono-code text-[var(--text-primary)] outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* Portable Config Directory Card */}
               <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -893,6 +958,31 @@ export const SettingsModal: React.FC = () => {
                     </div>
                   </div>
                 </div>
+              </div>
+
+              {/* Persistent Asciicast v2 Session Audit Recording */}
+              <div className="p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.autoRecordSessions)}
+                    onChange={(e) =>
+                      void updateSettings({ autoRecordSessions: e.target.checked })
+                    }
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>自动持久化录制所有 SSH/Telnet/串口会话到磁盘（Asciicast v2 .cast · 自动脱敏）</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setReplayModalOpen(true);
+                  }}
+                  className="h-7 px-2.5 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] hover:opacity-90 text-[11px] font-medium cursor-pointer"
+                >
+                  打开录像回放器
+                </button>
               </div>
 
               <label className="flex items-center gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer p-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)]">
