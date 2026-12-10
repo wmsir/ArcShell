@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "arcshell",
   "display_name": "ArcShell SSH/SFTP Workbench",
-  "version": "0.4.4",
+  "version": "0.5.0",
   "description": "Local-first SSH/SFTP MCP bridge to ArcShell desktop with vault-isolated credentials, risk-graded approval popups, and SHA-256 audit logging.",
   "long_description": "ArcShell exposes 15 safety-annotated SSH/SFTP/telemetry MCP tools and 4 read-only diagnostic prompts. Credentials remain inside ArcShell's encrypted local vault and are never shown to the AI model. Mutating commands and production hosts trigger live desktop approval prompts in ArcShell.",
   "author": {

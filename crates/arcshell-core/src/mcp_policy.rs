@@ -869,7 +869,65 @@ pub fn redact_mcp_output_text(input: &str) -> String {
     let base = redact_sensitive(input);
     let step1 = redact_db_urls(&base);
     let step2 = redact_prefixed_tokens(&step1);
-    redact_jwts(&step2)
+    let step3 = redact_env_secret_assignments(&step2);
+    redact_jwts(&step3)
+}
+
+fn redact_env_secret_assignments(input: &str) -> String {
+    const KEY_MARKERS: [&str; 8] = [
+        "aws_secret_access_key",
+        "access_key_secret",
+        "secret_access_key",
+        "api_secret",
+        "secret_key",
+        "db_password",
+        "pgpassword",
+        "mysql_pwd",
+    ];
+    let lower = input.to_ascii_lowercase();
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut idx = 0;
+    while idx < input.len() {
+        let prev_ok = idx == 0
+            || (!bytes[idx - 1].is_ascii_alphanumeric() && bytes[idx - 1] != b'_');
+        if prev_ok {
+            let matched = KEY_MARKERS
+                .iter()
+                .copied()
+                .find(|m| lower[idx..].starts_with(m));
+            if let Some(marker) = matched {
+                let after_key = idx + marker.len();
+                let mut sep = after_key;
+                while sep < bytes.len() && bytes[sep] == b' ' {
+                    sep += 1;
+                }
+                if sep < bytes.len() && matches!(bytes[sep], b'=' | b':') {
+                    let mut val_start = sep + 1;
+                    while val_start < bytes.len() && bytes[val_start] == b' ' {
+                        val_start += 1;
+                    }
+                    let mut val_end = val_start;
+                    while val_end < bytes.len()
+                        && !bytes[val_end].is_ascii_whitespace()
+                        && !matches!(bytes[val_end], b'"' | b'\'' | b';' | b',' | b')' | b'}')
+                    {
+                        val_end += 1;
+                    }
+                    if val_end > val_start {
+                        out.push_str(&input[idx..val_start]);
+                        out.push_str("[REDACTED_SECRET]");
+                        idx = val_end;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = input[idx..].chars().next().unwrap();
+        out.push(ch);
+        idx += ch.len_utf8();
+    }
+    out
 }
 
 pub fn redact_mcp_value(val: &mut Value) {

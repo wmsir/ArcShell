@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "arcshell"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "arcshell-core",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "arcshell-core"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "arcshell-mcp"
-version = "0.4.4"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "arcshell-core",

@@ -9,6 +9,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.5.0] - 2026-12-10
+
+### Added
+- **商业授权闭环与多端分发就绪（Milestone 1）**：
+  - 生成并嵌入正式官方 Ed25519 商业授权公钥（私钥隔离保存于仓库外部），升级 `arcshell-core::license` 支持跨平台硬件设备指纹（Windows `MachineGuid` / macOS `IOPlatformUUID` / Linux `/etc/machine-id` 并向后兼容旧指纹）、订单号（`orderId`）与离线吊销清单。
+  - 新增零依赖自动发码 Webhook 服务端 `scripts/license_webhook_server.py`（支持通用 HMAC-SHA256 / 爱发电 / 面包多回调、幂等落盘与可选 SMTP 自动发信），以及桌面端温和的商业授权徽章提示与超过 20 台主机一次性商用提醒。
+  - 全部桌面安装包通过 `src-tauri/tauri.sidecar.conf.json` 内置 `arcshell-mcp` sidecar 二进制；合并 macOS 双架构打包为单任务并自动合成 `lipo` Universal `arcshell-mcp` 供 `.mcpb` 扩展使用；新增 `scripts/generate_update_manifest.py` 自动随 Release 输出 `latest.json` 更新清单，CI 新增 `npm audit` 与 `cargo audit` 安全检查。
+- **企业级安全 P0 三件套（Milestone 2）**：
+  - 凭据密库主密钥升级为操作系统级保护（Windows DPAPI、macOS Keychain、Linux Secret Service），自动无损迁移历史明文 `.vault.key` 并在「设置 → 安全与密钥」实时展示保护状态。
+  - 加密配置备份升级为 **Argon2id（`pwenc:v2:`）** 抗暴力破解密钥派生，完整向下兼容 `pwenc:v1:` 历史备份解密。
+  - 完整支持 **交互式 2FA / OTP / JumpServer / PAM** 登录（彻底修复旧版把密码回填到验证码提示的缺陷，支持 `partial_success` 密钥/密码 + 二次验证串联、RFC 6238 加密 TOTP 自动填充、`AuthPromptModal` 弹窗）与 **工作台 Argon2id 解锁口令 + 闲置自动锁屏**（`LockScreenModal`）。
+  - 新增 **SSH Agent 认证**（支持 Unix `SSH_AUTH_SOCK`、Windows OpenSSH Agent、1Password / Bitwarden Agent 与 Pageant，兼容 OpenSSH 证书）与 **旧设备 SSH 算法兼容开关**（按主机启用 `diffie-hellman-group14-sha1` / `aes*-cbc` / `hmac-sha1` 适配老旧交换机与系统）。
+- **国内运维与网工专属工具包（Milestone 3）**：
+  - 全链路 **GBK / GB18030 / Big5 / UTF-8** 终端双向编解码（前端流式解码 + 终端标题栏实时切换 + Rust `encoding_rs` 编码输入 + SFTP 远程文本自动回退 GB18030 解码）。
+  - 新增 **原生串口 Console**（`crates/arcshell-core/src/serial.rs`，基于 `serial2` 支持 Windows `COM*`、Linux `/dev/ttyUSB*`、macOS `/dev/cu.*` 一键枚举与 9600–921600 波特率直连）。
+  - 新增纯 Rust **ZMODEM (`rz`/`sz`) 传输引擎与 `trzsz` 协议识别**（支持 CRC-16/CRC-32、ZDLE 转义、`sz` 自动接收落盘与 `rz` 本地文件选择器直发及 `5x CAN` 安全中断）。
+  - Windows / Unix 本地终端支持选择 **PowerShell 7 / Windows PowerShell / CMD / WSL / Git Bash / Zsh / Bash / Fish**。
+- **Asciicast v2 会话录像回放、SFTP Pro 与 17 工具 MCP Pro（Milestone 4）**：
+  - 新增持久化 **Asciicast v2 (`.cast`) 磁盘会话录制器**（自动脱敏密码与云厂商密钥，支持全会话自动录制与手动 `Rec` 落盘）及内置 **xterm.js 倍速进度条回放器**（`SessionReplayModal`，支持 1x–8x 播放、拖动跳转与 `.cast` 导出）。
+  - SFTP 引擎支持 **`.arcshell.part` 断点续传**（基于 `AsyncSeek` 偏移续传）及可配置并发数（1–16）、分块大小（64–1024 KB）与限速（KB/s）。
+  - MCP 单一数据源扩展至 **17 个工具**：新增一键只读综合健康诊断工具 **`diagnose_host`** 与 **`sftp_rollback`**；`sftp_write_file` 与 `sftp_manage` 删除/重命名前自动生成 `/tmp/.arcshell-mcp-backups/` 快照；补充环境变量密钥脱敏、MCP `2025-06-18` `elicitation` 能力协商、`/.well-known/oauth-protected-resource` OAuth 2.1 元数据及 `arcshell-mcp --relay-url` 云中继入口。
+- **体验打磨、国际化、鸿蒙保活与官网落地页（Milestone 5）**：
+  - 新增中英双语 i18n（`zh-CN` / `en-US`）、首次启动引导弹窗（`OnboardingModal`）、可选匿名统计开关（默认关闭）与中英文等宽对齐字体栈。
+  - macOS 桌面端启用原生 Overlay 红绿灯标题栏并自适应左侧留白；HarmonyOS 端声明 `ohos.permission.KEEP_BACKGROUND_RUNNING` 与 `dataTransfer` 后台长时任务保活，切后台不断开 SSH。
+  - 新增响应式静态官方落地页与在线演示入口 `website/index.html`。
+
+---
+
 ## [0.4.4] - 2026-12-08
 
 ### Added

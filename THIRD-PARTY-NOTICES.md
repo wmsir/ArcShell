@@ -205,7 +205,7 @@
 | `yallist` | `3.1.1` | ISC |
 | `zustand` | `5.1.0` | MIT |
 
-## 三、Rust Crates 依赖清单 (645 crates from `Cargo.lock`)
+## 三、Rust Crates 依赖清单 (649 crates from `Cargo.lock`)
 
 > 每个 crate 的完整许可证文本与版权声明均可在其对应的 crates.io 页面及源码包中查阅；如您需离线完整许可包，请联系 `admin@fwpt.cn` 获取或使用 `cargo-about` 从本仓生成。
 
@@ -294,6 +294,7 @@
 | `core-foundation-sys` | `0.8.7` | https://crates.io/crates/core-foundation-sys/0.8.7 |
 | `core-graphics` | `0.25.0` | https://crates.io/crates/core-graphics/0.25.0 |
 | `core-graphics-types` | `0.2.0` | https://crates.io/crates/core-graphics-types/0.2.0 |
+| `core_detect` | `1.0.0` | https://crates.io/crates/core_detect/1.0.0 |
 | `cpubits` | `0.1.1` | https://crates.io/crates/cpubits/0.1.1 |
 | `cpufeatures` | `0.2.17` | https://crates.io/crates/cpufeatures/0.2.17 |
 | `cpufeatures` | `0.3.1` | https://crates.io/crates/cpufeatures/0.3.1 |
@@ -349,6 +350,7 @@
 | `elliptic-curve` | `0.14.3` | https://crates.io/crates/elliptic-curve/0.14.3 |
 | `embed-resource` | `3.0.12` | https://crates.io/crates/embed-resource/3.0.12 |
 | `embed_plist` | `1.2.2` | https://crates.io/crates/embed_plist/1.2.2 |
+| `encoding_rs` | `0.8.44` | https://crates.io/crates/encoding_rs/0.8.44 |
 | `endi` | `1.1.1` | https://crates.io/crates/endi/1.1.1 |
 | `enum_dispatch` | `0.3.13` | https://crates.io/crates/enum_dispatch/0.3.13 |
 | `enumflags2` | `0.7.12` | https://crates.io/crates/enumflags2/0.7.12 |
@@ -503,6 +505,7 @@
 | `module-lattice` | `0.2.4` | https://crates.io/crates/module-lattice/0.2.4 |
 | `moxcms` | `0.8.1` | https://crates.io/crates/moxcms/0.8.1 |
 | `muda` | `0.20.0` | https://crates.io/crates/muda/0.20.0 |
+| `multiversion_no_op` | `1.0.0` | https://crates.io/crates/multiversion_no_op/1.0.0 |
 | `ndk` | `0.9.0` | https://crates.io/crates/ndk/0.9.0 |
 | `ndk-context` | `0.1.1` | https://crates.io/crates/ndk-context/0.1.1 |
 | `ndk-sys` | `0.6.0+11769913` | https://crates.io/crates/ndk-sys/0.6.0+11769913 |
@@ -665,6 +668,7 @@
 | `signal-hook-registry` | `1.4.8` | https://crates.io/crates/signal-hook-registry/1.4.8 |
 | `signature` | `3.0.0` | https://crates.io/crates/signature/3.0.0 |
 | `simd-adler32` | `0.3.10` | https://crates.io/crates/simd-adler32/0.3.10 |
+| `simdutf8` | `0.1.5` | https://crates.io/crates/simdutf8/0.1.5 |
 | `siphasher` | `1.0.4` | https://crates.io/crates/siphasher/1.0.4 |
 | `slab` | `0.4.12` | https://crates.io/crates/slab/0.4.12 |
 | `smallvec` | `1.16.6` | https://crates.io/crates/smallvec/1.16.6 |
