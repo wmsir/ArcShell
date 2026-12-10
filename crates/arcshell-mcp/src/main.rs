@@ -593,6 +593,6 @@ mod tests {
 
         let tools_req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools_res = McpEngine::handle_offline_discovery_jsonrpc(&tools_req).unwrap();
-        assert_eq!(tools_res["result"]["tools"].as_array().unwrap().len(), 15);
+        assert_eq!(tools_res["result"]["tools"].as_array().unwrap().len(), 17);
     }
 }
