@@ -220,10 +220,7 @@ fn should_use_os_keychain(key_path: &Path) -> bool {
         return false;
     }
     let tmp = std::env::temp_dir();
-    if key_path.starts_with(&tmp) {
-        return false;
-    }
-    true
+    !key_path.starts_with(&tmp)
 }
 
 fn keychain_account_for(key_path: &Path) -> String {

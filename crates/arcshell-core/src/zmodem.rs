@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn sanitizes_malicious_zmodem_filename() {
-        let (name, size) = sanitize_zmodem_filename(b"../../etc/passwd\01234 0\0");
+        let (name, size) = sanitize_zmodem_filename(b"../../etc/passwd\x001234 0\0");
         assert_eq!(name, "passwd");
         assert_eq!(size, Some(1234));
     }
