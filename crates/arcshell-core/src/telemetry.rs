@@ -255,7 +255,7 @@ pub fn parse_telemetry_output(
             }
         }
     }
-    let (mem_total_kb, mem_used_kb, swap_total_kb, swap_used_kb) =
+    let (mem_total_kb, mem_used_kb, mem_cached_kb, swap_total_kb, swap_used_kb) =
         if let Some(&total) = mem_map.get("MemTotal") {
             let mem_free = mem_map.get("MemFree").copied().unwrap_or(0);
             let buffers = mem_map.get("Buffers").copied().unwrap_or(0);
@@ -268,13 +268,15 @@ pub fn parse_telemetry_output(
             let used = total.saturating_sub(mem_available);
             let sw_tot = mem_map.get("SwapTotal").copied().unwrap_or(0);
             let sw_free = mem_map.get("SwapFree").copied().unwrap_or(0);
-            (total, used, sw_tot, sw_tot.saturating_sub(sw_free))
+            (total, used, cached, sw_tot, sw_tot.saturating_sub(sw_free))
         } else if !get_sec("DARWIN_MEM").trim().is_empty() {
-            parse_darwin_mem(&get_sec("DARWIN_MEM"))
+            let (t, u, st, su) = parse_darwin_mem(&get_sec("DARWIN_MEM"));
+            (t, u, 0, st, su)
         } else if !get_sec("BSD_MEM").trim().is_empty() {
-            parse_bsd_mem(&get_sec("BSD_MEM"))
+            let (t, u, st, su) = parse_bsd_mem(&get_sec("BSD_MEM"));
+            (t, u, 0, st, su)
         } else {
-            (0, 0, 0, 0)
+            (0, 0, 0, 0, 0)
         };
 
     // Parse Linux /proc/net/dev or BSD/macOS netstat -ibn
@@ -419,7 +421,7 @@ pub fn parse_telemetry_output(
         load_avg,
         mem_total_kb,
         mem_used_kb,
-        mem_cached_kb: cached,
+        mem_cached_kb,
         swap_total_kb,
         swap_used_kb,
         net_rx_bps: total_rx_bps,
