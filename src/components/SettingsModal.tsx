@@ -659,6 +659,18 @@ export const SettingsModal: React.FC = () => {
                 <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
                   <input
                     type="checkbox"
+                    checked={settings.selectionToolbarEnabled !== false}
+                    onChange={(e) =>
+                      void updateSettings({ selectionToolbarEnabled: e.target.checked })
+                    }
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>选中文本弹出快捷浮条 (复制 / AI 解释 / 查找 / 存为片段)</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
                     checked={settings.pasteConfirmMultiline}
                     onChange={(e) =>
                       void updateSettings({ pasteConfirmMultiline: e.target.checked })

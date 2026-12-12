@@ -29,6 +29,7 @@ const hl = await loadTsModule("src/lib/highlightEngine.ts");
 const mcpPresets = await loadTsModule("src/lib/mcpPresets.ts");
 const mcpCatalog = await loadTsModule("src/generated/mcpCatalog.ts");
 const legalDocs = await loadTsModule("src/lib/legalDocs.ts");
+const diffLib = await loadTsModule("src/lib/diff.ts");
 
 test("updater: semver parsing and comparison", () => {
   assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
@@ -287,4 +288,21 @@ test("legalDocs: built-in offline privacy/EULA content, zero legacy studio strin
   const aboutSrc = fs.readFileSync(path.join(ROOT, "src/components/AboutModal.tsx"), "utf8");
   assert.equal(/PRIVACY_POLICY_URL|TERMS_URL/.test(aboutSrc), false);
   assert.equal(aboutSrc.includes("<LegalDocModal"), true);
+});
+
+test("diff: computes accurate line-level additions, removals and unchanged context", () => {
+  const before = "server {\n  listen 80;\n  server_name old.example.com;\n}\n";
+  const after = "server {\n  listen 443 ssl;\n  server_name new.example.com;\n  http2 on;\n}\n";
+  const res = diffLib.computeLineDiff(before, after);
+  assert.equal(res.truncated, false);
+  assert.equal(res.added, 3);
+  assert.equal(res.removed, 2);
+  assert.equal(res.lines[0].kind, "equal");
+  assert.equal(res.lines[0].text, "server {");
+  assert.ok(res.lines.some((l) => l.kind === "remove" && l.text.includes("listen 80")));
+  assert.ok(res.lines.some((l) => l.kind === "add" && l.text.includes("http2 on")));
+
+  const identical = diffLib.computeLineDiff(before, before);
+  assert.equal(identical.added, 0);
+  assert.equal(identical.removed, 0);
 });

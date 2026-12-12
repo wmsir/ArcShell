@@ -1,11 +1,13 @@
+use crate::batch::BatchProgressCallback;
 use crate::diagnostics::{
     self, build_diagnostics_report, logs_dir_for, DiagnosticsSummary,
 };
 use crate::mcp::{McpApprovalCallback, McpAuditCallback, McpEngine};
 use crate::mcp_http::McpServerController;
 use crate::models::{
-    AppMeta, AppSettings, ConfigBundleExportOptions, CreateTunnelRequest, GenerateKeyRequest,
-    HostInput, McpApprovalScope, QuickConnectRequest, Snippet,
+    AiChatRequest, AppMeta, AppSettings, BatchExecRequest, ConfigBundleExportOptions,
+    CreateTunnelRequest, GenerateKeyRequest, HostInput, McpApprovalScope, QuickConnectRequest,
+    Snippet,
 };
 use crate::sftp::ProgressCallback;
 use crate::ssh::{
@@ -1328,6 +1330,180 @@ async fn dispatch_command(
                     .map(|a| a.len())
                     .unwrap_or(0)
             }))
+        }
+        "set_ai_api_key" => {
+            let api_key = args
+                .get("apiKey")
+                .or_else(|| args.get("api_key"))
+                .and_then(|v| v.as_str());
+            let next = core
+                .storage
+                .set_ai_api_key(api_key)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "settings-updated", json!({}));
+            serde_json::to_value(next).map_err(|e| e.to_string())
+        }
+        "ai_chat" => {
+            let req: AiChatRequest = serde_json::from_value(
+                args.get("req").cloned().unwrap_or_else(|| args.clone()),
+            )
+            .map_err(|e| format!("invalid ai_chat args: {e}"))?;
+            let resp = core.ai_chat(req).await.map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(resp).map_err(|e| e.to_string())
+        }
+        "batch_exec" => {
+            let req: BatchExecRequest = serde_json::from_value(
+                args.get("req").cloned().unwrap_or_else(|| args.clone()),
+            )
+            .map_err(|e| format!("invalid batch_exec args: {e}"))?;
+            let c_hk = clients.clone();
+            let hk_cb: HostKeyPromptCallback = Arc::new(move |evt| {
+                if let Ok(payload) = serde_json::to_value(evt) {
+                    push_control_to_clients(&c_hk, None, "host-key-verify", payload);
+                }
+            });
+            let c_prog = clients.clone();
+            let prog_cb: BatchProgressCallback = Arc::new(move |evt| {
+                if let Ok(payload) = serde_json::to_value(evt) {
+                    push_control_to_clients(&c_prog, None, "batch-exec-progress", payload);
+                }
+            });
+            let summary = core
+                .batch_exec(req, Some(hk_cb), Some(prog_cb))
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(summary).map_err(|e| e.to_string())
+        }
+        "probe_hosts_tcp" => {
+            let host_ids: Option<Vec<String>> = args
+                .get("hostIds")
+                .or_else(|| args.get("host_ids"))
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let timeout_ms = args
+                .get("timeoutMs")
+                .or_else(|| args.get("timeout_ms"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(2000);
+            let res = core
+                .probe_hosts_tcp(host_ids, timeout_ms)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "import_competitor_hosts" => {
+            let format = args
+                .get("format")
+                .and_then(|v| v.as_str())
+                .unwrap_or("auto");
+            let content = args
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing content".to_string())?;
+            let out = core
+                .storage
+                .import_competitor_hosts(format, content)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "hosts-updated", json!({}));
+            serde_json::to_value(out).map_err(|e| e.to_string())
+        }
+        "list_docker_containers" => {
+            let sid = args
+                .get("sessionId")
+                .or_else(|| args.get("session_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing sessionId".to_string())?;
+            let out = core
+                .list_docker_containers(sid)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(out).map_err(|e| e.to_string())
+        }
+        "docker_container_action" => {
+            let sid = args
+                .get("sessionId")
+                .or_else(|| args.get("session_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing sessionId".to_string())?;
+            let cid = args
+                .get("containerId")
+                .or_else(|| args.get("container_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing containerId".to_string())?;
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing action".to_string())?;
+            let out = core
+                .docker_container_action(sid, cid, action)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(out))
+        }
+        "list_systemd_services" => {
+            let sid = args
+                .get("sessionId")
+                .or_else(|| args.get("session_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing sessionId".to_string())?;
+            let out = core
+                .list_systemd_services(sid)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(out).map_err(|e| e.to_string())
+        }
+        "systemd_service_action" => {
+            let sid = args
+                .get("sessionId")
+                .or_else(|| args.get("session_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing sessionId".to_string())?;
+            let unit = args
+                .get("unit")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing unit".to_string())?;
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing action".to_string())?;
+            let out = core
+                .systemd_service_action(sid, unit, action)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(json!(out))
+        }
+        "sftp_search_remote" => {
+            let sid = args
+                .get("sessionId")
+                .or_else(|| args.get("session_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing sessionId".to_string())?;
+            let base_dir = args
+                .get("baseDir")
+                .or_else(|| args.get("base_dir"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("/");
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing query".to_string())?;
+            let search_content = args
+                .get("searchContent")
+                .or_else(|| args.get("search_content"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let max_results = args
+                .get("maxResults")
+                .or_else(|| args.get("max_results"))
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(100);
+            let out = core
+                .sftp_search_remote(sid, base_dir, query, search_content, max_results)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(out).map_err(|e| e.to_string())
         }
         other => Err(format!("unsupported runtime command: {other}")),
     }

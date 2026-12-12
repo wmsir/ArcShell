@@ -1,22 +1,31 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
+  Box,
   ChevronDown,
   ChevronUp,
   Cpu,
+  FileText,
   Globe,
   HardDrive,
   MemoryStick,
   Network,
+  Play,
   Radio,
+  RefreshCw,
+  RotateCw,
   ServerCog,
   Skull,
+  Square,
+  Terminal,
   Timer,
 } from "lucide-react";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { formatKb, formatSpeed, formatUptime } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import type { DockerContainerInfo, SystemdServiceInfo } from "../types";
 
 const Sparkline: React.FC<{
   values: number[];
@@ -111,8 +120,51 @@ export const TelemetryPanel: React.FC = () => {
   );
 
   const [procFilter, setProcFilter] = useState("");
-  const [rightTab, setRightTab] = useState<"processes" | "ports">("processes");
+  const [rightTab, setRightTab] = useState<"processes" | "ports" | "docker" | "services">("processes");
   const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
+  const [containers, setContainers] = useState<DockerContainerInfo[]>([]);
+  const [dockerLoading, setDockerLoading] = useState(false);
+  const [dockerError, setDockerError] = useState<string | null>(null);
+  const [services, setServices] = useState<SystemdServiceInfo[]>([]);
+  const [servicesLoading, setServicesLoading] = useState(false);
+  const [servicesError, setServicesError] = useState<string | null>(null);
+  const [failedOnly, setFailedOnly] = useState(false);
+
+  const loadDocker = React.useCallback(async () => {
+    if (!sessionId || !isConnected) return;
+    setDockerLoading(true);
+    setDockerError(null);
+    try {
+      const list = await bridge.listDockerContainers(kind, sessionId);
+      setContainers(list);
+    } catch (err) {
+      setContainers([]);
+      setDockerError(String(err));
+    } finally {
+      setDockerLoading(false);
+    }
+  }, [kind, sessionId, isConnected]);
+
+  const loadServices = React.useCallback(async () => {
+    if (!sessionId || !isConnected) return;
+    setServicesLoading(true);
+    setServicesError(null);
+    try {
+      const list = await bridge.listSystemdServices(kind, sessionId);
+      setServices(list);
+    } catch (err) {
+      setServices([]);
+      setServicesError(String(err));
+    } finally {
+      setServicesLoading(false);
+    }
+  }, [kind, sessionId, isConnected]);
+
+  useEffect(() => {
+    if (!telemetryExpanded || !isRemote || !sessionId || !isConnected) return;
+    if (rightTab === "docker") void loadDocker();
+    if (rightTab === "services") void loadServices();
+  }, [telemetryExpanded, rightTab, isRemote, sessionId, isConnected, loadDocker, loadServices]);
 
   useEffect(() => {
     setConfirmKillPid(null);
@@ -165,6 +217,36 @@ export const TelemetryPanel: React.FC = () => {
       ? Math.round((metrics.memUsedKb / metrics.memTotalKb) * 100)
       : 0;
   const rootDisk = metrics?.disks.find((d) => d.mountPoint === "/") ?? metrics?.disks[0];
+  const cpuAlert = Boolean(metrics && metrics.cpuPercent >= 85);
+  const memAlert = Boolean(metrics && memPct >= 90);
+  const diskAlert = Boolean(rootDisk && rootDisk.usePercent >= 90);
+  const hasAnyAlert = cpuAlert || memAlert || diskAlert;
+
+  const handleDockerAction = async (
+    c: DockerContainerInfo,
+    action: "start" | "stop" | "restart"
+  ) => {
+    try {
+      await bridge.dockerContainerAction(kind, sessionId, c.id, action);
+      toast.success(`容器 ${c.name} 已执行 ${action}`);
+      void loadDocker();
+    } catch (err) {
+      toast.error(`Docker 操作失败: ${String(err)}`);
+    }
+  };
+
+  const handleServiceAction = async (
+    s: SystemdServiceInfo,
+    action: "start" | "stop" | "restart" | "reload"
+  ) => {
+    try {
+      await bridge.systemdServiceAction(kind, sessionId, s.unit, action);
+      toast.success(`服务 ${s.unit} 已执行 ${action}`);
+      void loadServices();
+    } catch (err) {
+      toast.error(`服务操作失败: ${String(err)}`);
+    }
+  };
 
   const handleKill = async (pid: number, cmd: string) => {
     try {
@@ -193,20 +275,20 @@ export const TelemetryPanel: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <Cpu className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <Cpu className={`w-3.5 h-3.5 ${cpuAlert ? "text-[var(--sig-crimson)] animate-pulse" : "text-[var(--accent)]"}`} />
             <span className="text-[var(--text-secondary)]">CPU</span>
-            <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+            <span className={`font-mono-code font-semibold ${cpuAlert ? "text-[var(--sig-crimson)]" : "text-[var(--text-primary)]"}`}>
               {metrics ? `${metrics.cpuPercent.toFixed(1)}%` : "--"}
             </span>
             <span className="hidden xl:inline-flex">
-              <Sparkline values={cpuSeries} max={100} color="var(--accent)" width={48} height={14} />
+              <Sparkline values={cpuSeries} max={100} color={cpuAlert ? "var(--sig-crimson)" : "var(--accent)"} width={48} height={14} />
             </span>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <MemoryStick className="w-3.5 h-3.5 text-[var(--sig-violet)]" />
+            <MemoryStick className={`w-3.5 h-3.5 ${memAlert ? "text-[var(--sig-crimson)] animate-pulse" : "text-[var(--sig-violet)]"}`} />
             <span className="text-[var(--text-secondary)]">RAM</span>
-            <span className="font-mono-code text-[var(--text-primary)]">
+            <span className={`font-mono-code ${memAlert ? "text-[var(--sig-crimson)] font-semibold" : "text-[var(--text-primary)]"}`}>
               {metrics ? `${memPct}%` : "--"}
             </span>
             <span className="hidden 2xl:inline font-mono-code text-[var(--text-muted)]">
@@ -215,11 +297,22 @@ export const TelemetryPanel: React.FC = () => {
           </div>
 
           <div className="hidden lg:flex items-center gap-1 shrink-0">
-            <HardDrive className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
-            <span className="font-mono-code text-[var(--text-primary)]">
+            <HardDrive className={`w-3.5 h-3.5 ${diskAlert ? "text-[var(--sig-crimson)] animate-pulse" : "text-[var(--sig-amber)]"}`} />
+            <span className={`font-mono-code ${diskAlert ? "text-[var(--sig-crimson)] font-semibold" : "text-[var(--text-primary)]"}`}>
               {rootDisk ? `${rootDisk.usePercent.toFixed(0)}%` : "--"}
             </span>
           </div>
+
+          {hasAnyAlert && (
+            <span className="px-1.5 py-0.2 rounded bg-[var(--sig-crimson)]/15 border border-[var(--sig-crimson)]/45 text-[var(--sig-crimson)] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+              <AlertTriangle className="w-2.5 h-2.5" />
+              <span>
+                {[cpuAlert ? "CPU高" : "", memAlert ? "内存高" : "", diskAlert ? "磁盘满" : ""]
+                  .filter(Boolean)
+                  .join("/")}
+              </span>
+            </span>
+          )}
 
           <div className="hidden md:flex items-center gap-1.5 shrink-0">
             <Network className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
@@ -399,10 +492,10 @@ export const TelemetryPanel: React.FC = () => {
             </div>
           </div>
 
-          {/* Disks & Top Processes / Listening Ports */}
+          {/* Disks & Top Processes / Listening Ports / Docker / Systemd */}
           <div className="min-w-0 p-2.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-col min-h-0 space-y-2 overflow-hidden">
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="flex items-center gap-1 rounded-[4px] bg-[var(--bg-void)] p-0.5 border border-[var(--border-hairline)] text-[10.5px]">
+            <div className="flex items-center justify-between gap-1.5 min-w-0 flex-wrap">
+              <div className="flex items-center gap-0.5 rounded-[4px] bg-[var(--bg-void)] p-0.5 border border-[var(--border-hairline)] text-[10px]">
                 <button
                   type="button"
                   onClick={() => setRightTab("processes")}
@@ -412,28 +505,86 @@ export const TelemetryPanel: React.FC = () => {
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  Top 进程
+                  进程
                 </button>
                 <button
                   type="button"
                   onClick={() => setRightTab("ports")}
-                  className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-1 cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-0.5 cursor-pointer ${
                     rightTab === "ports"
                       ? "bg-[var(--sig-emerald)] text-[var(--accent-fg)] font-semibold"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   <Radio className="w-2.5 h-2.5" />
-                  <span>监听端口 ({metrics.listeningPorts?.length ?? 0})</span>
+                  <span>端口({metrics.listeningPorts?.length ?? 0})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightTab("docker")}
+                  className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-0.5 cursor-pointer ${
+                    rightTab === "docker"
+                      ? "bg-[var(--sig-violet)] text-white font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Box className="w-2.5 h-2.5" />
+                  <span>Docker</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightTab("services")}
+                  className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-0.5 cursor-pointer ${
+                    rightTab === "services"
+                      ? "bg-[var(--sig-amber)] text-[var(--accent-fg)] font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <ServerCog className="w-2.5 h-2.5" />
+                  <span>服务</span>
                 </button>
               </div>
-              <input
-                type="text"
-                value={procFilter}
-                onChange={(e) => setProcFilter(e.target.value)}
-                placeholder={rightTab === "ports" ? "筛选端口/进程..." : "筛选进程..."}
-                className="w-24 shrink-0 h-5 px-1.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10.5px] outline-none text-[var(--text-primary)]"
-              />
+              <div className="flex items-center gap-1 shrink-0">
+                {(rightTab === "docker" || rightTab === "services") && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      rightTab === "docker" ? void loadDocker() : void loadServices()
+                    }
+                    className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                    title="刷新列表"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${
+                        (rightTab === "docker" && dockerLoading) ||
+                        (rightTab === "services" && servicesLoading)
+                          ? "animate-spin text-[var(--accent)]"
+                          : ""
+                      }`}
+                    />
+                  </button>
+                )}
+                {rightTab === "services" && (
+                  <button
+                    type="button"
+                    onClick={() => setFailedOnly((v) => !v)}
+                    className={`h-5 px-1.5 rounded border text-[9.5px] cursor-pointer ${
+                      failedOnly
+                        ? "bg-[var(--sig-crimson)]/15 border-[var(--sig-crimson)] text-[var(--sig-crimson)] font-semibold"
+                        : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    仅异常
+                  </button>
+                )}
+                <input
+                  type="text"
+                  value={procFilter}
+                  onChange={(e) => setProcFilter(e.target.value)}
+                  placeholder="筛选..."
+                  className="w-20 shrink-0 h-5 px-1.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[10px] outline-none text-[var(--text-primary)]"
+                />
+              </div>
             </div>
 
             {/* Disk summary pills */}
@@ -459,9 +610,208 @@ export const TelemetryPanel: React.FC = () => {
               ))}
             </div>
 
-            {/* Process or Listening Ports Table */}
+            {/* Process / Listening Ports / Docker / Systemd Table */}
             <div className="flex-1 overflow-y-auto text-[11px] font-mono-code">
-              {rightTab === "ports" ? (
+              {rightTab === "docker" ? (
+                dockerError ? (
+                  <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
+                    {dockerError}
+                  </div>
+                ) : dockerLoading && containers.length === 0 ? (
+                  <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
+                    正在获取 Docker 容器列表...
+                  </div>
+                ) : containers.length === 0 ? (
+                  <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
+                    暂无 Docker 容器
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {containers
+                      .filter(
+                        (c) =>
+                          !procFilter ||
+                          c.name.toLowerCase().includes(procFilter.toLowerCase()) ||
+                          c.image.toLowerCase().includes(procFilter.toLowerCase())
+                      )
+                      .map((c) => {
+                        const isUp = c.state === "running";
+                        return (
+                          <div
+                            key={c.id}
+                            className="px-2 py-1 rounded bg-[var(--bg-void)]/75 border border-[var(--border-hairline)] flex items-center justify-between gap-1.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    isUp ? "bg-[var(--sig-emerald)]" : "bg-[var(--text-muted)]"
+                                  }`}
+                                />
+                                <span className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
+                                  {c.name}
+                                </span>
+                                <span className="text-[9.5px] text-[var(--text-muted)] truncate">
+                                  {c.image}
+                                </span>
+                              </div>
+                              <div className="text-[9.5px] text-[var(--text-secondary)] truncate">
+                                {c.status} {isUp ? `· CPU ${c.cpuPercent} · ${c.memUsage}` : ""}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void handleDockerAction(c, isUp ? "stop" : "start")}
+                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                                title={isUp ? "停止容器" : "启动容器"}
+                              >
+                                {isUp ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDockerAction(c, "restart")}
+                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-amber)] cursor-pointer"
+                                title="重启容器"
+                              >
+                                <RotateCw className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void sendCommandToScope(
+                                    `docker logs -f --tail 100 ${c.name}`,
+                                    "pane",
+                                    true
+                                  );
+                                  toast.success(`已在终端追踪容器 ${c.name} 日志`);
+                                }}
+                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
+                                title="在终端实时追踪日志"
+                              >
+                                <FileText className="w-3 h-3" />
+                              </button>
+                              {isUp && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void sendCommandToScope(
+                                      `docker exec -it ${c.name} sh -c 'command -v bash >/dev/null && exec bash || exec sh'`,
+                                      "pane",
+                                      true
+                                    );
+                                    toast.success(`正在进入容器 ${c.name} 终端`);
+                                  }}
+                                  className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-violet)] cursor-pointer"
+                                  title="进入容器交互终端 (docker exec -it)"
+                                >
+                                  <Terminal className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )
+              ) : rightTab === "services" ? (
+                servicesError ? (
+                  <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
+                    {servicesError}
+                  </div>
+                ) : servicesLoading && services.length === 0 ? (
+                  <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
+                    正在读取 Systemd 服务列表...
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {services
+                      .filter((s) => {
+                        if (failedOnly && s.activeState !== "failed") return false;
+                        if (!procFilter) return true;
+                        const q = procFilter.toLowerCase();
+                        return (
+                          s.unit.toLowerCase().includes(q) ||
+                          s.description.toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 40)
+                      .map((s) => {
+                        const isFailed = s.activeState === "failed";
+                        const isActive = s.activeState === "active";
+                        return (
+                          <div
+                            key={s.unit}
+                            className="px-2 py-1 rounded bg-[var(--bg-void)]/75 border border-[var(--border-hairline)] flex items-center justify-between gap-1.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`px-1 rounded text-[9px] shrink-0 ${
+                                    isFailed
+                                      ? "bg-[var(--sig-crimson)]/20 text-[var(--sig-crimson)] font-semibold"
+                                      : isActive
+                                      ? "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+                                      : "bg-[var(--bg-elevated)] text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {s.activeState}
+                                </span>
+                                <span className="text-[11px] text-[var(--text-primary)] truncate">
+                                  {s.unit}
+                                </span>
+                              </div>
+                              {s.description && (
+                                <div className="text-[9.5px] text-[var(--text-muted)] truncate">
+                                  {s.description}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void handleServiceAction(s, "restart")}
+                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-amber)] cursor-pointer"
+                                title={`重启 ${s.unit}`}
+                              >
+                                <RotateCw className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleServiceAction(s, isActive ? "stop" : "start")
+                                }
+                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                                title={isActive ? `停止 ${s.unit}` : `启动 ${s.unit}`}
+                              >
+                                {isActive ? (
+                                  <Square className="w-3 h-3" />
+                                ) : (
+                                  <Play className="w-3 h-3" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void sendCommandToScope(
+                                    `journalctl -u ${s.unit} -n 100 -f`,
+                                    "pane",
+                                    true
+                                  );
+                                  toast.success(`已在终端追踪 ${s.unit} 日志`);
+                                }}
+                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
+                                title="在终端实时追踪 journalctl 日志"
+                              >
+                                <FileText className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )
+              ) : rightTab === "ports" ? (
                 <table className="w-full text-left border-collapse">
                   <thead className="text-[10px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
                     <tr>

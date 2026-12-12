@@ -13,6 +13,18 @@ export interface SavedTunnelSpec {
   enabled: boolean;
 }
 
+export interface LoginTriggerRule {
+  id: string;
+  name: string;
+  expect: string;
+  send: string;
+  isRegex: boolean;
+  autoEnter: boolean;
+  once: boolean;
+  maskSecret: boolean;
+  enabled: boolean;
+}
+
 export interface HostPublicView {
   id: string;
   name: string;
@@ -40,8 +52,10 @@ export interface HostPublicView {
   termType?: string | null;
   encoding?: string | null;
   legacyCompat?: boolean;
+  forwardAgent?: boolean;
   serialBaud?: number | null;
   autoTunnels?: SavedTunnelSpec[];
+  loginTriggers?: LoginTriggerRule[];
 }
 
 export interface HostInput {
@@ -68,8 +82,10 @@ export interface HostInput {
   termType?: string;
   encoding?: string;
   legacyCompat?: boolean;
+  forwardAgent?: boolean;
   serialBaud?: number;
   autoTunnels?: SavedTunnelSpec[];
+  loginTriggers?: LoginTriggerRule[];
 }
 
 export interface QuickConnectRequest {
@@ -90,7 +106,9 @@ export interface QuickConnectRequest {
   termType?: string;
   encoding?: string;
   legacyCompat?: boolean;
+  forwardAgent?: boolean;
   serialBaud?: number;
+  loginTriggers?: LoginTriggerRule[];
 }
 
 export interface Snippet {
@@ -392,6 +410,123 @@ export interface AppSettings {
   sftpSpeedLimitKbps?: number;
   anonymousAnalytics?: boolean;
   onboardingCompleted?: boolean;
+  ai?: AiSettings;
+  sftpBookmarks?: Record<string, string[]>;
+  selectionToolbarEnabled?: boolean;
+}
+
+export type AiProviderId =
+  | "deepseek"
+  | "dashscope"
+  | "zhipu"
+  | "moonshot"
+  | "openai"
+  | "ollama"
+  | "custom";
+
+export interface AiSettings {
+  provider: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey?: boolean;
+  temperature: number;
+  maxTokens: number;
+  redactContext: boolean;
+}
+
+export interface AiChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AiChatRequest {
+  mode: "chat" | "generate" | "explain";
+  prompt: string;
+  terminalContext?: string | null;
+  hostLabel?: string | null;
+  osHint?: string | null;
+  history?: AiChatMessage[];
+}
+
+export interface AiSuggestedCommand {
+  command: string;
+  riskLevel: McpRiskLevel;
+  riskReasons: string[];
+}
+
+export interface AiChatResponse {
+  reply: string;
+  model: string;
+  provider: string;
+  commands: AiSuggestedCommand[];
+  redactedSecretCount: number;
+  durationMs: number;
+}
+
+export interface BatchExecRequest {
+  hostIds: string[];
+  command: string;
+  concurrency?: number;
+  timeoutSec?: number;
+}
+
+export interface BatchHostResult {
+  batchId: string;
+  hostId: string;
+  hostName: string;
+  hostAddr: string;
+  group: string;
+  ok: boolean;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  reusedSession: boolean;
+  error?: string | null;
+}
+
+export interface BatchExecSummary {
+  batchId: string;
+  command: string;
+  startedAtMs: number;
+  finishedAtMs: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: BatchHostResult[];
+}
+
+export interface HostProbeResult {
+  hostId: string;
+  reachable: boolean;
+  rttMs: number | null;
+  error?: string | null;
+}
+
+export interface DockerContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  status: string;
+  state: string;
+  ports: string;
+  cpuPercent: string;
+  memUsage: string;
+}
+
+export interface SystemdServiceInfo {
+  unit: string;
+  loadState: string;
+  activeState: string;
+  subState: string;
+  description: string;
+}
+
+export interface RemoteSearchMatch {
+  path: string;
+  lineNumber: number | null;
+  preview: string;
+  isDir: boolean;
 }
 
 export interface KnownHostRecord {
@@ -446,7 +581,7 @@ export interface SshKeyInfo {
 
 export interface GenerateKeyRequest {
   name: string;
-  algorithm: "ed25519" | "rsa2048" | "rsa4096";
+  algorithm: "ed25519" | "ecdsa-p256" | "ecdsa-p384" | "rsa2048" | "rsa4096";
   passphrase?: string;
   comment?: string;
   saveToSshDir?: boolean;

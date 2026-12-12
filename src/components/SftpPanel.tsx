@@ -23,6 +23,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Star,
   Terminal,
   Trash2,
   Upload,
@@ -33,7 +34,7 @@ import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentLocalPath, parentPosix } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
-import type { SessionKind, SftpEntry } from "../types";
+import type { RemoteSearchMatch, SessionKind, SftpEntry } from "../types";
 
 function quotePosix(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
@@ -263,6 +264,7 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     setChmodState,
     sftpRefreshTick,
     sftpTargetPathBySession,
+    toggleSftpBookmark,
   } = useAppStore();
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -291,6 +293,51 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     value: string;
   } | null>(null);
   const [deleteConfirmEntry, setDeleteConfirmEntry] = useState<SftpEntry | null>(null);
+  const [remoteSearchOpen, setRemoteSearchOpen] = useState(false);
+  const [remoteSearchQuery, setRemoteSearchQuery] = useState("");
+  const [remoteSearchContent, setRemoteSearchContent] = useState(false);
+  const [remoteSearching, setRemoteSearching] = useState(false);
+  const [remoteMatches, setRemoteMatches] = useState<RemoteSearchMatch[]>([]);
+
+  const bookmarkHostKey = activeSession?.hostId || activeSession?.hostLabel || "global";
+  const hostBookmarks = settings.sftpBookmarks?.[bookmarkHostKey] ?? [];
+  const isBookmarked = hostBookmarks.includes(rootPath);
+
+  const handleRemoteSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!remoteSearchQuery.trim() || !sessionId) return;
+    setRemoteSearching(true);
+    try {
+      const hits = await bridge.sftpSearchRemote(
+        sessionKind,
+        sessionId,
+        rootPath,
+        remoteSearchQuery.trim(),
+        remoteSearchContent,
+        80
+      );
+      setRemoteMatches(hits);
+      if (hits.length === 0) toast.info("未找到匹配文件或文本内容");
+    } catch (err) {
+      toast.error(`远端搜索失败: ${String(err)}`);
+    } finally {
+      setRemoteSearching(false);
+    }
+  };
+
+  const handleOpenSearchMatch = async (match: RemoteSearchMatch) => {
+    if (match.isDir) {
+      await fetchDir(match.path, true);
+      setRemoteSearchOpen(false);
+      return;
+    }
+    try {
+      const content = await bridge.sftpReadText(sessionKind, sessionId, match.path);
+      setEditorState({ sessionId, kind: sessionKind, path: match.path, content });
+    } catch (err) {
+      toast.error(`打开文件失败: ${String(err)}`);
+    }
+  };
 
   const treeContainerRef = useRef<HTMLDivElement>(null);
 
@@ -759,6 +806,16 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           </button>
           <button
             type="button"
+            onClick={() => void toggleSftpBookmark(bookmarkHostKey, rootPath)}
+            className={`w-[26px] h-[26px] rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--sig-amber)] cursor-pointer flex items-center justify-center shrink-0 ${
+              isBookmarked ? "text-[var(--sig-amber)]" : "text-[var(--text-secondary)]"
+            }`}
+            title={isBookmarked ? "取消收藏此远程目录" : "收藏当前远程目录书签"}
+          >
+            <Star className={`w-3 h-3 ${isBookmarked ? "fill-current" : ""}`} />
+          </button>
+          <button
+            type="button"
             onClick={() => {
               void bridge.copyText(rootPath);
               toast.success(`已复制远端路径: ${rootPath}`);
@@ -770,27 +827,118 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
           </button>
         </form>
 
-        {/* Filename Search Filter */}
-        <div className="relative">
-          <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={nameFilter}
-            onChange={(e) => setNameFilter(e.target.value)}
-            placeholder="过滤文件名..."
-            className="w-full h-[23px] pl-6 pr-6 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-          />
-          {nameFilter && (
-            <button
-              type="button"
-              onClick={() => setNameFilter("")}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              title="清除过滤"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
+        {/* Directory Bookmarks Strip */}
+        {hostBookmarks.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap">
+            {hostBookmarks.map((bm) => (
+              <button
+                key={bm}
+                type="button"
+                onClick={() => void fetchDir(bm, true)}
+                className={`max-w-[140px] truncate px-1.5 py-0.5 rounded text-[10px] font-mono-code border cursor-pointer ${
+                  bm === rootPath
+                    ? "bg-[var(--sig-amber)]/15 border-[var(--sig-amber)]/50 text-[var(--sig-amber)]"
+                    : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+                title={`跳转至收藏目录 ${bm}`}
+              >
+                ★ {bm}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Filename Search Filter + Remote Find/Grep Toggle */}
+        <div className="flex items-center gap-1">
+          <div className="relative flex-1">
+            <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={nameFilter}
+              onChange={(e) => setNameFilter(e.target.value)}
+              placeholder="过滤当前目录文件名..."
+              className="w-full h-[23px] pl-6 pr-6 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+            {nameFilter && (
+              <button
+                type="button"
+                onClick={() => setNameFilter("")}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                title="清除过滤"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setRemoteSearchOpen((v) => !v)}
+            className={`h-[23px] px-1.5 rounded-[4px] border text-[10px] font-medium shrink-0 cursor-pointer ${
+              remoteSearchOpen
+                ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]"
+                : "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+            title="远程递归查找文件名 (find) 或文件内容 (grep)"
+          >
+            远程查找
+          </button>
         </div>
+
+        {/* Remote Recursive Find / Grep Drawer */}
+        {remoteSearchOpen && (
+          <div className="p-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--accent)]/40 space-y-1.5">
+            <form onSubmit={handleRemoteSearch} className="flex items-center gap-1">
+              <input
+                type="text"
+                value={remoteSearchQuery}
+                onChange={(e) => setRemoteSearchQuery(e.target.value)}
+                placeholder={remoteSearchContent ? "grep 搜索文件内容..." : "find 递归查找文件名..."}
+                className="flex-1 h-6 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11px] font-mono-code text-[var(--text-primary)] outline-none"
+              />
+              <button
+                type="submit"
+                disabled={remoteSearching}
+                className="h-6 px-2 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {remoteSearching ? "..." : "搜"}
+              </button>
+            </form>
+            <div className="flex items-center justify-between text-[10px] text-[var(--text-secondary)]">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={remoteSearchContent}
+                  onChange={(e) => setRemoteSearchContent(e.target.checked)}
+                />
+                <span>搜索文件内容 (grep -rnI)</span>
+              </label>
+              <span className="text-[var(--text-muted)]">范围: {rootPath}</span>
+            </div>
+            {remoteMatches.length > 0 && (
+              <div className="max-h-[150px] overflow-y-auto divide-y divide-[var(--border-hairline)]/50 border-t border-[var(--border-hairline)] pt-1">
+                {remoteMatches.map((m, idx) => (
+                  <button
+                    key={`${m.path}-${m.lineNumber ?? 0}-${idx}`}
+                    type="button"
+                    onClick={() => void handleOpenSearchMatch(m)}
+                    className="w-full text-left px-1.5 py-1 hover:bg-[var(--bg-hover)] rounded text-[10.5px] font-mono-code cursor-pointer"
+                  >
+                    <div className="text-[var(--accent)] truncate">
+                      {m.isDir ? "📁 " : "📄 "}
+                      {m.path}
+                      {m.lineNumber ? `:${m.lineNumber}` : ""}
+                    </div>
+                    {m.preview && (
+                      <div className="text-[10px] text-[var(--text-muted)] truncate">
+                        {m.preview}
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Inline input prompt for mkdir / mkfile / rename */}

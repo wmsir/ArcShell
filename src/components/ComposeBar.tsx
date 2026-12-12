@@ -13,16 +13,37 @@ import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
 type ComposeScope = "pane" | "tab" | "all";
 
+const COMMON_LINUX_COMMANDS: Array<{ cmd: string; hint: string }> = [
+  { cmd: "df -hT", hint: "查看磁盘分区使用率" },
+  { cmd: "free -h", hint: "查看内存与 Swap 占用" },
+  { cmd: "ss -tulnp", hint: "查看所有 TCP/UDP 监听端口及进程" },
+  { cmd: "ps aux --sort=-%mem | head -n 15", hint: "内存占用 Top 15 进程" },
+  { cmd: "ps aux --sort=-%cpu | head -n 15", hint: "CPU 占用 Top 15 进程" },
+  { cmd: "systemctl --failed --no-pager", hint: "查看异常 systemd 服务" },
+  { cmd: "journalctl -xe --no-pager | tail -n 80", hint: "查看系统最近错误日志" },
+  { cmd: "docker ps -a", hint: "列出全部 Docker 容器" },
+  { cmd: "docker stats --no-stream", hint: "查看 Docker 容器实时资源占用" },
+  { cmd: "du -xh --max-depth=2 . 2>/dev/null | sort -hr | head -n 15", hint: "当前目录大文件排行" },
+  { cmd: "tail -f /var/log/nginx/error.log", hint: "实时追踪 Nginx 错误日志" },
+  { cmd: "nginx -t && nginx -s reload", hint: "校验并平滑重载 Nginx 配置" },
+  { cmd: "lsof -i :8080", hint: "查看端口占用进程" },
+  { cmd: "netstat -anp | grep ESTABLISHED | wc -l", hint: "统计活跃 TCP 连接数" },
+  { cmd: "uptime && uname -a", hint: "查看运行时间、负载与内核版本" },
+];
+
 export const ComposeBar: React.FC = () => {
   const {
     settings,
     updateSettings,
     tabs,
     activeTabId,
+    snippets,
     commandHistory,
     clearCommandHistory,
     sendCommandToScope,
     openSnippetModal,
+    composeDraft,
+    clearComposeDraft,
   } = useAppStore();
 
   const [text, setText] = useState("");
@@ -31,8 +52,57 @@ export const ComposeBar: React.FC = () => {
   const [histOpen, setHistOpen] = useState(false);
   const [histQuery, setHistQuery] = useState("");
   const [confirmDangerous, setConfirmDangerous] = useState(false);
+  const [acIdx, setAcIdx] = useState(0);
+  const [acDismissed, setAcDismissed] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!composeDraft) return;
+    setText(composeDraft.text);
+    setAcDismissed(true);
+    clearComposeDraft();
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [composeDraft, clearComposeDraft]);
+
+  const suggestions = useMemo(() => {
+    const q = text.trim().toLowerCase();
+    if (!q || q.includes("\n") || acDismissed) return [];
+    const seen = new Set<string>();
+    const out: Array<{ cmd: string; source: string; hint: string }> = [];
+    for (const h of commandHistory) {
+      if (h.toLowerCase().includes(q) && h !== text.trim() && !seen.has(h)) {
+        seen.add(h);
+        out.push({ cmd: h, source: "历史", hint: "" });
+      }
+      if (out.length >= 4) break;
+    }
+    for (const s of snippets) {
+      if (
+        (s.command.toLowerCase().includes(q) || s.title.toLowerCase().includes(q)) &&
+        !seen.has(s.command)
+      ) {
+        seen.add(s.command);
+        out.push({ cmd: s.command, source: "片段", hint: s.title });
+      }
+      if (out.length >= 7) break;
+    }
+    for (const item of COMMON_LINUX_COMMANDS) {
+      if (
+        (item.cmd.toLowerCase().includes(q) || item.hint.toLowerCase().includes(q)) &&
+        !seen.has(item.cmd)
+      ) {
+        seen.add(item.cmd);
+        out.push({ cmd: item.cmd, source: "常用", hint: item.hint });
+      }
+      if (out.length >= 9) break;
+    }
+    return out;
+  }, [text, commandHistory, snippets, acDismissed]);
+
+  useEffect(() => {
+    setAcIdx(0);
+  }, [suggestions.length, text]);
 
   const totalSessions = tabs.filter((t) => t.viewMode !== "sftp").length;
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -100,6 +170,22 @@ export const ComposeBar: React.FC = () => {
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (suggestions.length > 0) {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const picked = suggestions[acIdx] ?? suggestions[0];
+        if (picked) {
+          setText(picked.cmd);
+          setAcDismissed(true);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setAcDismissed(true);
+        return;
+      }
+    }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void handleSend();
@@ -282,6 +368,43 @@ export const ComposeBar: React.FC = () => {
         </div>
       </div>
 
+      {/* Smart Command Autocomplete Popover */}
+      {suggestions.length > 0 && (
+        <div className="absolute left-2.5 right-24 bottom-[44px] z-40 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl overflow-hidden max-h-[210px] overflow-y-auto">
+          <div className="px-2.5 py-1 bg-[var(--bg-elevated)] border-b border-[var(--border-hairline)] flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+            <span>智能命令补全（历史 / 片段 / 常用指令）</span>
+            <span>Tab 补全 · Esc 关闭</span>
+          </div>
+          {suggestions.map((item, idx) => (
+            <button
+              key={`${item.source}-${item.cmd}`}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setText(item.cmd);
+                setAcDismissed(true);
+                textareaRef.current?.focus();
+              }}
+              className={`w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left text-[11px] cursor-pointer ${
+                idx === acIdx
+                  ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <code className="font-mono-code text-[var(--text-primary)] truncate">
+                {item.cmd}
+              </code>
+              <span className="flex items-center gap-1.5 shrink-0 text-[10px]">
+                {item.hint && <span className="text-[var(--text-muted)] truncate max-w-[140px]">{item.hint}</span>}
+                <span className="px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] text-[var(--accent)]">
+                  {item.source}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Input + Send Row */}
       <div className="flex items-end gap-2">
         <textarea
@@ -291,6 +414,7 @@ export const ComposeBar: React.FC = () => {
           onChange={(e) => {
             setText(e.target.value);
             setHistIdx(-1);
+            setAcDismissed(false);
             if (confirmDangerous) setConfirmDangerous(false);
           }}
           onKeyDown={handleKeyDown}

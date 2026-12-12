@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   Archive,
   ArrowLeftRight,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Download,
   Edit3,
@@ -48,9 +50,14 @@ export const HostSidebar: React.FC = () => {
     exportSshConfig,
     exportXshellXsh,
     openSettingsTab,
+    hostProbes,
+    probingHosts,
+    probeAllHosts,
+    importCompetitorHosts,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
+  const [recentOnly, setRecentOnly] = useState(false);
   const [quickInput, setQuickInput] = useState("");
   const [quickPass, setQuickPass] = useState("");
   const [showQuickPass, setShowQuickPass] = useState(false);
@@ -63,6 +70,7 @@ export const HostSidebar: React.FC = () => {
   const [confirmDeleteHost, setConfirmDeleteHost] = useState<HostPublicView | null>(null);
   const xshInputRef = useRef<HTMLInputElement>(null);
   const jsonImportRef = useRef<HTMLInputElement>(null);
+  const competitorImportRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!hostCtxMenu) return;
@@ -81,7 +89,7 @@ export const HostSidebar: React.FC = () => {
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = hosts.filter(
+    let filtered = hosts.filter(
       (h) =>
         !q ||
         h.name.toLowerCase().includes(q) ||
@@ -91,6 +99,12 @@ export const HostSidebar: React.FC = () => {
         (h.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
         (h.notes ?? "").toLowerCase().includes(q)
     );
+    if (recentOnly) {
+      filtered = [...filtered]
+        .filter((h) => Boolean(h.lastConnectedAt))
+        .sort((a, b) => (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0));
+      return filtered.length > 0 ? [["最近连接", filtered] as [string, HostPublicView[]]] : [];
+    }
     const map = new Map<string, HostPublicView[]>();
     for (const h of filtered) {
       const g = h.group || "Default";
@@ -99,7 +113,7 @@ export const HostSidebar: React.FC = () => {
       map.set(g, arr);
     }
     return Array.from(map.entries());
-  }, [hosts, query]);
+  }, [hosts, query, recentOnly]);
 
   const handleQuickConnect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,6 +215,27 @@ export const HostSidebar: React.FC = () => {
         onChange={(e) => void handleImportHostsJson(e)}
         className="hidden"
       />
+      <input
+        ref={competitorImportRef}
+        type="file"
+        accept=".mxtsessions,.csv,.json,.txt"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          const text = await file.text();
+          const lower = file.name.toLowerCase();
+          const fmt = lower.endsWith(".mxtsessions")
+            ? "mobaxterm"
+            : lower.endsWith(".csv")
+              ? "csv"
+              : lower.endsWith(".json")
+                ? "finalshell"
+                : "auto";
+          await importCompetitorHosts(fmt, text);
+        }}
+        className="hidden"
+      />
 
       {/* Header */}
       <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-1.5 min-w-0">
@@ -210,11 +245,28 @@ export const HostSidebar: React.FC = () => {
         <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
+            disabled={probingHosts}
+            onClick={() => void probeAllHosts()}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer disabled:opacity-50"
+            title="TCP 批量探活与延迟检测"
+          >
+            <Activity className={`w-3.5 h-3.5 ${probingHosts ? "animate-pulse text-[var(--accent)]" : ""}`} />
+          </button>
+          <button
+            type="button"
             onClick={() => void handleImportXshClick()}
             className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             title="导入 .xsh 会话文件 (兼容 Xshell INI 格式，支持多选)"
           >
             <FileInput className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => competitorImportRef.current?.click()}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+            title="从 MobaXterm (.mxtsessions) / FinalShell (.json) / Termius (.csv) 一键导入"
+          >
+            <FileCode2 className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -294,9 +346,9 @@ export const HostSidebar: React.FC = () => {
         )}
       </form>
 
-      {/* Search */}
-      <div className="px-2.5 pt-2 pb-1">
-        <div className="relative">
+      {/* Search + Recent filter */}
+      <div className="px-2.5 pt-2 pb-1 flex items-center gap-1">
+        <div className="relative flex-1">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -306,6 +358,19 @@ export const HostSidebar: React.FC = () => {
             className="w-full h-7 pl-8 pr-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--border-strong)] outline-none text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
         </div>
+        <button
+          type="button"
+          onClick={() => setRecentOnly((v) => !v)}
+          className={`h-7 px-2 rounded-[5px] border text-[10.5px] flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+            recentOnly
+              ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold"
+              : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          }`}
+          title="仅查看最近连接的主机"
+        >
+          <Clock className="w-3 h-3" />
+          <span>最近</span>
+        </button>
       </div>
 
       {/* Host List */}
@@ -349,6 +414,7 @@ export const HostSidebar: React.FC = () => {
                     const isOnline = connectedHostIds.has(h.id);
                     const isTelnet = h.protocol === "telnet";
                     const isSerial = h.protocol === "serial";
+                    const probe = hostProbes[h.id];
                     return (
                       <div
                         key={h.id}
@@ -369,6 +435,20 @@ export const HostSidebar: React.FC = () => {
                             <span className="text-[12px] font-medium text-[var(--text-primary)] truncate">
                               {h.name}
                             </span>
+                            {probe && (
+                              <span
+                                className={`px-1 rounded text-[9px] font-mono-code shrink-0 tabular-nums ${
+                                  probe.reachable
+                                    ? (probe.rttMs ?? 0) > 150
+                                      ? "bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]"
+                                      : "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
+                                    : "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)]"
+                                }`}
+                                title={probe.error || `TCP RTT ${probe.rttMs ?? 0}ms`}
+                              >
+                                {probe.reachable ? `${probe.rttMs ?? 1}ms` : "离线"}
+                              </span>
+                            )}
                             {isTelnet ? (
                               <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/15 text-[var(--sig-amber)] shrink-0">
                                 TELNET

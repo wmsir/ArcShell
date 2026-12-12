@@ -374,7 +374,46 @@ impl StorageManager {
         if let Some(proxy) = &host.proxy_url {
             host.proxy_url = Some(self.vault.decrypt(proxy)?);
         }
+        for trig in &mut host.login_triggers {
+            if trig.mask_secret && !trig.send.is_empty() && VaultCrypto::is_encrypted(&trig.send) {
+                trig.send = self.vault.decrypt(&trig.send)?;
+            }
+        }
         Ok(host)
+    }
+
+    fn normalize_and_encrypt_triggers(
+        &self,
+        incoming: Vec<crate::models::LoginTriggerRule>,
+        existing: &[crate::models::LoginTriggerRule],
+    ) -> Result<Vec<crate::models::LoginTriggerRule>> {
+        let mut out = Vec::with_capacity(incoming.len());
+        for mut rule in incoming {
+            let id = if rule.id.trim().is_empty() {
+                Uuid::new_v4().to_string()
+            } else {
+                rule.id.trim().to_string()
+            };
+            rule.id = id.clone();
+            rule.name = rule.name.trim().to_string();
+            rule.expect = rule.expect.trim().to_string();
+            if rule.expect.is_empty() {
+                continue;
+            }
+            if rule.mask_secret {
+                if rule.send.is_empty() {
+                    if let Some(prev) = existing.iter().find(|r| r.id == id && r.mask_secret) {
+                        rule.send = prev.send.clone();
+                    }
+                } else if !VaultCrypto::is_encrypted(&rule.send) {
+                    let enc = self.vault.encrypt(&rule.send)?;
+                    rule.send.zeroize();
+                    rule.send = enc;
+                }
+            }
+            out.push(rule);
+        }
+        Ok(out)
     }
 
     pub async fn upsert_host(&self, mut input: HostInput) -> Result<HostPublicView> {
@@ -483,8 +522,12 @@ impl StorageManager {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
             prev.legacy_compat = input.legacy_compat;
+            prev.forward_agent = input.forward_agent;
             prev.serial_baud = input.serial_baud;
             prev.auto_tunnels = std::mem::take(&mut input.auto_tunnels);
+            let incoming_triggers = std::mem::take(&mut input.login_triggers);
+            prev.login_triggers =
+                self.normalize_and_encrypt_triggers(incoming_triggers, &prev.login_triggers)?;
             guard[idx] = prev.clone();
             prev
         } else {
@@ -579,8 +622,11 @@ impl StorageManager {
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty()),
                 legacy_compat: input.legacy_compat,
+                forward_agent: input.forward_agent,
                 serial_baud: input.serial_baud,
                 auto_tunnels: std::mem::take(&mut input.auto_tunnels),
+                login_triggers: self
+                    .normalize_and_encrypt_triggers(std::mem::take(&mut input.login_triggers), &[])?,
                 created_at: now,
                 last_connected_at: None,
             };
@@ -676,8 +722,18 @@ impl StorageManager {
         Ok(guard.clone())
     }
 
+    fn sanitize_settings_for_public(mut s: AppSettings) -> AppSettings {
+        s.ai.has_api_key = s
+            .ai
+            .api_key_enc
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
+        s.ai.api_key_enc = None;
+        s
+    }
+
     pub async fn get_settings(&self) -> AppSettings {
-        self.settings.read().await.clone()
+        Self::sanitize_settings_for_public(self.settings.read().await.clone())
     }
 
     pub async fn save_settings(&self, mut settings: AppSettings) -> Result<AppSettings> {
@@ -685,11 +741,40 @@ impl StorageManager {
             settings.mcp.auth_token = generate_mcp_token();
         }
         let mut guard = self.settings.write().await;
-        // Preserve Argon2id PIN hash; PIN mutations must go through set_app_lock_pin.
+        // Preserve Argon2id PIN hash & encrypted AI API key; secret mutations use dedicated setters.
         settings.app_lock_pin_hash = guard.app_lock_pin_hash.clone();
+        settings.ai.api_key_enc = guard.ai.api_key_enc.clone();
+        settings.ai.has_api_key = settings
+            .ai
+            .api_key_enc
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
         *guard = settings.clone();
         save_json(&self.data_dir.join("settings.json"), &*guard)?;
-        Ok(settings)
+        Ok(Self::sanitize_settings_for_public(settings))
+    }
+
+    pub async fn set_ai_api_key(&self, api_key: Option<&str>) -> Result<AppSettings> {
+        let mut guard = self.settings.write().await;
+        guard.ai.api_key_enc = match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(key) => Some(self.vault.encrypt(key)?),
+            None => None,
+        };
+        guard.ai.has_api_key = guard.ai.api_key_enc.is_some();
+        let next = guard.clone();
+        save_json(&self.data_dir.join("settings.json"), &next)?;
+        Ok(Self::sanitize_settings_for_public(next))
+    }
+
+    pub async fn get_ai_api_key_decrypted(&self) -> Result<Option<Zeroizing<String>>> {
+        let enc = {
+            let guard = self.settings.read().await;
+            guard.ai.api_key_enc.clone()
+        };
+        match enc.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(v) => Ok(Some(Zeroizing::new(self.vault.decrypt(v)?))),
+            None => Ok(None),
+        }
     }
 
     pub async fn set_app_lock_pin(
@@ -981,6 +1066,24 @@ impl StorageManager {
         Ok(guard.iter().map(|h| self.to_public_view(h)).collect())
     }
 
+    pub async fn import_competitor_hosts(
+        &self,
+        format: &str,
+        content: &str,
+    ) -> Result<Vec<HostPublicView>> {
+        let parsed = parse_competitor_hosts(format, content)?;
+        if parsed.is_empty() {
+            return Err(anyhow!(
+                "no valid host entries found in the provided {format} import content"
+            ));
+        }
+        let mut imported = Vec::with_capacity(parsed.len());
+        for item in parsed {
+            imported.push(self.upsert_host(item).await?);
+        }
+        Ok(imported)
+    }
+
     pub async fn export_ssh_config(
         &self,
         host_ids: Option<Vec<String>>,
@@ -1059,6 +1162,9 @@ impl StorageManager {
             }
             if h.keepalive_sec > 0 {
                 out.push_str(&format!("    ServerAliveInterval {}\n", h.keepalive_sec));
+            }
+            if h.forward_agent {
+                out.push_str("    ForwardAgent yes\n");
             }
             if let Some(jump_id) = &h.jump_host_id {
                 if let Some(jump) = id_to_host.get(jump_id.as_str()) {
@@ -1676,8 +1782,406 @@ pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
         totp_secret: None,
         encoding: None,
         legacy_compat: false,
+        forward_agent: false,
         serial_baud: None,
+        login_triggers: Vec::new(),
     })
+}
+
+pub fn parse_competitor_hosts(format: &str, content: &str) -> Result<Vec<HostInput>> {
+    let trimmed = content.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fmt = format.trim().to_ascii_lowercase();
+    let detected = if fmt.is_empty() || fmt == "auto" {
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            "finalshell"
+        } else if trimmed.contains("[Bookmarks") || trimmed.contains("#109#") {
+            "mobaxterm"
+        } else if trimmed.lines().any(|l| l.trim_start().to_ascii_lowercase().starts_with("host ")) {
+            "ssh_config"
+        } else {
+            "csv"
+        }
+    } else {
+        fmt.as_str()
+    };
+
+    match detected {
+        "mobaxterm" | "mxtsessions" => Ok(parse_mobaxterm_sessions(trimmed)),
+        "finalshell" => parse_finalshell_json(trimmed),
+        "csv" | "termius" => Ok(parse_csv_hosts(trimmed)),
+        "ssh_config" | "ssh" => Ok(parse_ssh_config(trimmed)),
+        other => Err(anyhow!(
+            "unsupported import format '{other}'; expected auto, mobaxterm, finalshell, csv, or ssh_config"
+        )),
+    }
+}
+
+/// Parses MobaXterm `.mxtsessions` INI exports.
+/// Format example:
+/// ```ini
+/// [Bookmarks_1]
+/// SubRep=Production\Web
+/// ImgNum=41
+/// web-01=#109#0%10.0.1.10%22%root%%-1%-1%%%%%0%0%0%%%-1%0%0%0%%1080%%0%0%1#MobaFont...
+/// ```
+pub fn parse_mobaxterm_sessions(content: &str) -> Vec<HostInput> {
+    let mut out = Vec::new();
+    let mut current_group = "MobaXterm Import".to_string();
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            current_group = "MobaXterm Import".to_string();
+            continue;
+        }
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+        if key.eq_ignore_ascii_case("SubRep") {
+            if !val.is_empty() {
+                current_group = val.replace('\\', "/");
+            }
+            continue;
+        }
+        if key.eq_ignore_ascii_case("ImgNum") {
+            continue;
+        }
+        // MobaXterm session lines look like `#109#0%host%port%user%...` (0=SSH, 1=Telnet, 8=Serial)
+        let Some(rest) = val.strip_prefix('#') else {
+            continue;
+        };
+        let Some((_, body)) = rest.split_once('#') else {
+            continue;
+        };
+        let fields_block = body.split('#').next().unwrap_or("");
+        let parts: Vec<&str> = fields_block.split('%').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let proto_code = parts[0].trim();
+        let (protocol, default_port) = match proto_code {
+            "0" => (HostProtocol::Ssh, 22u16),
+            "1" => (HostProtocol::Telnet, 23u16),
+            _ => continue,
+        };
+        let host = parts[1].trim().to_string();
+        if host.is_empty() {
+            continue;
+        }
+        let port = parts[2].trim().parse::<u16>().ok().filter(|p| *p > 0).unwrap_or(default_port);
+        let username = parts[3].trim().to_string();
+        let resolved_user = if username.is_empty() && protocol == HostProtocol::Ssh {
+            "root".to_string()
+        } else {
+            username
+        };
+        out.push(HostInput {
+            id: None,
+            name: key.to_string(),
+            group: current_group.clone(),
+            host,
+            port,
+            username: resolved_user,
+            auth_type: AuthType::Password,
+            password: None,
+            private_key_path: None,
+            private_key_pem: None,
+            passphrase: None,
+            totp_secret: None,
+            jump_host_id: None,
+            color_tag: Some("#10B981".to_string()),
+            tags: Some(vec!["mobaxterm".to_string(), "imported".to_string()]),
+            keepalive_sec: Some(15),
+            notes: Some("Imported from MobaXterm .mxtsessions".to_string()),
+            protocol,
+            proxy_url: None,
+            startup_command: None,
+            term_type: None,
+            encoding: None,
+            legacy_compat: false,
+            forward_agent: false,
+            serial_baud: None,
+            auto_tunnels: Vec::new(),
+            login_triggers: Vec::new(),
+        });
+    }
+    out
+}
+
+/// Parses FinalShell `*_connect_config.json` (single object or JSON array).
+pub fn parse_finalshell_json(content: &str) -> Result<Vec<HostInput>> {
+    let val: serde_json::Value =
+        serde_json::from_str(content).context("invalid FinalShell JSON")?;
+    let items: Vec<&serde_json::Value> = match &val {
+        serde_json::Value::Array(arr) => arr.iter().collect(),
+        serde_json::Value::Object(_) => vec![&val],
+        _ => return Ok(Vec::new()),
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let host = obj
+            .get("host")
+            .or_else(|| obj.get("hostname"))
+            .or_else(|| obj.get("ip"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        if host.is_empty() {
+            continue;
+        }
+        let name = obj
+            .get("name")
+            .or_else(|| obj.get("label"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&host)
+            .to_string();
+        let port = obj
+            .get("port")
+            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|p| *p > 0)
+            .unwrap_or(22);
+        let username = obj
+            .get("user_name")
+            .or_else(|| obj.get("username"))
+            .or_else(|| obj.get("user"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("root")
+            .to_string();
+        let group = obj
+            .get("group")
+            .or_else(|| obj.get("folder"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("FinalShell Import")
+            .to_string();
+        let notes = obj
+            .get("description")
+            .or_else(|| obj.get("notes"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let encoding = obj
+            .get("charset")
+            .or_else(|| obj.get("encoding"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| matches!(s.as_str(), "utf-8" | "gbk" | "gb18030" | "big5"));
+        let auth_type = if obj
+            .get("authentication_type")
+            .and_then(|v| v.as_i64())
+            .is_some_and(|t| t == 2)
+        {
+            AuthType::PrivateKey
+        } else {
+            AuthType::Password
+        };
+        out.push(HostInput {
+            id: None,
+            name,
+            group,
+            host,
+            port,
+            username,
+            auth_type,
+            password: None,
+            private_key_path: None,
+            private_key_pem: None,
+            passphrase: None,
+            totp_secret: None,
+            jump_host_id: None,
+            color_tag: Some("#F59E0B".to_string()),
+            tags: Some(vec!["finalshell".to_string(), "imported".to_string()]),
+            keepalive_sec: Some(15),
+            notes,
+            protocol: HostProtocol::Ssh,
+            proxy_url: None,
+            startup_command: None,
+            term_type: None,
+            encoding,
+            legacy_compat: false,
+            forward_agent: false,
+            serial_baud: None,
+            auto_tunnels: Vec::new(),
+            login_triggers: Vec::new(),
+        });
+    }
+    Ok(out)
+}
+
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                if in_quotes && chars.peek() == Some(&'"') {
+                    chars.next();
+                    cur.push('"');
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            ',' if !in_quotes => {
+                fields.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    fields.push(cur.trim().to_string());
+    fields
+}
+
+/// Parses Termius / generic CSV exports (`Groups,Label,Tags,Hostname/IP,Protocol,Port,Username,...`).
+pub fn parse_csv_hosts(content: &str) -> Vec<HostInput> {
+    let mut lines = content
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let Some(first_line) = lines.next() else {
+        return Vec::new();
+    };
+    let header_cells: Vec<String> = split_csv_line(first_line)
+        .into_iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+
+    let find_col = |names: &[&str]| -> Option<usize> {
+        header_cells
+            .iter()
+            .position(|h| names.iter().any(|n| h == n || h.contains(n)))
+    };
+
+    let has_header = find_col(&["host", "hostname", "address", "ip"]).is_some();
+    let (idx_name, idx_host, idx_port, idx_user, idx_group, idx_tags, idx_notes, idx_proto) =
+        if has_header {
+            (
+                find_col(&["label", "name", "alias", "title"]),
+                find_col(&["hostname/ip", "hostname", "host", "address", "ip"]),
+                find_col(&["port"]),
+                find_col(&["username", "user"]),
+                find_col(&["groups", "group", "folder"]),
+                find_col(&["tags", "tag"]),
+                find_col(&["notes", "description", "comment"]),
+                find_col(&["protocol", "proto"]),
+            )
+        } else {
+            (Some(0), Some(1), Some(2), Some(3), Some(4), None, None, None)
+        };
+
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    if !has_header {
+        rows.push(split_csv_line(first_line));
+    }
+    for l in lines {
+        rows.push(split_csv_line(l));
+    }
+
+    let mut out = Vec::new();
+    for row in rows {
+        let get = |idx: Option<usize>| -> String {
+            idx.and_then(|i| row.get(i))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        let host = get(idx_host);
+        if host.is_empty() {
+            continue;
+        }
+        let name = {
+            let n = get(idx_name);
+            if n.is_empty() { host.clone() } else { n }
+        };
+        let proto_raw = get(idx_proto).to_ascii_lowercase();
+        let protocol = if proto_raw.contains("telnet") {
+            HostProtocol::Telnet
+        } else {
+            HostProtocol::Ssh
+        };
+        let default_port = if protocol == HostProtocol::Telnet { 23 } else { 22 };
+        let port = get(idx_port)
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .unwrap_or(default_port);
+        let username = {
+            let u = get(idx_user);
+            if u.is_empty() && protocol == HostProtocol::Ssh {
+                "root".to_string()
+            } else {
+                u
+            }
+        };
+        let group = {
+            let g = get(idx_group);
+            if g.is_empty() { "CSV Import".to_string() } else { g }
+        };
+        let mut tags: Vec<String> = get(idx_tags)
+            .split(|c| c == ';' || c == '|')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !tags.iter().any(|t| t == "imported") {
+            tags.push("imported".to_string());
+        }
+        let notes = {
+            let n = get(idx_notes);
+            if n.is_empty() { None } else { Some(n) }
+        };
+
+        out.push(HostInput {
+            id: None,
+            name,
+            group,
+            host,
+            port,
+            username,
+            auth_type: AuthType::Password,
+            password: None,
+            private_key_path: None,
+            private_key_pem: None,
+            passphrase: None,
+            totp_secret: None,
+            jump_host_id: None,
+            color_tag: Some("#38BDF8".to_string()),
+            tags: Some(tags),
+            keepalive_sec: Some(15),
+            notes,
+            protocol,
+            proxy_url: None,
+            startup_command: None,
+            term_type: None,
+            encoding: None,
+            legacy_compat: false,
+            forward_agent: false,
+            serial_baud: None,
+            auto_tunnels: Vec::new(),
+            login_triggers: Vec::new(),
+        });
+    }
+    out
 }
 
 pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
@@ -1689,6 +2193,7 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
         port: Option<u16>,
         identity_file: Option<String>,
         proxy_jump: Option<String>,
+        forward_agent: bool,
     }
 
     let mut blocks: Vec<Block> = Vec::new();
@@ -1726,6 +2231,12 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 "port" => b.port = val.parse::<u16>().ok(),
                 "identityfile" => b.identity_file = Some(expand_tilde(&val)),
                 "proxyjump" => b.proxy_jump = Some(val),
+                "forwardagent" => {
+                    b.forward_agent = matches!(
+                        val.to_ascii_lowercase().as_str(),
+                        "yes" | "true" | "1" | "on"
+                    );
+                }
                 _ => {}
             }
         }
@@ -1776,7 +2287,9 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: b.forward_agent,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             }
         })
         .collect()
@@ -2327,7 +2840,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2489,7 +3004,9 @@ Host *
             totp_secret: None,
         encoding: None,
         legacy_compat: false,
+        forward_agent: false,
         serial_baud: None,
+        login_triggers: Vec::new(),
         })
         .await
         .unwrap();
@@ -2550,7 +3067,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2582,7 +3101,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2620,7 +3141,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2700,7 +3223,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2760,7 +3285,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2800,7 +3327,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2853,7 +3382,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2928,7 +3459,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2969,7 +3502,9 @@ Host *
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -3024,5 +3559,96 @@ Host *
         #[cfg(unix)]
         assert!(is_protected_local_root(Path::new("/etc")));
         assert!(!is_protected_local_root(Path::new("/var/www/arcshell-user-app")));
+    }
+
+    #[tokio::test]
+    async fn competitor_imports_and_encrypted_ai_key_and_triggers_work() {
+        let dir = std::env::temp_dir().join(format!("arcshell_v06_{}", Uuid::new_v4()));
+        let mgr = StorageManager::init(dir.clone()).unwrap();
+
+        // 1. MobaXterm import
+        let moba = "[Bookmarks_1]\nSubRep=Prod\\Edge\nImgNum=41\nedge-01=#109#0%10.10.0.1%2222%ops%%-1%-1%%%%%0%0#MobaFont\n";
+        let imported_moba = mgr.import_competitor_hosts("auto", moba).await.unwrap();
+        assert_eq!(imported_moba.len(), 1);
+        assert_eq!(imported_moba[0].name, "edge-01");
+        assert_eq!(imported_moba[0].group, "Prod/Edge");
+        assert_eq!(imported_moba[0].port, 2222);
+
+        // 2. FinalShell JSON import
+        let fs_json = r#"[{"name":"fs-db","host":"10.20.0.5","port":22,"user_name":"admin","charset":"GBK"}]"#;
+        let imported_fs = mgr.import_competitor_hosts("finalshell", fs_json).await.unwrap();
+        assert_eq!(imported_fs.len(), 1);
+        assert_eq!(imported_fs[0].encoding.as_deref(), Some("gbk"));
+
+        // 3. Termius / CSV import
+        let csv = "Groups,Label,Tags,Hostname/IP,Port,Username\nCloud,api-01,prod;web,192.168.1.9,2200,deploy\n";
+        let imported_csv = mgr.import_competitor_hosts("csv", csv).await.unwrap();
+        assert_eq!(imported_csv.len(), 1);
+        assert_eq!(imported_csv[0].name, "api-01");
+        assert_eq!(imported_csv[0].port, 2200);
+
+        // 4. Encrypted AI API Key stays out of public settings view
+        let s = mgr.set_ai_api_key(Some("sk-secret-key-999")).await.unwrap();
+        assert!(s.ai.has_api_key);
+        assert!(s.ai.api_key_enc.is_none());
+        let saved_settings = mgr.save_settings(s).await.unwrap();
+        assert!(saved_settings.ai.has_api_key);
+        let raw_on_disk = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(!raw_on_disk.contains("sk-secret-key-999"));
+        let dec = mgr.get_ai_api_key_decrypted().await.unwrap().unwrap();
+        assert_eq!(dec.as_str(), "sk-secret-key-999");
+
+        // 5. Masked login trigger encrypted at rest and hidden in public view
+        let host = mgr
+            .upsert_host(HostInput {
+                id: None,
+                name: "AutoSudo".into(),
+                group: "Prod".into(),
+                host: "10.0.0.8".into(),
+                port: 22,
+                username: "ops".into(),
+                auth_type: AuthType::Password,
+                password: None,
+                private_key_path: None,
+                private_key_pem: None,
+                passphrase: None,
+                totp_secret: None,
+                jump_host_id: None,
+                color_tag: None,
+                tags: None,
+                keepalive_sec: None,
+                notes: None,
+                protocol: HostProtocol::Ssh,
+                proxy_url: None,
+                startup_command: None,
+                term_type: None,
+                encoding: None,
+                legacy_compat: false,
+                forward_agent: true,
+                serial_baud: None,
+                auto_tunnels: Vec::new(),
+                login_triggers: vec![crate::models::LoginTriggerRule {
+                    id: "trig-1".into(),
+                    name: "Enable".into(),
+                    expect: "Password:".into(),
+                    send: "EnableSecret888".into(),
+                    is_regex: false,
+                    auto_enter: true,
+                    once: true,
+                    mask_secret: true,
+                    enabled: true,
+                }],
+            })
+            .await
+            .unwrap();
+        assert!(host.forward_agent);
+        assert_eq!(host.login_triggers.len(), 1);
+        assert!(host.login_triggers[0].send.is_empty());
+        let hosts_disk = fs::read_to_string(dir.join("hosts.json")).unwrap();
+        assert!(!hosts_disk.contains("EnableSecret888"));
+        let dec_host = mgr.get_host_decrypted(&host.id).await.unwrap();
+        assert_eq!(dec_host.login_triggers[0].send, "EnableSecret888");
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

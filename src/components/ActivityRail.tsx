@@ -6,8 +6,10 @@ import {
   Code2,
   FolderTree,
   KeyRound,
+  Layers,
   Radio,
   Server,
+  Sparkles,
   TerminalSquare,
 } from "lucide-react";
 import { useAppStore, type SidebarView } from "../store/useAppStore";
@@ -26,6 +28,10 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
     setSidebarView,
     snippetsOpen,
     toggleSnippets,
+    aiOpen,
+    toggleAi,
+    batchModalOpen,
+    setBatchModalOpen,
     telemetryExpanded,
     toggleTelemetry,
     tabs,
@@ -119,9 +125,23 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
           },
           "var(--sig-amber)"
         )}
+        {navBtn(
+          batchModalOpen,
+          "多机批量执行 & 集群巡检台 (Ctrl+Shift+B)",
+          <Layers className="w-[18px] h-[18px]" />,
+          () => setBatchModalOpen(true),
+          "var(--accent)"
+        )}
       </div>
 
       <div className="flex flex-col items-center gap-1.5">
+        {navBtn(
+          aiOpen,
+          "AI 运维助手 (Ctrl+I · 自然语言生成命令 / 诊断报错)",
+          <Sparkles className="w-[18px] h-[18px]" />,
+          toggleAi,
+          "var(--sig-violet)"
+        )}
         {navBtn(
           telemetryExpanded,
           "服务器实时负载仪表盘",

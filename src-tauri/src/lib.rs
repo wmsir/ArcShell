@@ -1,16 +1,19 @@
 mod local_shell;
 
+use arcshell_core::batch::BatchProgressCallback;
 use arcshell_core::diagnostics::{
     self, build_diagnostics_report, logs_dir_for, DiagnosticsSummary,
 };
 use arcshell_core::mcp::{McpApprovalCallback, McpAuditCallback, McpEngine};
 use arcshell_core::mcp_http::McpServerController;
 use arcshell_core::models::{
-    ActiveSessionSummary, AppMeta, AppSettings, ConfigBundleExportOptions, ConfigBundleImportResult,
-    ConnectResult, CreateTunnelRequest, ExecResult, GenerateKeyRequest, HostInput, HostPublicView,
-    KnownHostRecord, LocalFsEntry, LocalRootItem, McpApprovalScope, McpAuditChainStatus,
-    McpAuditEntry, McpServerStatus, QuickConnectRequest, ServerMetrics, SftpEntry, Snippet,
-    SshKeyInfo, TunnelInfo,
+    ActiveSessionSummary, AiChatRequest, AiChatResponse, AppMeta, AppSettings, BatchExecRequest,
+    BatchExecSummary, ConfigBundleExportOptions, ConfigBundleImportResult, ConnectResult,
+    CreateTunnelRequest, DockerContainerInfo, ExecResult, GenerateKeyRequest, HostInput,
+    HostProbeResult, HostPublicView, KnownHostRecord, LocalFsEntry, LocalRootItem,
+    McpApprovalScope, McpAuditChainStatus, McpAuditEntry, McpServerStatus, QuickConnectRequest,
+    RemoteSearchMatch, ServerMetrics, SftpEntry, Snippet, SshKeyInfo, SystemdServiceInfo,
+    TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{
@@ -1343,6 +1346,151 @@ async fn mcp_test_ping(state: State<'_, AppState>) -> Result<serde_json::Value, 
     }))
 }
 
+#[tauri::command]
+async fn set_ai_api_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    api_key: Option<String>,
+) -> Result<AppSettings, String> {
+    let next = state
+        .core
+        .storage
+        .set_ai_api_key(api_key.as_deref())
+        .await
+        .map_err(map_err)?;
+    let _ = app.emit("settings-updated", ());
+    Ok(next)
+}
+
+#[tauri::command]
+async fn ai_chat(
+    state: State<'_, AppState>,
+    req: AiChatRequest,
+) -> Result<AiChatResponse, String> {
+    state.core.ai_chat(req).await.map_err(map_err)
+}
+
+#[tauri::command]
+async fn batch_exec(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: BatchExecRequest,
+) -> Result<BatchExecSummary, String> {
+    let app_prog = app.clone();
+    let progress_cb: BatchProgressCallback = Arc::new(move |evt| {
+        let _ = app_prog.emit("batch-exec-progress", evt);
+    });
+    state
+        .core
+        .batch_exec(req, Some(make_host_key_cb(app)), Some(progress_cb))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn probe_hosts_tcp(
+    state: State<'_, AppState>,
+    host_ids: Option<Vec<String>>,
+    timeout_ms: Option<u64>,
+) -> Result<Vec<HostProbeResult>, String> {
+    state
+        .core
+        .probe_hosts_tcp(host_ids, timeout_ms.unwrap_or(2000))
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn import_competitor_hosts(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    format: String,
+    content: String,
+) -> Result<Vec<HostPublicView>, String> {
+    let out = state
+        .core
+        .storage
+        .import_competitor_hosts(&format, &content)
+        .await
+        .map_err(map_err)?;
+    let _ = app.emit("hosts-updated", ());
+    Ok(out)
+}
+
+#[tauri::command]
+async fn list_docker_containers(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Vec<DockerContainerInfo>, String> {
+    state
+        .core
+        .list_docker_containers(&session_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn docker_container_action(
+    state: State<'_, AppState>,
+    session_id: String,
+    container_id: String,
+    action: String,
+) -> Result<String, String> {
+    state
+        .core
+        .docker_container_action(&session_id, &container_id, &action)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn list_systemd_services(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Vec<SystemdServiceInfo>, String> {
+    state
+        .core
+        .list_systemd_services(&session_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn systemd_service_action(
+    state: State<'_, AppState>,
+    session_id: String,
+    unit: String,
+    action: String,
+) -> Result<String, String> {
+    state
+        .core
+        .systemd_service_action(&session_id, &unit, &action)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn sftp_search_remote(
+    state: State<'_, AppState>,
+    session_id: String,
+    base_dir: String,
+    query: String,
+    search_content: bool,
+    max_results: Option<usize>,
+) -> Result<Vec<RemoteSearchMatch>, String> {
+    state
+        .core
+        .sftp_search_remote(
+            &session_id,
+            &base_dir,
+            &query,
+            search_content,
+            max_results.unwrap_or(100),
+        )
+        .await
+        .map_err(map_err)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1499,6 +1647,16 @@ pub fn run() {
             export_xshell_xsh,
             export_config_bundle,
             import_config_bundle,
+            set_ai_api_key,
+            ai_chat,
+            batch_exec,
+            probe_hosts_tcp,
+            import_competitor_hosts,
+            list_docker_containers,
+            docker_container_action,
+            list_systemd_services,
+            systemd_service_action,
+            sftp_search_remote,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ArcShell");

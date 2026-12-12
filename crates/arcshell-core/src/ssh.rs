@@ -114,6 +114,7 @@ pub struct SshSessionState {
     pub term_type: String,
     pub startup_command: Option<String>,
     pub startup_sent: AtomicBool,
+    pub forward_agent: bool,
     pub handle: Arc<client::Handle<ClientHandler>>,
     pub _jump_handles: Vec<client::Handle<ClientHandler>>,
     pub sftp: Arc<Mutex<Option<Arc<SftpSession>>>>,
@@ -156,6 +157,7 @@ pub struct ClientHandler {
     pending_prompts: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>>,
     on_host_key_prompt: Option<HostKeyPromptCallback>,
     remote_forwards: RemoteForwardRegistry,
+    forward_agent: bool,
 }
 
 impl client::Handler for ClientHandler {
@@ -286,6 +288,48 @@ impl client::Handler for ClientHandler {
 
         reply.accept().await;
         (target.on_channel)(channel);
+        Ok(())
+    }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        reply: russh::client::ChannelOpenHandle,
+        _session: &mut russh::client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        if !self.forward_agent {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut chan_stream = channel.into_stream();
+            #[cfg(unix)]
+            {
+                if let Ok(sock_path) = std::env::var("SSH_AUTH_SOCK") {
+                    if !sock_path.trim().is_empty() {
+                        if let Ok(mut agent) = tokio::net::UnixStream::connect(&sock_path).await {
+                            let _ = tokio::io::copy_bidirectional(&mut chan_stream, &mut agent).await;
+                        }
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                let pipe_name = std::env::var("SSH_AUTH_SOCK")
+                    .ok()
+                    .filter(|s| s.starts_with(r"\\.\pipe\"))
+                    .unwrap_or_else(|| r"\\.\pipe\openssh-ssh-agent".to_string());
+                if let Ok(mut agent) =
+                    tokio::net::windows::named_pipe::ClientOptions::new().open(&pipe_name)
+                {
+                    let _ = tokio::io::copy_bidirectional(&mut chan_stream, &mut agent).await;
+                }
+            }
+            let _ = &mut chan_stream;
+        });
         Ok(())
     }
 }
@@ -427,6 +471,7 @@ impl SshManager {
             term_type,
             startup_command,
             startup_sent: AtomicBool::new(false),
+            forward_agent: host.forward_agent,
             handle: Arc::new(handle),
             _jump_handles: jump_handles,
             sftp: Arc::new(Mutex::new(None)),
@@ -490,6 +535,7 @@ impl SshManager {
                 pending_prompts: self.pending_prompts.clone(),
                 on_host_key_prompt: on_host_key_prompt.clone(),
                 remote_forwards,
+                forward_agent: host.forward_agent,
             };
 
             let mut kept_jumps = Vec::new();
@@ -616,6 +662,11 @@ impl SshManager {
                 &[],
             )
             .await?;
+        if session.forward_agent {
+            if let Err(err) = channel.agent_forward(true).await {
+                log::warn!("SSH agent forwarding request rejected/failed: {err}");
+            }
+        }
         channel.request_shell(true).await?;
 
         let (mut read_half, write_half) = channel.split();

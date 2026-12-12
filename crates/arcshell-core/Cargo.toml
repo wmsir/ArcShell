@@ -26,6 +26,9 @@ encoding_rs = "0.8"
 walkdir = "2"
 log = "0.4"
 zeroize = "1.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "http2", "rustls-tls-webpki-roots-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(not(target_env = "ohos"))'.dependencies]
 serial2 = "0.2"

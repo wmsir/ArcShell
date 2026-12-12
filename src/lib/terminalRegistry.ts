@@ -311,3 +311,19 @@ export function disposePaneTerminal(paneId: string): void {
     termRegistry.delete(paneId);
   }
 }
+
+export function getPaneRecentText(paneId: string, maxLines = 60): string {
+  const rec = termRegistry.get(paneId);
+  if (!rec) return "";
+  const buf = rec.term.buffer.active;
+  const total = buf.length;
+  const start = Math.max(0, total - Math.max(10, maxLines));
+  const lines: string[] = [];
+  for (let i = start; i < total; i++) {
+    lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+  }
+  while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
+    lines.pop();
+  }
+  return lines.join("\n").slice(-6000);
+}

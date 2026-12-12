@@ -49,6 +49,32 @@ pub struct SavedTunnelSpec {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginTriggerRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Pattern to wait for in terminal output (ANSI escape sequences are stripped before matching).
+    #[serde(default)]
+    pub expect: String,
+    /// Text to send when `expect` matches. Supports `{{password}}`, `{{totp}}`, `{{username}}`, `{{host}}`.
+    /// When `mask_secret` is true, encrypted in vault on disk and masked in `HostPublicView`.
+    #[serde(default)]
+    pub send: String,
+    #[serde(default)]
+    pub is_regex: bool,
+    #[serde(default = "default_true")]
+    pub auto_enter: bool,
+    #[serde(default = "default_true")]
+    pub once: bool,
+    #[serde(default)]
+    pub mask_secret: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostConfig {
@@ -101,11 +127,17 @@ pub struct HostConfig {
     /// Enable legacy SSH KEX/MAC/Cipher algorithms (diffie-hellman-group14-sha1, etc.) for older network devices.
     #[serde(default)]
     pub legacy_compat: bool,
+    /// Enable SSH Agent Forwarding (`ssh -A`) for this host's shell sessions.
+    #[serde(default)]
+    pub forward_agent: bool,
     /// Baud rate for Serial protocol sessions (default 115200).
     #[serde(default)]
     pub serial_baud: Option<u32>,
     #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
+    /// Post-connect Expect/Send interactive login triggers (e.g., sudo su -, bastion menus, switch paging).
+    #[serde(default)]
+    pub login_triggers: Vec<LoginTriggerRule>,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
@@ -141,6 +173,11 @@ impl Drop for HostConfig {
         zeroize_opt_string(&mut self.passphrase);
         zeroize_opt_string(&mut self.totp_secret);
         zeroize_opt_string(&mut self.proxy_url);
+        for rule in &mut self.login_triggers {
+            if rule.mask_secret {
+                rule.send.zeroize();
+            }
+        }
     }
 }
 
@@ -176,14 +213,29 @@ pub struct HostPublicView {
     #[serde(default)]
     pub legacy_compat: bool,
     #[serde(default)]
+    pub forward_agent: bool,
+    #[serde(default)]
     pub serial_baud: Option<u32>,
     pub auto_tunnels: Vec<SavedTunnelSpec>,
+    #[serde(default)]
+    pub login_triggers: Vec<LoginTriggerRule>,
     pub created_at: i64,
     pub last_connected_at: Option<i64>,
 }
 
 impl From<&HostConfig> for HostPublicView {
     fn from(h: &HostConfig) -> Self {
+        let public_triggers = h
+            .login_triggers
+            .iter()
+            .map(|r| {
+                let mut cloned = r.clone();
+                if cloned.mask_secret && !cloned.send.is_empty() {
+                    cloned.send = String::new();
+                }
+                cloned
+            })
+            .collect();
         Self {
             id: h.id.clone(),
             name: h.name.clone(),
@@ -209,8 +261,10 @@ impl From<&HostConfig> for HostPublicView {
             term_type: h.term_type.clone(),
             encoding: h.encoding.clone(),
             legacy_compat: h.legacy_compat,
+            forward_agent: h.forward_agent,
             serial_baud: h.serial_baud,
             auto_tunnels: h.auto_tunnels.clone(),
+            login_triggers: public_triggers,
             created_at: h.created_at,
             last_connected_at: h.last_connected_at,
         }
@@ -251,9 +305,13 @@ pub struct HostInput {
     #[serde(default)]
     pub legacy_compat: bool,
     #[serde(default)]
+    pub forward_agent: bool,
+    #[serde(default)]
     pub serial_baud: Option<u32>,
     #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
+    #[serde(default)]
+    pub login_triggers: Vec<LoginTriggerRule>,
 }
 
 impl Drop for HostInput {
@@ -263,6 +321,11 @@ impl Drop for HostInput {
         zeroize_opt_string(&mut self.passphrase);
         zeroize_opt_string(&mut self.totp_secret);
         zeroize_opt_string(&mut self.proxy_url);
+        for rule in &mut self.login_triggers {
+            if rule.mask_secret {
+                rule.send.zeroize();
+            }
+        }
     }
 }
 
@@ -294,9 +357,13 @@ pub struct QuickConnectRequest {
     #[serde(default)]
     pub legacy_compat: bool,
     #[serde(default)]
+    pub forward_agent: bool,
+    #[serde(default)]
     pub serial_baud: Option<u32>,
     #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
+    #[serde(default)]
+    pub login_triggers: Vec<LoginTriggerRule>,
 }
 
 impl Drop for QuickConnectRequest {
@@ -306,6 +373,11 @@ impl Drop for QuickConnectRequest {
         zeroize_opt_string(&mut self.passphrase);
         zeroize_opt_string(&mut self.totp_secret);
         zeroize_opt_string(&mut self.proxy_url);
+        for rule in &mut self.login_triggers {
+            if rule.mask_secret {
+                rule.send.zeroize();
+            }
+        }
     }
 }
 
@@ -326,8 +398,10 @@ impl QuickConnectRequest {
         let term_type = self.term_type.take();
         let encoding = self.encoding.take();
         let legacy_compat = self.legacy_compat;
+        let forward_agent = self.forward_agent;
         let serial_baud = self.serial_baud;
         let auto_tunnels = std::mem::take(&mut self.auto_tunnels);
+        let login_triggers = std::mem::take(&mut self.login_triggers);
         let default_port = match protocol {
             HostProtocol::Telnet => 23,
             HostProtocol::Ssh => 22,
@@ -362,8 +436,10 @@ impl QuickConnectRequest {
             term_type,
             encoding,
             legacy_compat,
+            forward_agent,
             serial_baud,
             auto_tunnels,
+            login_triggers,
             created_at: 0,
             last_connected_at: None,
         }
@@ -876,6 +952,200 @@ pub struct AppSettings {
     pub anonymous_analytics: bool,
     #[serde(default)]
     pub onboarding_completed: bool,
+    #[serde(default)]
+    pub ai: AiSettings,
+    #[serde(default)]
+    pub sftp_bookmarks: BTreeMap<String, Vec<String>>,
+    #[serde(default = "default_true")]
+    pub selection_toolbar_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSettings {
+    #[serde(default = "default_ai_provider")]
+    pub provider: String,
+    #[serde(default = "default_ai_base_url")]
+    pub base_url: String,
+    #[serde(default = "default_ai_model")]
+    pub model: String,
+    /// Vault-encrypted API key stored on disk; stripped from public responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_enc: Option<String>,
+    #[serde(default)]
+    pub has_api_key: bool,
+    #[serde(default = "default_ai_temperature")]
+    pub temperature: f32,
+    #[serde(default = "default_ai_max_tokens")]
+    pub max_tokens: u32,
+    #[serde(default = "default_true")]
+    pub redact_context: bool,
+}
+
+fn default_ai_provider() -> String {
+    "deepseek".to_string()
+}
+fn default_ai_base_url() -> String {
+    "https://api.deepseek.com/v1".to_string()
+}
+fn default_ai_model() -> String {
+    "deepseek-chat".to_string()
+}
+fn default_ai_temperature() -> f32 {
+    0.2
+}
+fn default_ai_max_tokens() -> u32 {
+    1200
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            provider: default_ai_provider(),
+            base_url: default_ai_base_url(),
+            model: default_ai_model(),
+            api_key_enc: None,
+            has_api_key: false,
+            temperature: default_ai_temperature(),
+            max_tokens: default_ai_max_tokens(),
+            redact_context: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChatRequest {
+    #[serde(default = "default_ai_mode")]
+    pub mode: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub terminal_context: Option<String>,
+    #[serde(default)]
+    pub host_label: Option<String>,
+    #[serde(default)]
+    pub os_hint: Option<String>,
+    #[serde(default)]
+    pub history: Vec<AiChatMessage>,
+}
+
+fn default_ai_mode() -> String {
+    "chat".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSuggestedCommand {
+    pub command: String,
+    pub risk_level: McpRiskLevel,
+    pub risk_reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiChatResponse {
+    pub reply: String,
+    pub model: String,
+    pub provider: String,
+    pub commands: Vec<AiSuggestedCommand>,
+    pub redacted_secret_count: usize,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExecRequest {
+    pub host_ids: Vec<String>,
+    pub command: String,
+    #[serde(default = "default_batch_concurrency")]
+    pub concurrency: usize,
+    #[serde(default = "default_batch_timeout_sec")]
+    pub timeout_sec: u64,
+}
+
+fn default_batch_concurrency() -> usize {
+    5
+}
+fn default_batch_timeout_sec() -> u64 {
+    45
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchHostResult {
+    pub batch_id: String,
+    pub host_id: String,
+    pub host_name: String,
+    pub host_addr: String,
+    pub group: String,
+    pub ok: bool,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration_ms: u64,
+    pub reused_session: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExecSummary {
+    pub batch_id: String,
+    pub command: String,
+    pub started_at_ms: i64,
+    pub finished_at_ms: i64,
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub results: Vec<BatchHostResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostProbeResult {
+    pub host_id: String,
+    pub reachable: bool,
+    pub rtt_ms: Option<u64>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerContainerInfo {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub status: String,
+    pub state: String,
+    pub ports: String,
+    pub cpu_percent: String,
+    pub mem_usage: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemdServiceInfo {
+    pub unit: String,
+    pub load_state: String,
+    pub active_state: String,
+    pub sub_state: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSearchMatch {
+    pub path: String,
+    pub line_number: Option<u32>,
+    pub preview: String,
+    pub is_dir: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1039,6 +1309,9 @@ impl Default for AppSettings {
             sftp_speed_limit_kbps: 0,
             anonymous_analytics: false,
             onboarding_completed: false,
+            ai: AiSettings::default(),
+            sftp_bookmarks: BTreeMap::new(),
+            selection_toolbar_enabled: true,
         }
     }
 }

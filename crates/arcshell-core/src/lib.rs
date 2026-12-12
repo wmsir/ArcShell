@@ -1,3 +1,5 @@
+pub mod ai;
+pub mod batch;
 pub mod bridge_runtime;
 pub mod crypto;
 pub mod diagnostics;
@@ -8,6 +10,7 @@ pub mod mcp;
 pub mod mcp_http;
 pub mod mcp_policy;
 pub mod models;
+pub mod ops;
 pub mod recorder;
 pub mod serial;
 pub mod sftp;
@@ -15,11 +18,15 @@ pub mod ssh;
 pub mod storage;
 pub mod telemetry;
 pub mod telnet;
+pub mod trigger;
 pub mod tunnel;
 pub mod zmodem;
 
+use crate::batch::BatchProgressCallback;
 use crate::models::{
-    ConnectResult, GenerateKeyRequest, HostConfig, HostProtocol, ServerMetrics, SshKeyInfo,
+    AiChatRequest, AiChatResponse, BatchExecRequest, BatchExecSummary, ConnectResult,
+    DockerContainerInfo, GenerateKeyRequest, HostConfig, HostProbeResult, HostProtocol,
+    RemoteSearchMatch, ServerMetrics, SshKeyInfo, SystemdServiceInfo,
 };
 use crate::recorder::SessionRecorderManager;
 use crate::serial::SerialManager;
@@ -28,6 +35,7 @@ use crate::ssh::{HostKeyPromptCallback, SshManager, TerminalCloseCallback, Termi
 use crate::storage::StorageManager;
 use crate::telemetry::{parse_telemetry_output, telemetry_probe_command, NetSnapshot};
 use crate::telnet::TelnetManager;
+use crate::trigger::TriggerRuntime;
 use crate::tunnel::TunnelManager;
 use anyhow::Result;
 use chrono::Utc;
@@ -44,6 +52,7 @@ pub struct ArcShellCore {
     pub sftp: Arc<SftpManager>,
     pub tunnels: Arc<TunnelManager>,
     pub recorder: Arc<SessionRecorderManager>,
+    pub triggers: Arc<TriggerRuntime>,
     net_snapshots: Arc<Mutex<HashMap<String, NetSnapshot>>>,
 }
 
@@ -57,6 +66,7 @@ impl ArcShellCore {
         let sftp = Arc::new(SftpManager::new(ssh.clone(), storage.clone()));
         let tunnels = Arc::new(TunnelManager::new(ssh.clone()));
         let recorder = Arc::new(SessionRecorderManager::new(storage.data_dir()));
+        let triggers = TriggerRuntime::new();
         Ok(Self {
             storage,
             ssh,
@@ -65,6 +75,7 @@ impl ArcShellCore {
             sftp,
             tunnels,
             recorder,
+            triggers,
             net_snapshots: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -96,6 +107,9 @@ impl ArcShellCore {
             HostProtocol::Serial => self.serial.connect_config(host).await,
             HostProtocol::Ssh => self.ssh.connect_config(host, on_host_key_prompt).await,
         };
+        if let Ok(ref conn) = res {
+            self.triggers.register_session(&conn.session_id, host);
+        }
         if let Err(ref err) = res {
             log::warn!("Session connect failed (protocol={:?}): {err:#}", host.protocol);
         }
@@ -122,14 +136,42 @@ impl ArcShellCore {
             let _ = self.recorder.start_recording(pane_id, &title, cols, rows);
         }
 
+        let has_triggers = self.triggers.attach_pane(session_id, pane_id);
         let rec_data = self.recorder.clone();
+        let triggers_data = self.triggers.clone();
+        let ssh_ref = self.ssh.clone();
+        let telnet_ref = self.telnet.clone();
+        let serial_ref = self.serial.clone();
         let wrapped_data: TerminalDataCallback = Arc::new(move |pid, bytes| {
             rec_data.record_output(&pid, &bytes);
+            if has_triggers {
+                let payloads = triggers_data.process_output(&pid, &bytes);
+                if !payloads.is_empty() {
+                    let pid_send = pid.clone();
+                    let ssh_w = ssh_ref.clone();
+                    let telnet_w = telnet_ref.clone();
+                    let serial_w = serial_ref.clone();
+                    tokio::spawn(async move {
+                        for p in payloads {
+                            let raw = p.as_bytes();
+                            if telnet_w.has_pane(&pid_send).await {
+                                let _ = telnet_w.write_shell(&pid_send, raw).await;
+                            } else if serial_w.has_pane(&pid_send).await {
+                                let _ = serial_w.write_shell(&pid_send, raw).await;
+                            } else {
+                                let _ = ssh_w.write_shell(&pid_send, raw).await;
+                            }
+                        }
+                    });
+                }
+            }
             on_data(pid, bytes);
         });
         let rec_close = self.recorder.clone();
+        let triggers_close = self.triggers.clone();
         let wrapped_close: TerminalCloseCallback = Arc::new(move |pid, reason| {
             rec_close.stop_recording(&pid);
+            triggers_close.detach_pane(&pid);
             on_close(pid, reason);
         });
 
@@ -247,6 +289,75 @@ impl ArcShellCore {
 
     pub async fn clear_telemetry_state(&self, session_id: &str) {
         self.net_snapshots.lock().await.remove(session_id);
+        self.triggers.remove_session(session_id);
+    }
+
+    pub async fn ai_chat(&self, req: AiChatRequest) -> Result<AiChatResponse> {
+        let settings = self.storage.get_settings().await;
+        let key = self.storage.get_ai_api_key_decrypted().await?;
+        ai::run_ai_chat(&settings.ai, key.as_deref().map(|s| s.as_str()), req).await
+    }
+
+    pub async fn batch_exec(
+        &self,
+        req: BatchExecRequest,
+        on_host_key_prompt: Option<HostKeyPromptCallback>,
+        on_progress: Option<BatchProgressCallback>,
+    ) -> Result<BatchExecSummary> {
+        batch::run_batch_exec(
+            self.storage.clone(),
+            self.ssh.clone(),
+            req,
+            on_host_key_prompt,
+            on_progress,
+        )
+        .await
+    }
+
+    pub async fn probe_hosts_tcp(
+        &self,
+        host_ids: Option<Vec<String>>,
+        timeout_ms: u64,
+    ) -> Result<Vec<HostProbeResult>> {
+        batch::probe_hosts_tcp(self.storage.clone(), host_ids, timeout_ms).await
+    }
+
+    pub async fn list_docker_containers(&self, session_id: &str) -> Result<Vec<DockerContainerInfo>> {
+        ops::list_docker_containers(&self.ssh, session_id).await
+    }
+
+    pub async fn docker_container_action(
+        &self,
+        session_id: &str,
+        container_id: &str,
+        action: &str,
+    ) -> Result<String> {
+        ops::docker_container_action(&self.ssh, session_id, container_id, action).await
+    }
+
+    pub async fn list_systemd_services(&self, session_id: &str) -> Result<Vec<SystemdServiceInfo>> {
+        ops::list_systemd_services(&self.ssh, session_id).await
+    }
+
+    pub async fn systemd_service_action(
+        &self,
+        session_id: &str,
+        unit: &str,
+        action: &str,
+    ) -> Result<String> {
+        ops::systemd_service_action(&self.ssh, session_id, unit, action).await
+    }
+
+    pub async fn sftp_search_remote(
+        &self,
+        session_id: &str,
+        base_dir: &str,
+        query: &str,
+        search_content: bool,
+        max_results: usize,
+    ) -> Result<Vec<RemoteSearchMatch>> {
+        ops::search_remote_files(&self.ssh, session_id, base_dir, query, search_content, max_results)
+            .await
     }
 
     pub async fn disconnect_session(&self, session_id: &str) -> Result<()> {

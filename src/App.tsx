@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "rea
 import { HardDrive, Minus, Settings, Square, SunMoon, X } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { ActivityRail } from "./components/ActivityRail";
+import { AiAssistantPanel } from "./components/AiAssistantPanel";
 import { ComposeBar } from "./components/ComposeBar";
 import { HostSidebar } from "./components/HostSidebar";
 import { QuickCommandBar } from "./components/QuickCommandBar";
@@ -80,6 +81,9 @@ const PrivacyConsentModal = lazy(() =>
 const OnboardingModal = lazy(() =>
   import("./components/OnboardingModal").then((m) => ({ default: m.OnboardingModal }))
 );
+const BatchExecModal = lazy(() =>
+  import("./components/BatchExecModal").then((m) => ({ default: m.BatchExecModal }))
+);
 
 export const App: React.FC = () => {
   const {
@@ -95,6 +99,8 @@ export const App: React.FC = () => {
     setSettingsOpen,
     setShortcutsOpen,
     setAboutOpen,
+    toggleAi,
+    setBatchModalOpen,
     cycleUiTheme,
     pushTransferEvent,
     markPaneClosed,
@@ -127,6 +133,7 @@ export const App: React.FC = () => {
     shortcutsOpen,
     aboutOpen,
     replayModalOpen,
+    batchModalOpen,
     keyManagerOpen,
     pendingMultilinePaste,
     editorState,
@@ -199,6 +206,7 @@ export const App: React.FC = () => {
         commandPaletteOpen ||
         shortcutsOpen ||
         aboutOpen ||
+        batchModalOpen ||
         settingsOpen ||
         keyManagerOpen ||
         hostModalOpen ||
@@ -229,6 +237,10 @@ export const App: React.FC = () => {
       }
       if (aboutOpen) {
         setAboutOpen(false);
+        return true;
+      }
+      if (batchModalOpen) {
+        setBatchModalOpen(false);
         return true;
       }
       if (settingsOpen) {
@@ -264,6 +276,7 @@ export const App: React.FC = () => {
     commandPaletteOpen,
     shortcutsOpen,
     aboutOpen,
+    batchModalOpen,
     settingsOpen,
     keyManagerOpen,
     hostModalOpen,
@@ -276,6 +289,7 @@ export const App: React.FC = () => {
     setCommandPaletteOpen,
     setShortcutsOpen,
     setAboutOpen,
+    setBatchModalOpen,
     setSettingsOpen,
     setKeyManagerOpen,
     closeHostModal,
@@ -580,6 +594,20 @@ export const App: React.FC = () => {
         return;
       }
 
+      // Ctrl+I / Cmd+I -> In-App AI Assistant Drawer
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        toggleAi();
+        return;
+      }
+
+      // Ctrl+Shift+B / Cmd+Shift+B -> Multi-Host Batch Execution Workbench
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setBatchModalOpen(true);
+        return;
+      }
+
       // Ctrl+/ / Cmd+/ -> Shortcuts Cheatsheet
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "/") {
         e.preventDefault();
@@ -682,6 +710,8 @@ export const App: React.FC = () => {
     setActiveTab,
     setCommandPaletteOpen,
     setShortcutsOpen,
+    setBatchModalOpen,
+    toggleAi,
     togglePaneLock,
     updateSettings,
   ]);
@@ -909,8 +939,9 @@ export const App: React.FC = () => {
           <TelemetryPanel />
         </main>
 
-        {/* Right Drawer: Snippets */}
+        {/* Right Drawer: Snippets / AI Assistant */}
         <SnippetsPanel />
+        <AiAssistantPanel />
       </div>
 
       {virtualKeysOpen && activeTab && !isSftpActive && (
@@ -930,6 +961,7 @@ export const App: React.FC = () => {
         {shortcutsOpen && <ShortcutsModal />}
         {aboutOpen && <AboutModal />}
         {replayModalOpen && <SessionReplayModal />}
+        {batchModalOpen && <BatchExecModal />}
         {keyManagerOpen && <KeyManagerModal />}
         {pendingMultilinePaste && <PasteConfirmModal />}
         {editorState && <FileEditorModal />}

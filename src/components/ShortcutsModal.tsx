@@ -18,6 +18,8 @@ const GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
     title: "全局工作区",
     items: [
       { keys: `${MOD} + K`, desc: "打开快速连接 / 命令面板" },
+      { keys: `${MOD} + I`, desc: "打开 / 收起应用内 AI 运维助手" },
+      { keys: `${MOD} + Shift + B`, desc: "打开多机批量执行 & 集群巡检台" },
       { keys: `${MOD} + /`, desc: "打开快捷键一览指南" },
       { keys: `${MOD} + Shift + T / Alt + N`, desc: "新建服务器主机连接" },
       { keys: "Alt + F", desc: "打开 SFTP 双栏文件传输工作区" },

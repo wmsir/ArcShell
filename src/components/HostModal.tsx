@@ -1,16 +1,72 @@
 import React, { useEffect, useState } from "react";
-import { Cable, FolderOpen, KeyRound, Lock, Plus, RefreshCw, Shield, Trash2, X } from "lucide-react";
+import { Cable, FolderOpen, KeyRound, Lock, Plus, RefreshCw, Shield, Sparkles, Trash2, X } from "lucide-react";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 import type {
   AuthType,
   HostProtocol,
+  LoginTriggerRule,
   SavedTunnelSpec,
   SerialPortInfo,
   TunnelKind,
 } from "../types";
 
 const COLOR_SWATCHES = ["#38BDF8", "#10B981", "#F59E0B", "#A78BFA", "#F43F5E", "#94A3B8"];
+
+const TRIGGER_PRESETS: Array<{ label: string; rule: Omit<LoginTriggerRule, "id"> }> = [
+  {
+    label: "自动 sudo 输密",
+    rule: {
+      name: "自动 sudo 密码",
+      expect: "[sudo] password for",
+      send: "{{password}}",
+      isRegex: false,
+      autoEnter: true,
+      once: true,
+      maskSecret: true,
+      enabled: true,
+    },
+  },
+  {
+    label: "华为/H3C 关分页",
+    rule: {
+      name: "华为/H3C 关闭分页",
+      expect: ">",
+      send: "screen-length 0 temporary",
+      isRegex: false,
+      autoEnter: true,
+      once: true,
+      maskSecret: false,
+      enabled: true,
+    },
+  },
+  {
+    label: "--More-- 自动翻页",
+    rule: {
+      name: "自动翻页",
+      expect: "--\\s*More\\s*--",
+      send: " ",
+      isRegex: true,
+      autoEnter: false,
+      once: false,
+      maskSecret: false,
+      enabled: true,
+    },
+  },
+  {
+    label: "Cisco enable 提权",
+    rule: {
+      name: "Cisco Enable",
+      expect: ">",
+      send: "enable",
+      isRegex: false,
+      autoEnter: true,
+      once: true,
+      maskSecret: false,
+      enabled: true,
+    },
+  },
+];
 
 export const HostModal: React.FC = () => {
   const {
@@ -41,9 +97,11 @@ export const HostModal: React.FC = () => {
   const [termType, setTermType] = useState("xterm-256color");
   const [encoding, setEncoding] = useState("utf-8");
   const [legacyCompat, setLegacyCompat] = useState(false);
+  const [forwardAgent, setForwardAgent] = useState(false);
   const [serialBaud, setSerialBaud] = useState(115200);
   const [serialPorts, setSerialPorts] = useState<SerialPortInfo[]>([]);
   const [autoTunnels, setAutoTunnels] = useState<SavedTunnelSpec[]>([]);
+  const [loginTriggers, setLoginTriggers] = useState<LoginTriggerRule[]>([]);
   const [colorTag, setColorTag] = useState("#38BDF8");
   const [keepaliveSec, setKeepaliveSec] = useState(15);
   const [tagsInput, setTagsInput] = useState("");
@@ -84,8 +142,10 @@ export const HostModal: React.FC = () => {
       setTermType(editingHost.termType || "xterm-256color");
       setEncoding(editingHost.encoding || "utf-8");
       setLegacyCompat(Boolean(editingHost.legacyCompat));
+      setForwardAgent(Boolean(editingHost.forwardAgent));
       setSerialBaud(editingHost.serialBaud || 115200);
       setAutoTunnels(editingHost.autoTunnels ?? []);
+      setLoginTriggers(editingHost.loginTriggers ?? []);
       setColorTag(editingHost.colorTag || "#38BDF8");
       setKeepaliveSec(
         typeof editingHost.keepaliveSec === "number" ? editingHost.keepaliveSec : 15
@@ -112,8 +172,10 @@ export const HostModal: React.FC = () => {
       setTermType("xterm-256color");
       setEncoding("utf-8");
       setLegacyCompat(false);
+      setForwardAgent(false);
       setSerialBaud(115200);
       setAutoTunnels([]);
+      setLoginTriggers([]);
       setColorTag("#38BDF8");
       setKeepaliveSec(15);
       setTagsInput("");
@@ -212,8 +274,10 @@ export const HostModal: React.FC = () => {
         termType: termType.trim() || "xterm-256color",
         encoding: encoding || "utf-8",
         legacyCompat,
+        forwardAgent: protocol === "ssh" ? forwardAgent : false,
         serialBaud: protocol === "serial" ? Number(serialBaud) || 115200 : undefined,
         autoTunnels,
+        loginTriggers,
       });
     } finally {
       setSaving(false);
@@ -578,15 +642,27 @@ export const HostModal: React.FC = () => {
                     className="w-full h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none text-[11.5px] font-mono-code text-[var(--text-primary)] disabled:opacity-50"
                   />
                 </div>
-                <div className="col-span-5">
-                  <label className="flex items-center gap-2 h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-secondary)] cursor-pointer">
+                <div className="col-span-5 space-y-1.5">
+                  <label className="flex items-center gap-2 h-8 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={legacyCompat}
                       onChange={(e) => setLegacyCompat(e.target.checked)}
                       className="accent-[var(--sig-amber)]"
                     />
-                    <span>兼容旧设备算法 (SHA-1/CBC)</span>
+                    <span className="truncate">兼容旧设备算法 (SHA-1/CBC)</span>
+                  </label>
+                  <label
+                    className="flex items-center gap-2 h-7 px-2.5 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                    title="开启 ssh -A 代理转发，在远端或跳板机免放私钥即可拉取 Git / 二次 SSH"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={forwardAgent}
+                      onChange={(e) => setForwardAgent(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span className="truncate">启用 SSH Agent 转发 (ssh -A)</span>
                   </label>
                 </div>
               </div>
@@ -880,6 +956,185 @@ export const HostModal: React.FC = () => {
               ))}
             </div>
           )}
+
+          {/* Post-Connect Expect/Send Login Triggers */}
+          <div className="p-2.5 rounded-[7px] bg-[var(--bg-void)]/70 border border-[var(--border-hairline)] space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--sig-violet)]" />
+                <span>登录自动交互触发器 Expect / Send ({loginTriggers.length})</span>
+              </span>
+              <div className="flex items-center gap-1 flex-wrap">
+                {TRIGGER_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() =>
+                      setLoginTriggers((prev) => [
+                        ...prev,
+                        { ...p.rule, id: `trig-${Date.now().toString(36)}-${prev.length}` },
+                      ])
+                    }
+                    className="h-5 px-1.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[10px] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    +{p.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLoginTriggers((prev) => [
+                      ...prev,
+                      {
+                        id: `trig-${Date.now().toString(36)}-${prev.length}`,
+                        name: "自定义规则",
+                        expect: "",
+                        send: "",
+                        isRegex: false,
+                        autoEnter: true,
+                        once: true,
+                        maskSecret: false,
+                        enabled: true,
+                      },
+                    ])
+                  }
+                  className="h-5 px-2 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-medium flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>新增</span>
+                </button>
+              </div>
+            </div>
+
+            {loginTriggers.length > 0 && (
+              <div className="text-[10px] text-[var(--text-muted)]">
+                支持占位符 <code className="font-mono-code">{"{{password}}"}</code> /{" "}
+                <code className="font-mono-code">{"{{totp}}"}</code> /{" "}
+                <code className="font-mono-code">{"{{username}}"}</code>；勾选「密文」后响应内容仅在 Rust 密库加密保存。
+              </div>
+            )}
+
+            {loginTriggers.map((rule, idx) => (
+              <div
+                key={rule.id || idx}
+                className="p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-1.5 text-[11px]"
+              >
+                <div className="grid grid-cols-12 gap-1.5 items-center">
+                  <input
+                    type="checkbox"
+                    checked={rule.enabled}
+                    onChange={(e) =>
+                      setLoginTriggers((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, enabled: e.target.checked } : item
+                        )
+                      )
+                    }
+                    className="col-span-1 accent-[var(--accent)]"
+                    title="启用规则"
+                  />
+                  <input
+                    type="text"
+                    value={rule.expect}
+                    onChange={(e) =>
+                      setLoginTriggers((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, expect: e.target.value } : item
+                        )
+                      )
+                    }
+                    placeholder="等待提示文本 / 正则 (Expect)"
+                    className="col-span-5 h-7 px-2 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)]"
+                  />
+                  <input
+                    type={rule.maskSecret ? "password" : "text"}
+                    value={rule.send}
+                    onChange={(e) =>
+                      setLoginTriggers((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, send: e.target.value } : item
+                        )
+                      )
+                    }
+                    placeholder={
+                      rule.maskSecret && !rule.send && editingHost
+                        ? "已加密保存密文（留空保持不变）"
+                        : "发送内容 (Send，如 {{password}})"
+                    }
+                    className="col-span-5 h-7 px-2 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLoginTriggers((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="col-span-1 p-1 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] cursor-pointer flex justify-center"
+                    title="删除触发器"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-3 pl-6 text-[10px] text-[var(--text-secondary)]">
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rule.isRegex}
+                      onChange={(e) =>
+                        setLoginTriggers((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, isRegex: e.target.checked } : item
+                          )
+                        )
+                      }
+                    />
+                    正则
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rule.autoEnter}
+                      onChange={(e) =>
+                        setLoginTriggers((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, autoEnter: e.target.checked } : item
+                          )
+                        )
+                      }
+                    />
+                    自动回车
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rule.once}
+                      onChange={(e) =>
+                        setLoginTriggers((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, once: e.target.checked } : item
+                          )
+                        )
+                      }
+                    />
+                    仅触发一次
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rule.maskSecret}
+                      onChange={(e) =>
+                        setLoginTriggers((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, maskSecret: e.target.checked } : item
+                          )
+                        )
+                      }
+                    />
+                    密文存储
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
 
           <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-end gap-2">
             <button

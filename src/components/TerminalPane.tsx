@@ -7,6 +7,7 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  BookmarkPlus,
   CircleDot,
   ClipboardPaste,
   Columns2,
@@ -21,6 +22,7 @@ import {
   RotateCw,
   Rows2,
   Search,
+  Sparkles,
   Trash2,
   Unlock,
   X,
@@ -31,6 +33,7 @@ import {
   disposePaneTerminal,
   getPaneAuditLog,
   getPaneEncoding,
+  getPaneRecentText,
   hasPaneAuditLog,
   isPaneRecording,
   normalizeTerminalEncoding,
@@ -82,6 +85,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     closePane,
     reconnectPane,
     openSftpTab,
+    openAiWithDraft,
+    openSnippetModal,
     sessions,
   } = useAppStore();
 
@@ -94,6 +99,18 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     normalizeTerminalEncoding(sessions[sessionId]?.encoding || getPaneEncoding(paneId))
   );
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [selPill, setSelPill] = useState<{ x: number; y: number; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!selPill) return;
+    const hide = () => setSelPill(null);
+    window.addEventListener("mousedown", hide);
+    window.addEventListener("keydown", hide);
+    return () => {
+      window.removeEventListener("mousedown", hide);
+      window.removeEventListener("keydown", hide);
+    };
+  }, [selPill]);
 
   const attemptPasteText = useCallback(
     (text: string) => {
@@ -304,11 +321,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (!mod) return true;
 
       const key = e.key.toLowerCase();
-      // Let global shortcuts (Ctrl+K, Ctrl+/, Ctrl+Tab, Ctrl+Shift+T, font zoom Ctrl+=/+/ -/0) bubble to window
+      // Let global shortcuts (Ctrl+K, Ctrl+I, Ctrl+Shift+B, Ctrl+/, Ctrl+Tab, Ctrl+Shift+T, font zoom Ctrl+=/+/-/0) bubble to window
       if (
         e.key === "Tab" ||
         (key === "t" && e.shiftKey) ||
-        (!e.altKey && (key === "k" || key === "/" || key === "=" || key === "+" || key === "-" || key === "0"))
+        (key === "b" && e.shiftKey) ||
+        (!e.altKey && (key === "k" || key === "i" || key === "/" || key === "=" || key === "+" || key === "-" || key === "0"))
       ) {
         return false;
       }
@@ -841,8 +859,94 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       <div
         ref={containerRef}
         onContextMenu={handleContextMenu}
+        onMouseUp={(e) => {
+          if (e.button !== 0 || settings.selectionToolbarEnabled === false) return;
+          window.setTimeout(() => {
+            const rec = termRegistry.get(paneId);
+            const selected = rec?.term.getSelection().trim() ?? "";
+            if (selected.length >= 2) {
+              setSelPill({ x: e.clientX, y: e.clientY, text: selected });
+            } else {
+              setSelPill(null);
+            }
+          }, 15);
+        }}
         className="flex-1 min-h-0 min-w-0 relative"
       />
+
+      {/* Selection Floating Action Pill */}
+      {selPill && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            left: Math.max(8, Math.min(selPill.x - 110, window.innerWidth - 285)),
+            top: Math.max(46, selPill.y - 40),
+          }}
+          className="fixed z-50 px-1 py-0.5 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-xl flex items-center gap-0.5 text-[11px]"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              void bridge.copyText(selPill.text);
+              setSelPill(null);
+              toast.success("已复制选中文本");
+            }}
+            className="h-6 px-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+          >
+            <Copy className="w-3 h-3 text-[var(--accent)]" />
+            <span>复制</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              openAiWithDraft({
+                mode: "explain",
+                prompt: "请分析这段终端输出/日志，说明原因并给出建议排查或修复命令。",
+                context: selPill.text,
+              });
+              setSelPill(null);
+            }}
+            className="h-6 px-2 rounded hover:bg-[var(--sig-violet)]/15 text-[var(--sig-violet)] font-medium flex items-center gap-1 cursor-pointer"
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>AI 解释</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQuery(selPill.text.split(/\r?\n/)[0].slice(0, 60));
+              setSearchOpen(true);
+              termRegistry.get(paneId)?.search.findNext(selPill.text.split(/\r?\n/)[0].slice(0, 60));
+              setSelPill(null);
+            }}
+            className="h-6 px-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+          >
+            <Search className="w-3 h-3" />
+            <span>查找</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const clean = selPill.text.trim();
+              openSnippetModal({
+                id: "",
+                title: clean.split(/\r?\n/)[0].slice(0, 32),
+                category: "Custom",
+                command: clean,
+                description: "来自终端选区收藏",
+                autoEnter: true,
+                tags: ["terminal"],
+                favorite: false,
+              });
+              setSelPill(null);
+            }}
+            className="h-6 px-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+            title="保存为命令片段"
+          >
+            <BookmarkPlus className="w-3 h-3" />
+          </button>
+        </div>
+      )}
 
       {/* Right-click Context Menu (when rightClickPaste is disabled) */}
       {ctxMenu && (
@@ -883,6 +987,25 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           >
             <Search className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             <span>搜索输出 (Ctrl+F)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const rec = termRegistry.get(paneId);
+              const sel = rec?.term.getSelection().trim();
+              const ctx = sel || getPaneRecentText(paneId, 60);
+              openAiWithDraft({
+                mode: "explain",
+                prompt: sel
+                  ? "请解释这段选中的终端输出，并给出处理建议。"
+                  : "请分析最近终端输出里的异常或报错，给出排查与修复命令。",
+                context: ctx,
+              });
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--sig-violet)] cursor-pointer text-left"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>AI 诊断当前输出 (Ctrl+I)</span>
           </button>
           <button
             type="button"

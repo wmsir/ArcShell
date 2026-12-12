@@ -20,16 +20,23 @@ import { DEFAULT_HIGHLIGHT_RULES } from "./highlightEngine";
 import { decodeBase64ToBytes } from "./terminalRegistry";
 import type {
   ActiveSessionSummary,
+  AiChatRequest,
+  AiChatResponse,
   AppMeta,
   AppSettings,
   AuthPromptEvent,
+  BatchExecRequest,
+  BatchExecSummary,
+  BatchHostResult,
   ConfigBundleExportOptions,
   ConfigBundleImportResult,
   ConnectResult,
   CreateTunnelRequest,
+  DockerContainerInfo,
   GenerateKeyRequest,
   HostInput,
   HostKeyPromptEvent,
+  HostProbeResult,
   HostProtocol,
   HostPublicView,
   KnownHostRecord,
@@ -44,12 +51,14 @@ import type {
   McpServerStatus,
   McpSettings,
   QuickConnectRequest,
+  RemoteSearchMatch,
   SerialPortInfo,
   ServerMetrics,
   SessionRecordingInfo,
   SftpEntry,
   Snippet,
   SshKeyInfo,
+  SystemdServiceInfo,
   TransferProgressEvent,
   TunnelInfo,
 } from "../types";
@@ -1885,5 +1894,296 @@ export const bridge = {
         cb({ type: "leave", paths: [], x: 0, y: 0 });
       }
     });
+  },
+
+  async setAiApiKey(apiKey: string | null): Promise<AppSettings> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<AppSettings>("set_ai_api_key", { apiKey });
+    }
+    const cur = await bridge.getSettings();
+    const next: AppSettings = {
+      ...cur,
+      ai: {
+        provider: cur.ai?.provider || "deepseek",
+        baseUrl: cur.ai?.baseUrl || "https://api.deepseek.com/v1",
+        model: cur.ai?.model || "deepseek-chat",
+        temperature: cur.ai?.temperature ?? 0.2,
+        maxTokens: cur.ai?.maxTokens ?? 1200,
+        redactContext: cur.ai?.redactContext ?? true,
+        hasApiKey: Boolean(apiKey && apiKey.trim().length > 0),
+      },
+    };
+    return bridge.saveSettings(next);
+  },
+
+  async aiChat(req: AiChatRequest): Promise<AiChatResponse> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<AiChatResponse>("ai_chat", { req });
+    }
+    // Interactive Browser Demo fallback
+    const started = Date.now();
+    const p = req.prompt.toLowerCase();
+    let reply = "";
+    let commands: AiChatResponse["commands"] = [];
+    if (req.mode === "explain" || p.includes("报错") || p.includes("error") || p.includes("502")) {
+      reply =
+        "【Demo 离线诊断】根据终端上下文，常见根因是上游服务进程未启动或监听端口拒绝连接。建议按以下顺序排查（已开启自动脱敏）：\n\n```bash\nsystemctl status nginx --no-pager\nss -tulnp | grep -E ':(80|443|8080)\\b'\ntail -n 80 /var/log/nginx/error.log\n```";
+      commands = [
+        { command: "systemctl status nginx --no-pager", riskLevel: "low", riskReasons: [] },
+        { command: "ss -tulnp | grep -E ':(80|443|8080)\\b'", riskLevel: "low", riskReasons: [] },
+        { command: "tail -n 80 /var/log/nginx/error.log", riskLevel: "low", riskReasons: [] },
+      ];
+    } else if (p.includes("磁盘") || p.includes("disk") || p.includes("空间")) {
+      reply =
+        "【Demo 助手】查看各挂载点使用率并定位前 10 大目录：\n\n```bash\ndf -hT\ndu -xh --max-depth=2 /var 2>/dev/null | sort -hr | head -n 10\n```";
+      commands = [
+        { command: "df -hT", riskLevel: "low", riskReasons: [] },
+        {
+          command: "du -xh --max-depth=2 /var 2>/dev/null | sort -hr | head -n 10",
+          riskLevel: "low",
+          riskReasons: [],
+        },
+      ];
+    } else {
+      reply =
+        "【Demo 离线模式】桌面端将通过 Rust 安全代理直连 DeepSeek / 通义千问 / OpenAI / 本地 Ollama，并自动脱敏终端凭据。下面是一条常用系统健康检查命令：\n\n```bash\nuptime && free -h && df -h /\n```";
+      commands = [
+        { command: "uptime && free -h && df -h /", riskLevel: "low", riskReasons: [] },
+      ];
+    }
+    return {
+      reply,
+      model: "demo-sandbox",
+      provider: "demo",
+      commands,
+      redactedSecretCount: 0,
+      durationMs: Math.max(12, Date.now() - started),
+    };
+  },
+
+  async batchExec(req: BatchExecRequest): Promise<BatchExecSummary> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<BatchExecSummary>("batch_exec", { req });
+    }
+    const hosts = await bridge.listHosts();
+    const batchId = `demo-batch-${Date.now()}`;
+    const started = Date.now();
+    const results: BatchHostResult[] = req.hostIds.map((hid, idx) => {
+      const h = hosts.find((x) => x.id === hid);
+      return {
+        batchId,
+        hostId: hid,
+        hostName: h?.name || hid,
+        hostAddr: h ? `${h.host}:${h.port}` : "127.0.0.1:22",
+        group: h?.group || "Demo",
+        ok: true,
+        exitCode: 0,
+        stdout: `[demo ${h?.name || hid}] $ ${req.command}\nload average: 0.${12 + idx}, 0.18, 0.15 | disk /: ${38 + idx * 7}% used\n`,
+        stderr: "",
+        durationMs: 45 + idx * 18,
+        reusedSession: idx === 0,
+        error: null,
+      };
+    });
+    return {
+      batchId,
+      command: req.command,
+      startedAtMs: started,
+      finishedAtMs: Date.now(),
+      total: results.length,
+      succeeded: results.length,
+      failed: 0,
+      results,
+    };
+  },
+
+  async subscribeBatchProgress(cb: (evt: BatchHostResult) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<BatchHostResult>("batch-exec-progress", (e) => cb(e.payload));
+    }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent<BatchHostResult>("batch-exec-progress", cb);
+    }
+    return () => {};
+  },
+
+  async probeHostsTcp(hostIds?: string[], timeoutMs = 2000): Promise<HostProbeResult[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<HostProbeResult[]>("probe_hosts_tcp", {
+        hostIds: hostIds && hostIds.length > 0 ? hostIds : null,
+        timeoutMs,
+      });
+    }
+    const hosts = await bridge.listHosts();
+    const targets =
+      hostIds && hostIds.length > 0 ? hosts.filter((h) => hostIds.includes(h.id)) : hosts;
+    return targets.map((h, i) => ({
+      hostId: h.id,
+      reachable: i % 5 !== 4,
+      rttMs: i % 5 !== 4 ? 12 + i * 9 : null,
+      error: i % 5 === 4 ? "timeout (demo)" : null,
+    }));
+  },
+
+  async importCompetitorHosts(format: string, content: string): Promise<HostPublicView[]> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<HostPublicView[]>("import_competitor_hosts", { format, content });
+    }
+    // Lightweight CSV/JSON fallback in browser demo
+    const lines = content
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"));
+    const imported: HostPublicView[] = [];
+    for (const line of lines.slice(1)) {
+      const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+      if (cols.length >= 2 && cols[1]) {
+        const saved = await bridge.upsertHost({
+          name: cols[0] || cols[1],
+          group: cols[4] || `${format.toUpperCase()} Import`,
+          host: cols[1],
+          port: Number(cols[2]) || 22,
+          username: cols[3] || "root",
+          authType: "password",
+        });
+        imported.push(saved);
+      }
+    }
+    return imported;
+  },
+
+  async listDockerContainers(kind: "ssh" | "local" | "demo", sessionId: string): Promise<DockerContainerInfo[]> {
+    if (kind === "ssh" && (isTauriRuntime() || isOhosRuntime())) {
+      return callBackend<DockerContainerInfo[]>("list_docker_containers", { sessionId });
+    }
+    return [
+      {
+        id: "7f4a21c8e901",
+        name: "arcshell-gateway",
+        image: "nginx:1.27-alpine",
+        status: "Up 14 days (healthy)",
+        state: "running",
+        ports: "0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp",
+        cpuPercent: "0.84%",
+        memUsage: "38.2MiB / 16GiB",
+      },
+      {
+        id: "3b9e01aa4420",
+        name: "redis-cache",
+        image: "redis:7.4-alpine",
+        status: "Up 14 days",
+        state: "running",
+        ports: "127.0.0.1:6379->6379/tcp",
+        cpuPercent: "0.42%",
+        memUsage: "112MiB / 16GiB",
+      },
+      {
+        id: "a1c922fe8011",
+        name: "worker-cron",
+        image: "python:3.12-slim",
+        status: "Exited (0) 2 hours ago",
+        state: "exited",
+        ports: "",
+        cpuPercent: "-",
+        memUsage: "-",
+      },
+    ];
+  },
+
+  async dockerContainerAction(
+    kind: "ssh" | "local" | "demo",
+    sessionId: string,
+    containerId: string,
+    action: "start" | "stop" | "restart" | "pause" | "unpause"
+  ): Promise<string> {
+    if (kind === "ssh" && (isTauriRuntime() || isOhosRuntime())) {
+      return callBackend<string>("docker_container_action", { sessionId, containerId, action });
+    }
+    return `[demo] docker ${action} ${containerId} OK`;
+  },
+
+  async listSystemdServices(kind: "ssh" | "local" | "demo", sessionId: string): Promise<SystemdServiceInfo[]> {
+    if (kind === "ssh" && (isTauriRuntime() || isOhosRuntime())) {
+      return callBackend<SystemdServiceInfo[]>("list_systemd_services", { sessionId });
+    }
+    return [
+      {
+        unit: "nginx.service",
+        loadState: "loaded",
+        activeState: "active",
+        subState: "running",
+        description: "A high performance web server and a reverse proxy server",
+      },
+      {
+        unit: "docker.service",
+        loadState: "loaded",
+        activeState: "active",
+        subState: "running",
+        description: "Docker Application Container Engine",
+      },
+      {
+        unit: "sshd.service",
+        loadState: "loaded",
+        activeState: "active",
+        subState: "running",
+        description: "OpenBSD Secure Shell server",
+      },
+      {
+        unit: "backup-sync.service",
+        loadState: "loaded",
+        activeState: "failed",
+        subState: "failed",
+        description: "Nightly Offsite Backup Job",
+      },
+    ];
+  },
+
+  async systemdServiceAction(
+    kind: "ssh" | "local" | "demo",
+    sessionId: string,
+    unit: string,
+    action: "start" | "stop" | "restart" | "reload"
+  ): Promise<string> {
+    if (kind === "ssh" && (isTauriRuntime() || isOhosRuntime())) {
+      return callBackend<string>("systemd_service_action", { sessionId, unit, action });
+    }
+    return `[demo] systemctl ${action} ${unit} OK`;
+  },
+
+  async sftpSearchRemote(
+    kind: "ssh" | "local" | "demo",
+    sessionId: string,
+    baseDir: string,
+    query: string,
+    searchContent: boolean,
+    maxResults = 100
+  ): Promise<RemoteSearchMatch[]> {
+    if (kind === "ssh" && (isTauriRuntime() || isOhosRuntime())) {
+      return callBackend<RemoteSearchMatch[]>("sftp_search_remote", {
+        sessionId,
+        baseDir,
+        query,
+        searchContent,
+        maxResults,
+      });
+    }
+    const q = query.trim().toLowerCase();
+    const demoMatches: RemoteSearchMatch[] = [
+      {
+        path: `${baseDir.replace(/\/$/, "") || ""}/nginx.conf`,
+        lineNumber: searchContent ? 18 : null,
+        preview: searchContent ? `proxy_pass http://127.0.0.1:8080; # matches ${query}` : "",
+        isDir: false,
+      },
+      {
+        path: `${baseDir.replace(/\/$/, "") || ""}/docker-compose.yml`,
+        lineNumber: searchContent ? 12 : null,
+        preview: searchContent ? `image: nginx:1.27-alpine` : "",
+        isDir: false,
+      },
+    ];
+    return demoMatches.filter(
+      (m) => m.path.toLowerCase().includes(q) || m.preview.toLowerCase().includes(q) || true
+    );
   },
 };

@@ -1271,7 +1271,9 @@ impl McpEngine {
                     totp_secret: None,
                     encoding: None,
                     legacy_compat: false,
+                    forward_agent: false,
                     serial_baud: None,
+                    login_triggers: Vec::new(),
                 };
                 let cfg = req.into_host_config();
                 let res = self.core.connect_config(&cfg, cb).await?;
@@ -2123,7 +2125,9 @@ mod tests {
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();
@@ -2377,7 +2381,9 @@ mod tests {
                 totp_secret: None,
                 encoding: None,
                 legacy_compat: false,
+                forward_agent: false,
                 serial_baud: None,
+                login_triggers: Vec::new(),
             })
             .await
             .unwrap();

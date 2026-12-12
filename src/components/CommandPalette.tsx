@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, Info, Keyboard, KeyRound, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
+import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, Info, Keyboard, KeyRound, Layers, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { isOhosRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
@@ -26,6 +26,9 @@ export const CommandPalette: React.FC = () => {
     setAboutOpen,
     togglePaneLock,
     updateSettings,
+    toggleAi,
+    setBatchModalOpen,
+    probeAllHosts,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
@@ -50,6 +53,30 @@ export const CommandPalette: React.FC = () => {
       run: () => void;
     }> = [];
 
+    list.push({
+      id: "act-ai-assistant",
+      kind: "AI",
+      title: "打开应用内 AI 运维助手 (Ctrl+I)",
+      subtitle: "BYOK 直连 DeepSeek / 通义千问 / OpenAI / Ollama，自动脱敏生成与诊断命令",
+      icon: <Sparkles className="w-4 h-4 text-[var(--sig-violet)]" />,
+      run: () => toggleAi(),
+    });
+    list.push({
+      id: "act-batch-exec",
+      kind: "Cluster",
+      title: "打开多机批量执行 & 集群巡检台 (Ctrl+Shift+B)",
+      subtitle: "按分组多选主机并发执行巡检命令，实时汇总结果并导出 Markdown / CSV 报告",
+      icon: <Layers className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => setBatchModalOpen(true),
+    });
+    list.push({
+      id: "act-probe-hosts",
+      kind: "Network",
+      title: "批量 TCP 连通探活与延迟检测",
+      subtitle: "并发探测主机资产库中所有服务器的 TCP 端口连通性与 RTT 毫秒延迟",
+      icon: <Zap className="w-4 h-4 text-[var(--sig-emerald)]" />,
+      run: () => void probeAllHosts(),
+    });
     list.push({
       id: "act-sftp",
       kind: "SFTP",

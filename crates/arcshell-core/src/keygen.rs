@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rand::RngCore as _;
 use russh::keys::ssh_key::private::{KeypairData, RsaKeypair};
 use russh::keys::ssh_key::rand_core::{Infallible, TryCryptoRng, TryRng};
-use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey};
+use russh::keys::ssh_key::{Algorithm, EcdsaCurve, HashAlg, LineEnding, PrivateKey, PublicKey};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -272,6 +272,28 @@ pub fn generate_ssh_key_in_dir(
             pk.set_comment(comment);
             pk
         }
+        "ecdsa-p256" | "ecdsa256" | "ecdsa" => {
+            let mut pk = PrivateKey::random(
+                &mut rng,
+                Algorithm::Ecdsa {
+                    curve: EcdsaCurve::NistP256,
+                },
+            )
+            .map_err(|e| anyhow!("failed generating ECDSA P-256 key: {e}"))?;
+            pk.set_comment(comment);
+            pk
+        }
+        "ecdsa-p384" | "ecdsa384" => {
+            let mut pk = PrivateKey::random(
+                &mut rng,
+                Algorithm::Ecdsa {
+                    curve: EcdsaCurve::NistP384,
+                },
+            )
+            .map_err(|e| anyhow!("failed generating ECDSA P-384 key: {e}"))?;
+            pk.set_comment(comment);
+            pk
+        }
         "rsa2048" => {
             let rsa = RsaKeypair::random(&mut rng, 2048)
                 .map_err(|e| anyhow!("failed generating RSA-2048 key: {e}"))?;
@@ -286,7 +308,7 @@ pub fn generate_ssh_key_in_dir(
         }
         other => {
             return Err(anyhow!(
-                "unsupported key algorithm '{other}': expected ed25519, rsa2048, or rsa4096"
+                "unsupported key algorithm '{other}': expected ed25519, ecdsa-p256, ecdsa-p384, rsa2048, or rsa4096"
             ))
         }
     };
@@ -500,6 +522,35 @@ mod tests {
         delete_ssh_key_within_roots(&ed.path, std::slice::from_ref(&keys_dir)).unwrap();
         assert!(!PathBuf::from(&ed.path).exists());
         assert!(!PathBuf::from(&ed.public_key_path).exists());
+
+        // ECDSA P-256 & P-384 generation
+        let ec256 = generate_ssh_key_in_dir(
+            &keys_dir,
+            true,
+            GenerateKeyRequest {
+                name: "prod_ec256".into(),
+                algorithm: "ecdsa-p256".into(),
+                passphrase: None,
+                comment: Some("ec256@arcshell".into()),
+                save_to_ssh_dir: Some(false),
+            },
+        )
+        .unwrap();
+        assert!(ec256.public_key.starts_with("ecdsa-sha2-nistp256 "));
+
+        let ec384 = generate_ssh_key_in_dir(
+            &keys_dir,
+            true,
+            GenerateKeyRequest {
+                name: "prod_ec384".into(),
+                algorithm: "ecdsa-p384".into(),
+                passphrase: None,
+                comment: Some("ec384@arcshell".into()),
+                save_to_ssh_dir: Some(false),
+            },
+        )
+        .unwrap();
+        assert!(ec384.public_key.starts_with("ecdsa-sha2-nistp384 "));
 
         let _ = fs::remove_dir_all(dir);
     }

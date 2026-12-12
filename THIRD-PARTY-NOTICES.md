@@ -205,7 +205,7 @@
 | `yallist` | `3.1.1` | ISC |
 | `zustand` | `5.1.0` | MIT |
 
-## 三、Rust Crates 依赖清单 (649 crates from `Cargo.lock`)
+## 三、Rust Crates 依赖清单 (659 crates from `Cargo.lock`)
 
 > 每个 crate 的完整许可证文本与版权声明均可在其对应的 crates.io 页面及源码包中查阅；如您需离线完整许可包，请联系 `admin@fwpt.cn` 获取或使用 `cargo-about` 从本仓生成。
 
@@ -414,6 +414,7 @@
 | `gtk` | `0.18.2` | https://crates.io/crates/gtk/0.18.2 |
 | `gtk-sys` | `0.18.2` | https://crates.io/crates/gtk-sys/0.18.2 |
 | `gtk3-macros` | `0.18.2` | https://crates.io/crates/gtk3-macros/0.18.2 |
+| `h2` | `0.4.21` | https://crates.io/crates/h2/0.4.21 |
 | `half` | `2.7.1` | https://crates.io/crates/half/2.7.1 |
 | `hashbrown` | `0.12.3` | https://crates.io/crates/hashbrown/0.12.3 |
 | `hashbrown` | `0.14.5` | https://crates.io/crates/hashbrown/0.14.5 |
@@ -434,6 +435,7 @@
 | `httparse` | `1.10.1` | https://crates.io/crates/httparse/1.10.1 |
 | `hybrid-array` | `0.4.15` | https://crates.io/crates/hybrid-array/0.4.15 |
 | `hyper` | `1.13.0` | https://crates.io/crates/hyper/1.13.0 |
+| `hyper-rustls` | `0.27.10` | https://crates.io/crates/hyper-rustls/0.27.10 |
 | `hyper-util` | `0.1.21` | https://crates.io/crates/hyper-util/0.1.21 |
 | `iana-time-zone` | `0.1.65` | https://crates.io/crates/iana-time-zone/0.1.65 |
 | `iana-time-zone-haiku` | `0.1.2` | https://crates.io/crates/iana-time-zone-haiku/0.1.2 |
@@ -614,6 +616,7 @@
 | `regex` | `1.13.2` | https://crates.io/crates/regex/1.13.2 |
 | `regex-automata` | `0.4.19` | https://crates.io/crates/regex-automata/0.4.19 |
 | `regex-syntax` | `0.8.12` | https://crates.io/crates/regex-syntax/0.8.12 |
+| `reqwest` | `0.12.28` | https://crates.io/crates/reqwest/0.12.28 |
 | `reqwest` | `0.13.5` | https://crates.io/crates/reqwest/0.13.5 |
 | `rfc6979` | `0.6.0` | https://crates.io/crates/rfc6979/0.6.0 |
 | `rfd` | `0.17.2` | https://crates.io/crates/rfd/0.17.2 |
@@ -626,7 +629,11 @@
 | `rustc-hash` | `2.1.3` | https://crates.io/crates/rustc-hash/2.1.3 |
 | `rustc_version` | `0.4.1` | https://crates.io/crates/rustc_version/0.4.1 |
 | `rustix` | `1.1.6` | https://crates.io/crates/rustix/1.1.6 |
+| `rustls` | `0.23.49` | https://crates.io/crates/rustls/0.23.49 |
+| `rustls-pki-types` | `1.16.0` | https://crates.io/crates/rustls-pki-types/1.16.0 |
+| `rustls-webpki` | `0.103.17` | https://crates.io/crates/rustls-webpki/0.103.17 |
 | `rustversion` | `1.0.23` | https://crates.io/crates/rustversion/1.0.23 |
+| `ryu` | `1.0.23` | https://crates.io/crates/ryu/1.0.23 |
 | `salsa20` | `0.11.0` | https://crates.io/crates/salsa20/0.11.0 |
 | `same-file` | `1.0.6` | https://crates.io/crates/same-file/1.0.6 |
 | `schemars` | `0.8.22` | https://crates.io/crates/schemars/0.8.22 |
@@ -649,6 +656,7 @@
 | `serde_repr` | `0.1.21` | https://crates.io/crates/serde_repr/0.1.21 |
 | `serde_spanned` | `0.6.9` | https://crates.io/crates/serde_spanned/0.6.9 |
 | `serde_spanned` | `1.1.3` | https://crates.io/crates/serde_spanned/1.1.3 |
+| `serde_urlencoded` | `0.7.1` | https://crates.io/crates/serde_urlencoded/0.7.1 |
 | `serde_with` | `3.25.0` | https://crates.io/crates/serde_with/3.25.0 |
 | `serde_with_macros` | `3.25.0` | https://crates.io/crates/serde_with_macros/3.25.0 |
 | `serdect` | `0.4.3` | https://crates.io/crates/serdect/0.4.3 |
@@ -726,6 +734,7 @@
 | `tinyvec` | `1.13.3` | https://crates.io/crates/tinyvec/1.13.3 |
 | `tokio` | `1.54.1` | https://crates.io/crates/tokio/1.54.1 |
 | `tokio-macros` | `2.7.2` | https://crates.io/crates/tokio-macros/2.7.2 |
+| `tokio-rustls` | `0.26.6` | https://crates.io/crates/tokio-rustls/0.26.6 |
 | `tokio-util` | `0.7.20` | https://crates.io/crates/tokio-util/0.7.20 |
 | `toml` | `0.8.2` | https://crates.io/crates/toml/0.8.2 |
 | `toml` | `1.2.3+spec-1.1.0` | https://crates.io/crates/toml/1.2.3+spec-1.1.0 |
@@ -785,6 +794,7 @@
 | `web_atoms` | `0.3.0` | https://crates.io/crates/web_atoms/0.3.0 |
 | `webkit2gtk` | `2.0.2` | https://crates.io/crates/webkit2gtk/2.0.2 |
 | `webkit2gtk-sys` | `2.0.2` | https://crates.io/crates/webkit2gtk-sys/2.0.2 |
+| `webpki-roots` | `1.0.12` | https://crates.io/crates/webpki-roots/1.0.12 |
 | `webview2-com` | `0.39.1` | https://crates.io/crates/webview2-com/0.39.1 |
 | `webview2-com-macros` | `0.8.1` | https://crates.io/crates/webview2-com-macros/0.8.1 |
 | `webview2-com-sys` | `0.39.1` | https://crates.io/crates/webview2-com-sys/0.39.1 |

@@ -11,6 +11,7 @@ import type {
   CreateTunnelRequest,
   HostInput,
   HostKeyPromptEvent,
+  HostProbeResult,
   HostProtocol,
   HostPublicView,
   KnownHostRecord,
@@ -196,6 +197,12 @@ interface AppState {
   sidebarView: SidebarView;
   sidebarWidth: number;
   snippetsOpen: boolean;
+  aiOpen: boolean;
+  aiDraft: { prompt?: string; context?: string; mode?: "chat" | "generate" | "explain"; nonce: number } | null;
+  batchModalOpen: boolean;
+  composeDraft: { text: string; nonce: number } | null;
+  hostProbes: Record<string, HostProbeResult>;
+  probingHosts: boolean;
   telemetryExpanded: boolean;
 
   telemetryHistory: Record<string, ServerMetrics[]>;
@@ -249,6 +256,17 @@ interface AppState {
   setSidebarView: (v: SidebarView) => void;
   setSidebarWidth: (w: number) => void;
   toggleSnippets: () => void;
+  toggleAi: () => void;
+  setAiOpen: (open: boolean) => void;
+  openAiWithDraft: (draft: { prompt?: string; context?: string; mode?: "chat" | "generate" | "explain" }) => void;
+  clearAiDraft: () => void;
+  setBatchModalOpen: (open: boolean) => void;
+  pushComposeDraft: (text: string) => void;
+  clearComposeDraft: () => void;
+  probeAllHosts: (hostIds?: string[]) => Promise<void>;
+  importCompetitorHosts: (format: string, content: string) => Promise<void>;
+  toggleSftpBookmark: (hostKey: string, remotePath: string) => Promise<void>;
+  saveAiApiKey: (apiKey: string | null) => Promise<void>;
   toggleTelemetry: () => void;
   setTransferDrawerOpen: (open: boolean) => void;
 
@@ -408,6 +426,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   sidebarView: "hosts",
   sidebarWidth: 292,
   snippetsOpen: true,
+  aiOpen: false,
+  aiDraft: null,
+  batchModalOpen: false,
+  composeDraft: null,
+  hostProbes: {},
+  probingHosts: false,
   telemetryExpanded: false,
 
   telemetryHistory: {},
@@ -2022,4 +2046,81 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ snippetModalOpen: true, editingSnippet: snippet }),
   closeSnippetModal: () => set({ snippetModalOpen: false, editingSnippet: null }),
   setSnippetVarPrompt: (v) => set({ snippetVarPrompt: v }),
+
+  toggleAi: () => set((s) => ({ aiOpen: !s.aiOpen, snippetsOpen: s.aiOpen ? s.snippetsOpen : false })),
+  setAiOpen: (open) => set((s) => ({ aiOpen: open, snippetsOpen: open ? false : s.snippetsOpen })),
+  openAiWithDraft: (draft) =>
+    set({
+      aiOpen: true,
+      snippetsOpen: false,
+      aiDraft: { ...draft, nonce: Date.now() },
+    }),
+  clearAiDraft: () => set({ aiDraft: null }),
+  setBatchModalOpen: (open) => set({ batchModalOpen: open }),
+  pushComposeDraft: (text) => {
+    const cur = get().settings;
+    if (!cur.composeBarOpen) {
+      void get().updateSettings({ composeBarOpen: true });
+    }
+    set({ composeDraft: { text, nonce: Date.now() } });
+  },
+  clearComposeDraft: () => set({ composeDraft: null }),
+  probeAllHosts: async (hostIds) => {
+    if (get().probingHosts) return;
+    set({ probingHosts: true });
+    try {
+      const results = await bridge.probeHostsTcp(hostIds, 2000);
+      const next: Record<string, HostProbeResult> = { ...get().hostProbes };
+      let online = 0;
+      for (const r of results) {
+        next[r.hostId] = r;
+        if (r.reachable) online++;
+      }
+      set({ hostProbes: next });
+      toast.success(`TCP 连通探测完成：${online}/${results.length} 台主机在线`);
+    } catch (err) {
+      toast.error(`探测失败: ${String(err)}`);
+    } finally {
+      set({ probingHosts: false });
+    }
+  },
+  importCompetitorHosts: async (format, content) => {
+    try {
+      const imported = await bridge.importCompetitorHosts(format, content);
+      await get().refreshHostsFromBackend();
+      toast.success(`成功导入 ${imported.length} 台主机`);
+    } catch (err) {
+      toast.error(`导入失败: ${String(err)}`);
+    }
+  },
+  toggleSftpBookmark: async (hostKey, remotePath) => {
+    const clean = remotePath.trim();
+    if (!clean) return;
+    const curMap = { ...(get().settings.sftpBookmarks ?? {}) };
+    const list = [...(curMap[hostKey] ?? [])];
+    const idx = list.indexOf(clean);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      toast.info(`已移除目录书签: ${clean}`);
+    } else {
+      list.unshift(clean);
+      if (list.length > 20) list.pop();
+      toast.success(`已收藏目录书签: ${clean}`);
+    }
+    curMap[hostKey] = list;
+    await get().updateSettings({ sftpBookmarks: curMap });
+  },
+  saveAiApiKey: async (apiKey) => {
+    const saved = await bridge.setAiApiKey(apiKey);
+    set((s) => ({
+      settings: {
+        ...s.settings,
+        ...saved,
+        mcp: {
+          ...DEFAULT_WEB_MCP_SETTINGS,
+          ...(saved.mcp ?? {}),
+        },
+      },
+    }));
+  },
 }));

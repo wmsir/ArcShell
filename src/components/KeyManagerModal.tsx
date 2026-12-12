@@ -222,6 +222,8 @@ export const KeyManagerModal: React.FC = () => {
                   className="w-full h-8 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
                 >
                   <option value="ed25519">Ed25519 (推荐)</option>
+                  <option value="ecdsa-p256">ECDSA NIST P-256</option>
+                  <option value="ecdsa-p384">ECDSA NIST P-384</option>
                   <option value="rsa2048">RSA 2048</option>
                   <option value="rsa4096">RSA 4096</option>
                 </select>

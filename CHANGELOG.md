@@ -9,6 +9,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.6.0] - 2026-12-12
+
+### Added
+- **应用内 AI 运维助手（BYOK 全模型安全代理）**：
+  - 新增 `crates/arcshell-core/src/ai.rs` 与右侧抽屉 `AiAssistantPanel`（快捷键 `Ctrl+I`），内置一键模型预设：**DeepSeek / 通义千问 DashScope / 智谱 GLM / Kimi Moonshot / OpenAI / Ollama 本地模型 / 自定义 OpenAI 兼容端点**。
+  - API Key 经系统钥匙串与 AES-256-GCM 加密存储于 Rust 密库，永不明文落盘或暴露给前端；由纯 Rust `reqwest + rustls(ring)` 发起请求（全平台零 CORS、完整兼容鸿蒙 arm64）。
+  - 支持「生成命令 / 诊断报错 / 自由问答」三模式与一键抓取当前终端最近输出，发送前强制调用脱敏引擎剔除密码、私钥、AK/SK、JWT 与 `.env` 密钥；自动提取代码块并进行四级安全风险评级，支持一键执行（高危二次确认）、填入编排栏、存为命令片段。
+- **多机批量执行 & 集群巡检台**：
+  - 新增 `crates/arcshell-core/src/batch.rs` 与 `BatchExecModal`（快捷键 `Ctrl+Shift+B`），支持按分组/标签多选主机并发执行巡检命令（并发数 1–20、单机超时可控）。
+  - 优先复用已建立的活跃 SSH 会话，离线主机自动按密库/跳板机建连执行并释放；实时推送每台主机进度（`batch-exec-progress`），支持高危命令二次确认、按状态筛选、展开单机 stdout/stderr 与一键导出 **Markdown / CSV 巡检报告**。
+- **SSH 登录自动交互触发器（Expect / Send）、SSH Agent 转发与 ECDSA 密钥**：
+  - 新增 Rust 后端 `TriggerRuntime`（`crates/arcshell-core/src/trigger.rs`），自动剥离 ANSI 转义序列并支持子串/ReDoS 安全正则匹配、`once`/冷却防死循环，以及在密库层直接展开 `{{password}}` / `{{totp}}` / `{{username}}` / `{{host}}`；主机配置新增「自动 `sudo` 输密 / 华为 H3C 关分页 / `--More--` 翻页 / Cisco `enable`」一键模板。
+  - 实现端到端 **SSH Agent 转发（`ssh -A`）**（Unix `SSH_AUTH_SOCK` 与 Windows `\\.\pipe\openssh-ssh-agent` 双向转发，跳板机免放私钥直接拉取 Git 或二次 SSH），同步支持 OpenSSH `ssh_config` `ForwardAgent yes` 导入导出。
+  - 密钥管理器（`KeyManagerModal` & `keygen.rs`）新增 **ECDSA NIST P-256** 与 **ECDSA NIST P-384** 密钥对生成。
+- **多竞品配置迁移 & 主机 TCP 批量探活**：
+  - 主机侧边栏支持从 **MobaXterm（`.mxtsessions`）**、**FinalShell（`*_connect_config.json`）** 与 **Termius / 通用 CSV** 一键导入主机，新增「最近连接」快捷过滤与「TCP 批量探活」毫秒 RTT 延迟徽章（绿色在线 / 琥珀高延迟 / 红色离线）。
+- **Docker 容器 & Systemd 服务可视化面板 + 监控阈值告警**：
+  - 新增 `crates/arcshell-core/src/ops.rs`，在 `TelemetryPanel` 负载仪表盘扩展为「**进程 | 端口 | Docker | 服务**」四视图：容器支持一键启动/停止/重启/实时日志/进入交互终端（`docker exec -it`）；Systemd 服务支持一键仅看异常（`failed`）、重启/启停/追踪 `journalctl` 日志。
+  - 顶部实时监控条增加 **CPU ≥ 85% / RAM ≥ 90% / 磁盘 ≥ 90%** 脉冲告警徽章。
+- **SFTP 远端查找、路径书签与在线编辑器保存前 Diff 对比**：
+  - SFTP 目录树新增按主机持久化的 **远程目录收藏书签** 与 **远程递归查找（`find` 按文件名 / `grep -rnI` 按文件内容）**，点击匹配行直达在线编辑器。
+  - 在线文件编辑器 `FileEditorModal` 新增 **「保存前 Diff 对比」** 视图（纯前端 LCS 行级对比 `src/lib/diff.ts`，高亮 `+`/`-` 变更统计并支持「仅看变更行」），修改线上配置更安心。
+- **终端智能效率打磨**：
+  - 新增 **终端选中文本浮动快捷操作条**（复制 / AI 解释 / 页内查找 / 存为片段，可在设置页自由开关）及右键「AI 诊断当前输出」。
+  - 命令行编排栏 `ComposeBar` 新增 **实时智能补全下拉**（融合历史命令 + 命令片段 + 常用 Linux 运维指令，`Tab` 一键补全）。
+
+---
+
 ## [0.5.0] - 2026-12-10
 
 ### Added
