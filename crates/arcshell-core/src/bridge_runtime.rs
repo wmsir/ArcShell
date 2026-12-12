@@ -289,6 +289,10 @@ impl BridgeRuntime {
                 mcp_boot.apply_settings(&settings.mcp).await;
             }
         });
+        let core_telemetry = core.clone();
+        rt.spawn(async move {
+            crate::fleet_telemetry::run_background_reporter(core_telemetry, false).await;
+        });
 
         Ok(Self {
             rt,

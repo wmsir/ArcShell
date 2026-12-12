@@ -1575,7 +1575,8 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let data_dir = resolve_data_dir(app.path().app_data_dir().ok());
-            diagnostics::init(&data_dir, is_portable_data_dir(&data_dir));
+            let portable_mode = is_portable_data_dir(&data_dir);
+            diagnostics::init(&data_dir, portable_mode);
             let core = Arc::new(
                 ArcShellCore::new(data_dir).expect("failed initializing ArcShellCore storage"),
             );
@@ -1614,6 +1615,14 @@ pub fn run() {
                 if settings.mcp.enabled {
                     mcp_boot.apply_settings(&settings.mcp).await;
                 }
+            });
+            let core_telemetry = core.clone();
+            tauri::async_runtime::spawn(async move {
+                arcshell_core::fleet_telemetry::run_background_reporter(
+                    core_telemetry,
+                    portable_mode,
+                )
+                .await;
             });
 
             app.manage(AppState {
