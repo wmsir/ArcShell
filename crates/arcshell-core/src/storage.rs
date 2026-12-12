@@ -2138,7 +2138,7 @@ pub fn parse_csv_hosts(content: &str) -> Vec<HostInput> {
             if g.is_empty() { "CSV Import".to_string() } else { g }
         };
         let mut tags: Vec<String> = get(idx_tags)
-            .split(|c| c == ';' || c == '|')
+            .split([';', '|'])
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
