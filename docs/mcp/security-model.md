@@ -14,7 +14,7 @@
 
 每个工具都在 `tools/list` 中声明标准 MCP `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）：
 
-- **纯只读工具（7 个）**：`list_hosts`, `list_sessions`, `list_snippets`, `sftp_list_dir`, `sftp_read_file`, `server_telemetry`, `diagnose_host` —— 默认放行，不触发烦人弹窗。
+- **纯只读工具（9 个）**：`list_hosts`, `list_sessions`, `list_snippets`, `sftp_list_dir`, `sftp_read_file`, `server_telemetry`, `diagnose_host`, `docker_inspect`, `systemd_list` —— 默认放行，不触发烦人弹窗。
 - **可能修改远端状态的工具（7 个）**：`ssh_exec`, `ssh_exec_script`, `run_snippet`, `sftp_write_file`, `sftp_upload`, `sftp_manage`, `sftp_rollback` —— 默认进入人工审批（`ask`），由你确认后再执行。
 
 ### 四级命令风险引擎

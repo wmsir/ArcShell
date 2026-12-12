@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   Box,
+  CalendarClock,
   ChevronDown,
   ChevronUp,
   Cpu,
@@ -12,6 +13,7 @@ import {
   MemoryStick,
   Network,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   RotateCw,
@@ -20,12 +22,27 @@ import {
   Square,
   Terminal,
   Timer,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { formatKb, formatSpeed, formatUptime } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
-import type { DockerContainerInfo, SystemdServiceInfo } from "../types";
+import type { CrontabJob, DockerContainerInfo, SystemdServiceInfo } from "../types";
+
+function describeCronSchedule(sched: string): string {
+  const s = sched.trim();
+  if (s === "@reboot") return "系统开机时执行";
+  if (s === "@daily" || s === "@midnight" || s === "0 0 * * *") return "每天 00:00";
+  if (s === "@hourly" || s === "0 * * * *") return "每小时整点";
+  if (s === "@weekly") return "每周日 00:00";
+  if (s === "@monthly") return "每月 1 日 00:00";
+  const mStep = s.match(/^\*\/(\d+)\s+\*\s+\*\s+\*\s+\*$/);
+  if (mStep) return `每 ${mStep[1]} 分钟`;
+  const daily = s.match(/^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/);
+  if (daily) return `每天 ${daily[2].padStart(2, "0")}:${daily[1].padStart(2, "0")}`;
+  return s;
+}
 
 const Sparkline: React.FC<{
   values: number[];
@@ -120,7 +137,7 @@ export const TelemetryPanel: React.FC = () => {
   );
 
   const [procFilter, setProcFilter] = useState("");
-  const [rightTab, setRightTab] = useState<"processes" | "ports" | "docker" | "services">("processes");
+  const [rightTab, setRightTab] = useState<"processes" | "ports" | "docker" | "services" | "cron">("processes");
   const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
   const [containers, setContainers] = useState<DockerContainerInfo[]>([]);
   const [dockerLoading, setDockerLoading] = useState(false);
@@ -129,6 +146,35 @@ export const TelemetryPanel: React.FC = () => {
   const [servicesLoading, setServicesLoading] = useState(false);
   const [servicesError, setServicesError] = useState<string | null>(null);
   const [failedOnly, setFailedOnly] = useState(false);
+  const [cronJobs, setCronJobs] = useState<CrontabJob[]>([]);
+  const [cronLoading, setCronLoading] = useState(false);
+  const [cronAdding, setCronAdding] = useState(false);
+  const [newCronSched, setNewCronSched] = useState("0 3 * * *");
+  const [newCronCmd, setNewCronCmd] = useState("");
+  const [newCronComment, setNewCronComment] = useState("");
+
+  const loadCron = React.useCallback(async () => {
+    if (!sessionId || !isConnected) return;
+    setCronLoading(true);
+    try {
+      const list = await bridge.listCrontabJobs(kind, sessionId);
+      setCronJobs(list);
+    } catch (err) {
+      toast.error(`读取 crontab 失败: ${String(err)}`);
+    } finally {
+      setCronLoading(false);
+    }
+  }, [kind, sessionId, isConnected]);
+
+  const persistCronJobs = async (next: CrontabJob[], msg: string) => {
+    try {
+      const saved = await bridge.saveCrontabJobs(kind, sessionId, next);
+      setCronJobs(saved);
+      toast.success(msg);
+    } catch (err) {
+      toast.error(`写入 crontab 失败: ${String(err)}`);
+    }
+  };
 
   const loadDocker = React.useCallback(async () => {
     if (!sessionId || !isConnected) return;
@@ -164,7 +210,8 @@ export const TelemetryPanel: React.FC = () => {
     if (!telemetryExpanded || !isRemote || !sessionId || !isConnected) return;
     if (rightTab === "docker") void loadDocker();
     if (rightTab === "services") void loadServices();
-  }, [telemetryExpanded, rightTab, isRemote, sessionId, isConnected, loadDocker, loadServices]);
+    if (rightTab === "cron") void loadCron();
+  }, [telemetryExpanded, rightTab, isRemote, sessionId, isConnected, loadDocker, loadServices, loadCron]);
 
   useEffect(() => {
     setConfirmKillPid(null);
@@ -543,13 +590,29 @@ export const TelemetryPanel: React.FC = () => {
                   <ServerCog className="w-2.5 h-2.5" />
                   <span>服务</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setRightTab("cron")}
+                  className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-0.5 cursor-pointer ${
+                    rightTab === "cron"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <CalendarClock className="w-2.5 h-2.5" />
+                  <span>定时</span>
+                </button>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                {(rightTab === "docker" || rightTab === "services") && (
+                {(rightTab === "docker" || rightTab === "services" || rightTab === "cron") && (
                   <button
                     type="button"
                     onClick={() =>
-                      rightTab === "docker" ? void loadDocker() : void loadServices()
+                      rightTab === "docker"
+                        ? void loadDocker()
+                        : rightTab === "services"
+                        ? void loadServices()
+                        : void loadCron()
                     }
                     className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
                     title="刷新列表"
@@ -557,11 +620,22 @@ export const TelemetryPanel: React.FC = () => {
                     <RefreshCw
                       className={`w-3 h-3 ${
                         (rightTab === "docker" && dockerLoading) ||
-                        (rightTab === "services" && servicesLoading)
+                        (rightTab === "services" && servicesLoading) ||
+                        (rightTab === "cron" && cronLoading)
                           ? "animate-spin text-[var(--accent)]"
                           : ""
                       }`}
                     />
+                  </button>
+                )}
+                {rightTab === "cron" && (
+                  <button
+                    type="button"
+                    onClick={() => setCronAdding((v) => !v)}
+                    className="h-5 px-1.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[9.5px] font-semibold flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>新增</span>
                   </button>
                 )}
                 {rightTab === "services" && (
@@ -610,9 +684,174 @@ export const TelemetryPanel: React.FC = () => {
               ))}
             </div>
 
-            {/* Process / Listening Ports / Docker / Systemd Table */}
+            {/* Process / Listening Ports / Docker / Systemd / Crontab Table */}
             <div className="flex-1 overflow-y-auto text-[11px] font-mono-code">
-              {rightTab === "docker" ? (
+              {rightTab === "cron" ? (
+                <div className="space-y-1.5">
+                  {cronAdding && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newCronSched.trim() || !newCronCmd.trim()) return;
+                        const next: CrontabJob[] = [
+                          ...cronJobs,
+                          {
+                            id: `cron-new-${Date.now()}`,
+                            schedule: newCronSched.trim(),
+                            command: newCronCmd.trim(),
+                            comment: newCronComment.trim(),
+                            enabled: true,
+                          },
+                        ];
+                        void persistCronJobs(next, "已写入新定时任务（已自动备份原 crontab）").then(() => {
+                          setNewCronCmd("");
+                          setNewCronComment("");
+                          setCronAdding(false);
+                        });
+                      }}
+                      className="p-2 rounded bg-[var(--bg-void)] border border-[var(--accent)]/45 space-y-1.5"
+                    >
+                      <div className="flex items-center gap-1 flex-wrap text-[9.5px]">
+                        {[
+                          ["每5分", "*/5 * * * *"],
+                          ["每小时", "0 * * * *"],
+                          ["每天3点", "0 3 * * *"],
+                          ["开机", "@reboot"],
+                        ].map(([lbl, expr]) => (
+                          <button
+                            key={lbl}
+                            type="button"
+                            onClick={() => setNewCronSched(expr)}
+                            className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-1">
+                        <input
+                          type="text"
+                          value={newCronSched}
+                          onChange={(e) => setNewCronSched(e.target.value)}
+                          placeholder="0 3 * * *"
+                          className="w-24 h-6 px-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[10.5px] text-[var(--text-primary)] outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={newCronCmd}
+                          onChange={(e) => setNewCronCmd(e.target.value)}
+                          placeholder="执行命令，如 /opt/backup.sh"
+                          className="flex-1 h-6 px-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[10.5px] text-[var(--text-primary)] outline-none"
+                        />
+                      </div>
+                      <div className="flex gap-1 items-center">
+                        <input
+                          type="text"
+                          value={newCronComment}
+                          onChange={(e) => setNewCronComment(e.target.value)}
+                          placeholder="任务备注（可选）"
+                          className="flex-1 h-6 px-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[10px] text-[var(--text-secondary)] outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="h-6 px-2.5 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-semibold cursor-pointer"
+                        >
+                          保存
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                  {cronLoading && cronJobs.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
+                      正在读取服务器 Crontab...
+                    </div>
+                  ) : cronJobs.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
+                      当前用户暂无定时任务，点击上方「+ 新增」创建
+                    </div>
+                  ) : (
+                    cronJobs
+                      .filter(
+                        (j) =>
+                          !procFilter ||
+                          j.command.toLowerCase().includes(procFilter.toLowerCase()) ||
+                          j.comment.toLowerCase().includes(procFilter.toLowerCase())
+                      )
+                      .map((j) => (
+                        <div
+                          key={j.id}
+                          className={`px-2 py-1 rounded bg-[var(--bg-void)]/75 border border-[var(--border-hairline)] flex items-center justify-between gap-1.5 ${
+                            j.enabled ? "" : "opacity-55"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[9.5px] shrink-0">
+                                {j.schedule}
+                              </span>
+                              <span className="text-[9.5px] text-[var(--sig-emerald)] truncate">
+                                {describeCronSchedule(j.schedule)}
+                              </span>
+                              {j.comment && (
+                                <span className="text-[9.5px] text-[var(--text-muted)] truncate">
+                                  · {j.comment}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-primary)] truncate">
+                              {j.command}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void persistCronJobs(
+                                  cronJobs.map((x) =>
+                                    x.id === j.id ? { ...x, enabled: !x.enabled } : x
+                                  ),
+                                  j.enabled ? "已暂停该定时任务" : "已恢复启用该定时任务"
+                                )
+                              }
+                              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                              title={j.enabled ? "暂停此定时任务" : "启用此定时任务"}
+                            >
+                              {j.enabled ? (
+                                <Square className="w-3 h-3" />
+                              ) : (
+                                <Play className="w-3 h-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void sendCommandToScope(j.command, "pane", true);
+                                toast.success("已在当前终端立即试跑该任务命令");
+                              }}
+                              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
+                              title="在终端立即执行一次"
+                            >
+                              <Terminal className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void persistCronJobs(
+                                  cronJobs.filter((x) => x.id !== j.id),
+                                  "已删除该定时任务"
+                                )
+                              }
+                              className="p-1 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
+                              title="删除定时任务"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                  )}
+                </div>
+              ) : rightTab === "docker" ? (
                 dockerError ? (
                   <div className="py-4 text-center text-[11px] text-[var(--text-muted)]">
                     {dockerError}

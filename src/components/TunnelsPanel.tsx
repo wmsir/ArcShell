@@ -187,6 +187,33 @@ export const TunnelsPanel: React.FC = () => {
           </button>
         </div>
 
+        {/* One-Click Common Tunnel Presets */}
+        <div className="flex items-center gap-1 flex-wrap">
+          {[
+            { label: "MySQL", kind: "local" as TunnelKind, lp: "13306", rp: "3306", alias: "MySQL 转发" },
+            { label: "Redis", kind: "local" as TunnelKind, lp: "16379", rp: "6379", alias: "Redis 转发" },
+            { label: "PG", kind: "local" as TunnelKind, lp: "15432", rp: "5432", alias: "PostgreSQL" },
+            { label: "SOCKS5", kind: "dynamic" as TunnelKind, lp: "1080", rp: "0", alias: "SOCKS5 代理" },
+            { label: "穿透-R", kind: "remote" as TunnelKind, lp: "8080", rp: "8080", alias: "本地服务穿透" },
+          ].map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => {
+                setKind(p.kind);
+                setName(p.alias);
+                setLocalHost("127.0.0.1");
+                setLocalPort(p.lp);
+                setRemoteHost("127.0.0.1");
+                setRemotePort(p.rp);
+              }}
+              className="px-1.5 py-0.5 rounded bg-[var(--bg-void)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[10px] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
         <div>
           <label className="block text-[10.5px] text-[var(--text-secondary)] mb-1">
             目标 SSH 会话

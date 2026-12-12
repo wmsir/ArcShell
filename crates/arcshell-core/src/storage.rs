@@ -729,6 +729,18 @@ impl StorageManager {
             .as_deref()
             .is_some_and(|v| !v.trim().is_empty());
         s.ai.api_key_enc = None;
+        s.cloud_sync.has_password = s
+            .cloud_sync
+            .password_enc
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
+        s.cloud_sync.password_enc = None;
+        s.cloud_sync.has_passphrase = s
+            .cloud_sync
+            .passphrase_enc
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
+        s.cloud_sync.passphrase_enc = None;
         s
     }
 
@@ -741,7 +753,7 @@ impl StorageManager {
             settings.mcp.auth_token = generate_mcp_token();
         }
         let mut guard = self.settings.write().await;
-        // Preserve Argon2id PIN hash & encrypted AI API key; secret mutations use dedicated setters.
+        // Preserve Argon2id PIN hash & Vault-encrypted AI / Cloud Sync secrets; mutations use dedicated setters.
         settings.app_lock_pin_hash = guard.app_lock_pin_hash.clone();
         settings.ai.api_key_enc = guard.ai.api_key_enc.clone();
         settings.ai.has_api_key = settings
@@ -749,9 +761,81 @@ impl StorageManager {
             .api_key_enc
             .as_deref()
             .is_some_and(|v| !v.trim().is_empty());
+        settings.cloud_sync.password_enc = guard.cloud_sync.password_enc.clone();
+        settings.cloud_sync.has_password = settings
+            .cloud_sync
+            .password_enc
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
+        settings.cloud_sync.passphrase_enc = guard.cloud_sync.passphrase_enc.clone();
+        settings.cloud_sync.has_passphrase = settings
+            .cloud_sync
+            .passphrase_enc
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
         *guard = settings.clone();
         save_json(&self.data_dir.join("settings.json"), &*guard)?;
         Ok(Self::sanitize_settings_for_public(settings))
+    }
+
+    pub async fn set_cloud_sync_secrets(
+        &self,
+        password: Option<&str>,
+        passphrase: Option<&str>,
+    ) -> Result<AppSettings> {
+        let mut guard = self.settings.write().await;
+        if let Some(raw_pw) = password {
+            let trimmed = raw_pw.trim();
+            if trimmed == "__CLEAR__" || trimmed.is_empty() {
+                guard.cloud_sync.password_enc = None;
+            } else {
+                guard.cloud_sync.password_enc = Some(self.vault.encrypt(trimmed)?);
+            }
+        }
+        if let Some(raw_pp) = passphrase {
+            let trimmed = raw_pp.trim();
+            if trimmed == "__CLEAR__" || trimmed.is_empty() {
+                guard.cloud_sync.passphrase_enc = None;
+            } else {
+                guard.cloud_sync.passphrase_enc = Some(self.vault.encrypt(trimmed)?);
+            }
+        }
+        guard.cloud_sync.has_password = guard.cloud_sync.password_enc.is_some();
+        guard.cloud_sync.has_passphrase = guard.cloud_sync.passphrase_enc.is_some();
+        let next = guard.clone();
+        save_json(&self.data_dir.join("settings.json"), &next)?;
+        Ok(Self::sanitize_settings_for_public(next))
+    }
+
+    pub async fn get_cloud_sync_secrets_decrypted(
+        &self,
+    ) -> Result<(Option<Zeroizing<String>>, Option<Zeroizing<String>>)> {
+        let (pw_enc, pp_enc) = {
+            let guard = self.settings.read().await;
+            (
+                guard.cloud_sync.password_enc.clone(),
+                guard.cloud_sync.passphrase_enc.clone(),
+            )
+        };
+        let pw = match pw_enc.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(v) => Some(Zeroizing::new(self.vault.decrypt(v)?)),
+            None => None,
+        };
+        let pp = match pp_enc.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(v) => Some(Zeroizing::new(self.vault.decrypt(v)?)),
+            None => None,
+        };
+        Ok((pw, pp))
+    }
+
+    pub async fn record_cloud_sync_status(&self, direction: &str, revision: u64) -> Result<AppSettings> {
+        let mut guard = self.settings.write().await;
+        guard.cloud_sync.last_sync_at = Some(Utc::now().timestamp());
+        guard.cloud_sync.last_sync_direction = Some(direction.to_string());
+        guard.cloud_sync.last_revision = revision;
+        let next = guard.clone();
+        save_json(&self.data_dir.join("settings.json"), &next)?;
+        Ok(Self::sanitize_settings_for_public(next))
     }
 
     pub async fn set_ai_api_key(&self, api_key: Option<&str>) -> Result<AppSettings> {
@@ -1293,6 +1377,10 @@ impl StorageManager {
 
         let settings = if opts.include_settings {
             let mut s = self.settings.read().await.clone();
+            // Device-local vault-encrypted secrets must never leave the originating device
+            s.ai.api_key_enc = None;
+            s.cloud_sync.password_enc = None;
+            s.cloud_sync.passphrase_enc = None;
             if !reveal_secrets {
                 s.mcp.auth_token = String::new();
                 s.app_lock_pin_hash = None;

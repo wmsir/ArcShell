@@ -21,6 +21,8 @@
 | `sftp_rollback` | `medium` | `false` | `true` | `session_id`, `backup_path`, `target_path` | Rollback a remote file from automatic MCP backup |
 | `server_telemetry` | `low` | `true` | `false` | `session_id` | Collect live Linux server telemetry |
 | `diagnose_host` | `low` | `true` | `false` | — | Run one-shot structured host health diagnosis |
+| `docker_inspect` | `low` | `true` | `false` | — | Inspect Docker containers and resource usage |
+| `systemd_list` | `low` | `true` | `false` | — | List systemd services and failed units |
 
 ## Tool Details
 
@@ -163,6 +165,21 @@ Run a single read-only diagnostic bundle on an active SSH session (uptime, CPU/m
 - `session_id`: Active SSH session ID returned by ssh_connect or list_sessions.
 - `host_name`: Optional saved host name or ID to auto-connect if session_id is omitted.
 - `include_journal_lines`: Optional number of recent error journal lines to inspect (default 30, max 100).
+
+### `docker_inspect`
+
+List all Docker containers (running and stopped) along with image, state, port bindings, CPU%, and memory usage on an active SSH session in one structured read-only call. Prefer this over running raw docker ps/stats shell commands when triaging containerized workloads. Pass session_id (or host_name to auto-connect).
+
+- `session_id`: Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name`: Optional saved host name or ID to auto-connect if session_id is omitted.
+
+### `systemd_list`
+
+List systemd service units (name, load/active/sub state, description) on an active SSH session in structured JSON. Set failed_only=true to quickly filter only failed services during incident response. Prefer this read-only tool over raw systemctl shell commands. Pass session_id or host_name.
+
+- `session_id`: Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name`: Optional saved host name or ID to auto-connect if session_id is omitted.
+- `failed_only`: Optional boolean; if true, return only services whose activeState is failed.
 
 ## Error Codes & Next Steps
 

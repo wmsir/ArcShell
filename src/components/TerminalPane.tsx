@@ -310,10 +310,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     // Bind custom key handler on every mount so split/reorder remounts use fresh closures
     rec.term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
-      // Let Alt+C / Alt+Q / Alt+L / Alt+N / Alt+F / Alt+1..9 bubble to App global shortcuts
+      // Let Alt+C / Alt+Q / Alt+L / Alt+N / Alt+F / Alt+Z / Alt+1..9 bubble to App global shortcuts
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const k = e.key.toLowerCase();
-        if (k === "c" || k === "q" || k === "l" || k === "n" || k === "f" || /^[1-9]$/.test(k)) {
+        if (k === "c" || k === "q" || k === "l" || k === "n" || k === "f" || k === "z" || /^[1-9]$/.test(k)) {
           return false;
         }
       }

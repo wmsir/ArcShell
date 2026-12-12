@@ -6,7 +6,7 @@
     <title>ArcShell — 现代跨平台 SSH / 串口运维工作台 & AI 安全 MCP 网关</title>
     <meta
       name="description"
-      content="ArcShell 是面向国内运维、网工与 AI 开发者的现代全端终端工作台：支持 SSH/Telnet/串口、GBK/GB18030、ZMODEM、双栏 SFTP 断点续传、Asciicast 审计回放、系统钥匙串密库，以及 17 工具安全可控 AI MCP 插件。"
+      content="ArcShell 是面向国内运维、网工与 AI 开发者的现代全端终端工作台：支持 SSH/Telnet/串口、GBK/GB18030、ZMODEM、双栏 SFTP 断点续传与目录对比同步、内置 AI 助手、零知识 E2EE 云同步、多机批量巡检、Docker/Systemd/Crontab 可视化运维、Asciicast 审计回放、系统钥匙串密库，以及 19 工具安全可控 AI MCP 插件。"
     />
     <style>
       :root {
@@ -269,11 +269,11 @@
 
     <header class="hero">
       <div class="wrap">
-        <div class="pill">v0.5.0 · Windows / macOS / Linux / HarmonyOS NEXT 全端原生</div>
+        <div class="pill">v0.7.0 · Windows / macOS / Linux / HarmonyOS NEXT 全端原生</div>
         <h1>为现代运维与 AI 时代打造的<br />安全跨平台终端工作台</h1>
         <p>
-          集 SSH / Telnet / 串口 Console、GBK/GB18030 编码、ZMODEM、双栏 SFTP 断点续传、Asciicast v2 录像回放、系统钥匙串密库与
-          17 工具安全可控 AI MCP 内核于一体。个人非商业免费，商业与团队使用提供清晰离线授权。
+          集 SSH / Telnet / 串口 Console、GBK/GB18030 编码、ZMODEM、双栏 SFTP 断点续传与目录差异同步、内置 AI 助手、零知识 E2EE 云同步、多机并发批量巡检、Docker/Systemd/Crontab 可视化运维、Asciicast v2 录像回放、系统钥匙串密库与
+          19 工具安全可控 AI MCP 内核于一体。个人非商业免费，商业与团队使用提供清晰离线授权。
         </p>
         <div class="hero-actions">
           <a
@@ -323,9 +323,30 @@
           </div>
           <div class="card">
             <span class="tag">SFTP PRO + AUDIT REPLAY</span>
-            <h3>双栏 SFTP 断点续传 + Asciicast v2 回放</h3>
+            <h3>双栏 SFTP 差异同步 + Asciicast v2 回放</h3>
             <p>
-              支持独立双栏传输窗口、.part 断点续传、并发/分块/带宽限速调节，以及自动脱敏落盘的 Asciicast v2 (.cast) 会话录像与内置倍速进度条回放器。
+              支持独立双栏传输窗口、本地/远端目录差异对比一键同步、.part 断点续传、远端 Grep/Find 搜索、编辑前 Diff 预览、并发/限速调节，以及自动脱敏落盘的 Asciicast v2 (.cast) 录像回放器。
+            </p>
+          </div>
+          <div class="card">
+            <span class="tag">ZERO-KNOWLEDGE E2EE SYNC</span>
+            <h3>零知识云同步 + 工作区快照 + 专注模式</h3>
+            <p>
+              基于 WebDAV（坚果云 / Nextcloud / 群晖 NAS）的端到端加密跨设备同步，云端仅存 Argon2id + AES-256-GCM 密文；支持工作区多机一键拉起、8 款精选终端配色与 Alt+Z 沉浸专注模式。
+            </p>
+          </div>
+          <div class="card">
+            <span class="tag">FLEET OPS + VISUAL ADMIN</span>
+            <h3>多机批量巡检 · Docker / Systemd / Crontab</h3>
+            <p>
+              内置多机并发批量执行与集群健康体检、实时容器与 systemd 服务可视化管控、Crontab 定时任务中文可视化编排、SSH Agent Forwarding (-A) 与登录后 Expect/Send 自动触发器。
+            </p>
+          </div>
+          <div class="card">
+            <span class="tag">IN-APP AI COPILOT (BYOK)</span>
+            <h3>内置 AI 运维助手（自带 Key 零抽成）</h3>
+            <p>
+              原生直连 DeepSeek / OpenAI / 阿里云百炼 / 智谱 / Ollama，选中终端报错一键解释、自然语言生成带风险等级标签的运维命令，支持安全预审一键填入或执行。
             </p>
           </div>
         </div>
@@ -334,7 +355,7 @@
 
     <section id="mcp">
       <div class="wrap">
-        <h2 class="sec-title">让 AI 安全操作你的服务器（17 个 MCP 工具）</h2>
+        <h2 class="sec-title">让 AI 安全操作你的服务器（19 个 MCP 工具）</h2>
         <p class="sec-sub">
           凭据永不暴露给大模型 · 危险命令强审批 · 自动修改前快照与一键 sftp_rollback · SHA-256 防篡改审计链
         </p>
@@ -344,7 +365,7 @@ npm install -g dsh-arcshell
 # 2. Claude Code / WorkBuddy / Cursor / Trae / 通义灵码
 # 安装 ArcShell 桌面端（自动内置 arcshell-mcp sidecar），在 设置 → AI / MCP 一键复制配置或安装插件包
 
-# 3. 17 工具单一事实源：包含一键只读 diagnose_host 健康诊断 + sftp_rollback 配置回滚</code></pre>
+# 3. 19 工具单一事实源：涵盖一键只读 diagnose_host 诊断、docker_inspect、systemd_list 与 sftp_rollback 回滚</code></pre>
       </div>
     </section>
 
@@ -360,7 +381,7 @@ npm install -g dsh-arcshell
               <ul>
                 <li>全端桌面 + 鸿蒙完整终端与 SFTP</li>
                 <li>系统钥匙串加密 + 2FA/TOTP + 串口</li>
-                <li>本机 17 工具 MCP + 桌面审批弹窗</li>
+                <li>本机 19 工具 MCP + 桌面审批弹窗</li>
                 <li>仅限个人学习与非商业用途</li>
               </ul>
             </div>

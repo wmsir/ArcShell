@@ -31,3 +31,5 @@
 - `sftp_rollback`（从自动备份回滚远程文件）：[中文](zh/tools/sftp_rollback.md) · [English](en/tools/sftp_rollback.md)
 - `server_telemetry`（采集服务器实时健康与负载指标）：[中文](zh/tools/server_telemetry.md) · [English](en/tools/server_telemetry.md)
 - `diagnose_host`（一键生成服务器健康诊断报告）：[中文](zh/tools/diagnose_host.md) · [English](en/tools/diagnose_host.md)
+- `docker_inspect`（查看服务器 Docker 容器列表与资源占用）：[中文](zh/tools/docker_inspect.md) · [English](en/tools/docker_inspect.md)
+- `systemd_list`（查看服务器 Systemd 服务运行状态）：[中文](zh/tools/systemd_list.md) · [English](en/tools/systemd_list.md)

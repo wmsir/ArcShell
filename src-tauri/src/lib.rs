@@ -8,12 +8,12 @@ use arcshell_core::mcp::{McpApprovalCallback, McpAuditCallback, McpEngine};
 use arcshell_core::mcp_http::McpServerController;
 use arcshell_core::models::{
     ActiveSessionSummary, AiChatRequest, AiChatResponse, AppMeta, AppSettings, BatchExecRequest,
-    BatchExecSummary, ConfigBundleExportOptions, ConfigBundleImportResult, ConnectResult,
-    CreateTunnelRequest, DockerContainerInfo, ExecResult, GenerateKeyRequest, HostInput,
-    HostProbeResult, HostPublicView, KnownHostRecord, LocalFsEntry, LocalRootItem,
-    McpApprovalScope, McpAuditChainStatus, McpAuditEntry, McpServerStatus, QuickConnectRequest,
-    RemoteSearchMatch, ServerMetrics, SftpEntry, Snippet, SshKeyInfo, SystemdServiceInfo,
-    TunnelInfo,
+    BatchExecSummary, CloudSyncResult, ConfigBundleExportOptions, ConfigBundleImportResult,
+    ConnectResult, CreateTunnelRequest, CrontabJob, DockerContainerInfo, ExecResult,
+    GenerateKeyRequest, HostInput, HostProbeResult, HostPublicView, KnownHostRecord, LocalFsEntry,
+    LocalRootItem, McpApprovalScope, McpAuditChainStatus, McpAuditEntry, McpServerStatus,
+    QuickConnectRequest, RemoteSearchMatch, ServerMetrics, SftpEntry, Snippet, SshKeyInfo,
+    SystemdServiceInfo, TunnelInfo,
 };
 use arcshell_core::sftp::ProgressCallback;
 use arcshell_core::ssh::{
@@ -1491,6 +1491,81 @@ async fn sftp_search_remote(
         .map_err(map_err)
 }
 
+#[tauri::command]
+async fn list_crontab_jobs(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Vec<CrontabJob>, String> {
+    state
+        .core
+        .list_crontab_jobs(&session_id)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn save_crontab_jobs(
+    state: State<'_, AppState>,
+    session_id: String,
+    jobs: Vec<CrontabJob>,
+) -> Result<Vec<CrontabJob>, String> {
+    state
+        .core
+        .save_crontab_jobs(&session_id, &jobs)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn set_cloud_sync_secrets(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    password: Option<String>,
+    passphrase: Option<String>,
+) -> Result<AppSettings, String> {
+    let next = state
+        .core
+        .storage
+        .set_cloud_sync_secrets(password.as_deref(), passphrase.as_deref())
+        .await
+        .map_err(map_err)?;
+    let _ = app.emit("settings-updated", ());
+    Ok(next)
+}
+
+#[tauri::command]
+async fn cloud_sync_test(state: State<'_, AppState>) -> Result<CloudSyncResult, String> {
+    state.core.cloud_sync_test().await.map_err(map_err)
+}
+
+#[tauri::command]
+async fn cloud_sync_push(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CloudSyncResult, String> {
+    let res = state.core.cloud_sync_push().await.map_err(map_err)?;
+    let _ = app.emit("settings-updated", ());
+    Ok(res)
+}
+
+#[tauri::command]
+async fn cloud_sync_pull(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    merge: Option<bool>,
+) -> Result<CloudSyncResult, String> {
+    let res = state
+        .core
+        .cloud_sync_pull(merge.unwrap_or(true))
+        .await
+        .map_err(map_err)?;
+    let settings = state.core.storage.get_settings().await;
+    state.mcp.apply_settings(&settings.mcp).await;
+    let _ = app.emit("hosts-updated", ());
+    let _ = app.emit("settings-updated", ());
+    Ok(res)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1657,6 +1732,12 @@ pub fn run() {
             list_systemd_services,
             systemd_service_action,
             sftp_search_remote,
+            list_crontab_jobs,
+            save_crontab_jobs,
+            set_cloud_sync_secrets,
+            cloud_sync_test,
+            cloud_sync_push,
+            cloud_sync_pull,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ArcShell");

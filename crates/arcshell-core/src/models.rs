@@ -955,9 +955,118 @@ pub struct AppSettings {
     #[serde(default)]
     pub ai: AiSettings,
     #[serde(default)]
+    pub cloud_sync: CloudSyncSettings,
+    #[serde(default)]
+    pub workspaces: Vec<WorkspaceProfile>,
+    #[serde(default)]
     pub sftp_bookmarks: BTreeMap<String, Vec<String>>,
     #[serde(default = "default_true")]
     pub selection_toolbar_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceProfile {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub host_ids: Vec<String>,
+    #[serde(default)]
+    pub open_sftp: bool,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSyncSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_sync_provider")]
+    pub provider: String,
+    #[serde(default)]
+    pub endpoint_url: String,
+    #[serde(default)]
+    pub username: String,
+    /// Vault-encrypted WebDAV/HTTP password or Bearer token; stripped from public responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_enc: Option<String>,
+    #[serde(default)]
+    pub has_password: bool,
+    /// Vault-encrypted E2EE sync passphrase (Argon2id + AES-256-GCM); stripped from public responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase_enc: Option<String>,
+    #[serde(default)]
+    pub has_passphrase: bool,
+    #[serde(default = "default_sync_remote_file")]
+    pub remote_file_name: String,
+    #[serde(default = "default_true")]
+    pub sync_secrets: bool,
+    #[serde(default = "default_true")]
+    pub sync_settings: bool,
+    #[serde(default)]
+    pub last_sync_at: Option<i64>,
+    #[serde(default)]
+    pub last_sync_direction: Option<String>,
+    #[serde(default)]
+    pub last_revision: u64,
+}
+
+fn default_sync_provider() -> String {
+    "webdav".to_string()
+}
+
+fn default_sync_remote_file() -> String {
+    "arcshell-vault-e2ee.json".to_string()
+}
+
+impl Default for CloudSyncSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: default_sync_provider(),
+            endpoint_url: String::new(),
+            username: String::new(),
+            password_enc: None,
+            has_password: false,
+            passphrase_enc: None,
+            has_passphrase: false,
+            remote_file_name: default_sync_remote_file(),
+            sync_secrets: true,
+            sync_settings: true,
+            last_sync_at: None,
+            last_sync_direction: None,
+            last_revision: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSyncResult {
+    pub action: String,
+    pub ok: bool,
+    pub revision: u64,
+    pub hosts_count: usize,
+    pub snippets_count: usize,
+    pub known_hosts_count: usize,
+    pub remote_url: String,
+    pub timestamp_sec: i64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CrontabJob {
+    pub id: String,
+    pub schedule: String,
+    pub command: String,
+    #[serde(default)]
+    pub comment: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1310,6 +1419,8 @@ impl Default for AppSettings {
             anonymous_analytics: false,
             onboarding_completed: false,
             ai: AiSettings::default(),
+            cloud_sync: CloudSyncSettings::default(),
+            workspaces: Vec::new(),
             sftp_bookmarks: BTreeMap::new(),
             selection_toolbar_enabled: true,
         }

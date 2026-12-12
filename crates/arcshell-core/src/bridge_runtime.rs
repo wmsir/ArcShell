@@ -6,8 +6,8 @@ use crate::mcp::{McpApprovalCallback, McpAuditCallback, McpEngine};
 use crate::mcp_http::McpServerController;
 use crate::models::{
     AiChatRequest, AppMeta, AppSettings, BatchExecRequest, ConfigBundleExportOptions,
-    CreateTunnelRequest, GenerateKeyRequest, HostInput, McpApprovalScope, QuickConnectRequest,
-    Snippet,
+    CreateTunnelRequest, CrontabJob, GenerateKeyRequest, HostInput, McpApprovalScope,
+    QuickConnectRequest, Snippet,
 };
 use crate::sftp::ProgressCallback;
 use crate::ssh::{
@@ -1504,6 +1504,72 @@ async fn dispatch_command(
                 .await
                 .map_err(|e| format!("{e:#}"))?;
             serde_json::to_value(out).map_err(|e| e.to_string())
+        }
+        "list_crontab_jobs" => {
+            let sid = args
+                .get("sessionId")
+                .or_else(|| args.get("session_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing sessionId".to_string())?;
+            let out = core
+                .list_crontab_jobs(sid)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(out).map_err(|e| e.to_string())
+        }
+        "save_crontab_jobs" => {
+            let sid = args
+                .get("sessionId")
+                .or_else(|| args.get("session_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing sessionId".to_string())?;
+            let jobs: Vec<CrontabJob> = serde_json::from_value(
+                args.get("jobs").cloned().unwrap_or_else(|| json!([])),
+            )
+            .map_err(|e| format!("invalid jobs: {e}"))?;
+            let out = core
+                .save_crontab_jobs(sid, &jobs)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(out).map_err(|e| e.to_string())
+        }
+        "set_cloud_sync_secrets" => {
+            let pw = args.get("password").and_then(|v| v.as_str());
+            let pp = args.get("passphrase").and_then(|v| v.as_str());
+            let next = core
+                .storage
+                .set_cloud_sync_secrets(pw, pp)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "settings-updated", json!({}));
+            serde_json::to_value(next).map_err(|e| e.to_string())
+        }
+        "cloud_sync_test" => {
+            let res = core
+                .cloud_sync_test()
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "cloud_sync_push" => {
+            let res = core
+                .cloud_sync_push()
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "settings-updated", json!({}));
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "cloud_sync_pull" => {
+            let merge = args.get("merge").and_then(|v| v.as_bool()).unwrap_or(true);
+            let res = core
+                .cloud_sync_pull(merge)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            let settings = core.storage.get_settings().await;
+            mcp.apply_settings(&settings.mcp).await;
+            push_control_to_clients(&clients, None, "hosts-updated", json!({}));
+            push_control_to_clients(&clients, None, "settings-updated", json!({}));
+            serde_json::to_value(res).map_err(|e| e.to_string())
         }
         other => Err(format!("unsupported runtime command: {other}")),
     }

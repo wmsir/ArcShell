@@ -30,6 +30,7 @@ const mcpPresets = await loadTsModule("src/lib/mcpPresets.ts");
 const mcpCatalog = await loadTsModule("src/generated/mcpCatalog.ts");
 const legalDocs = await loadTsModule("src/lib/legalDocs.ts");
 const diffLib = await loadTsModule("src/lib/diff.ts");
+const themesLib = await loadTsModule("src/lib/themes.ts");
 
 test("updater: semver parsing and comparison", () => {
   assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
@@ -200,7 +201,7 @@ test("mcpPresets: generates valid configs for domestic and international clients
 });
 
 test("mcpCatalog: single-source generated catalog integrity and human formatters", () => {
-  assert.equal(mcpCatalog.MCP_TOOL_CATALOG.length, 17);
+  assert.equal(mcpCatalog.MCP_TOOL_CATALOG.length, 19);
   assert.equal(mcpCatalog.MCP_PROMPTS.length, 4);
   assert.equal(mcpCatalog.MCP_SERVER_META.defaultProtocolVersion, "2025-06-18");
   assert.equal(
@@ -305,4 +306,12 @@ test("diff: computes accurate line-level additions, removals and unchanged conte
   const identical = diffLib.computeLineDiff(before, before);
   assert.equal(identical.added, 0);
   assert.equal(identical.removed, 0);
+});
+
+test("themes: includes 8 classic terminal themes including Dracula, One Dark, Gruvbox and Solarized", () => {
+  const keys = Object.keys(themesLib.TERMINAL_THEMES);
+  assert.equal(keys.length >= 8, true);
+  for (const id of ["arc-obsidian", "tokyo-night", "catppuccin-mocha", "nord-light", "dracula", "one-dark", "gruvbox-dark", "solarized-dark"]) {
+    assert.ok(themesLib.TERMINAL_THEMES[id]?.theme?.background, `missing theme ${id}`);
+  }
 });

@@ -55,6 +55,8 @@ TOOL_ORDER = [
     "sftp_rollback",
     "server_telemetry",
     "diagnose_host",
+    "docker_inspect",
+    "systemd_list",
 ]
 
 REQUIRED_PROTOCOL_VERSIONS = [

@@ -67,6 +67,8 @@
 | `sftp_rollback` | 从自动备份回滚远程文件 | `medium` | — | ⚠️ | 将远程文件从 MCP 修改前自动生成的快照备份安全回滚还原 | [中文](mcp/zh/tools/sftp_rollback.md) / [EN](mcp/en/tools/sftp_rollback.md) |
 | `server_telemetry` | 采集服务器实时健康与负载指标 | `low` | ✅ | — | 一键只读采集 Linux 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标 | [中文](mcp/zh/tools/server_telemetry.md) / [EN](mcp/en/tools/server_telemetry.md) |
 | `diagnose_host` | 一键生成服务器健康诊断报告 | `low` | ✅ | — | 一次只读调用完成服务器全面健康诊断（负载、磁盘、内存、失败服务、OOM 日志与监听端口） | [中文](mcp/zh/tools/diagnose_host.md) / [EN](mcp/en/tools/diagnose_host.md) |
+| `docker_inspect` | 查看服务器 Docker 容器列表与资源占用 | `low` | ✅ | — | 只读获取服务器上全部 Docker 容器的状态、端口映射及 CPU/内存实时占用 | [中文](mcp/zh/tools/docker_inspect.md) / [EN](mcp/en/tools/docker_inspect.md) |
+| `systemd_list` | 查看服务器 Systemd 服务运行状态 | `low` | ✅ | — | 只读列出服务器 Systemd 服务运行状态（支持仅筛选 failed 异常服务） | [中文](mcp/zh/tools/systemd_list.md) / [EN](mcp/en/tools/systemd_list.md) |
 
 ## 三、内置运维剧本（MCP Prompts）
 

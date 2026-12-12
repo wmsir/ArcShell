@@ -544,6 +544,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
           upCand.push(l);
         } else if (l.size !== r.size) {
           lMap.set(l.path, "diff-size");
+          upCand.push(l);
         } else {
           lMap.set(l.path, "same");
         }

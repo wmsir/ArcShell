@@ -1063,7 +1063,11 @@ impl McpEngine {
                         || is_sftp_write_tool(name)
                         || matches!(
                             name,
-                            "sftp_read_file" | "server_telemetry" | "diagnose_host"
+                            "sftp_read_file"
+                                | "server_telemetry"
+                                | "diagnose_host"
+                                | "docker_inspect"
+                                | "systemd_list"
                         ))
                 {
                     redact_mcp_value(&mut payload);
@@ -1671,6 +1675,36 @@ impl McpEngine {
                     "oomEvents": oom_events
                 }))
             }
+            "docker_inspect" => {
+                let sid = self.resolve_or_auto_connect_session(&args).await?;
+                let containers = self.core.list_docker_containers(&sid).await?;
+                let running = containers.iter().filter(|c| c.state == "running").count();
+                Ok(json!({
+                    "sessionId": sid,
+                    "total": containers.len(),
+                    "running": running,
+                    "containers": containers
+                }))
+            }
+            "systemd_list" => {
+                let sid = self.resolve_or_auto_connect_session(&args).await?;
+                let failed_only = args
+                    .get("failed_only")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let mut services = self.core.list_systemd_services(&sid).await?;
+                if failed_only {
+                    services.retain(|s| s.active_state == "failed");
+                }
+                let failed_count = services.iter().filter(|s| s.active_state == "failed").count();
+                Ok(json!({
+                    "sessionId": sid,
+                    "total": services.len(),
+                    "failedCount": failed_count,
+                    "failedOnly": failed_only,
+                    "services": services
+                }))
+            }
             other => Err(anyhow!("unknown MCP tool: '{other}'")),
         }
     }
@@ -1940,7 +1974,7 @@ fn summarize_tool_args(tool: &str, args: &Value) -> String {
             opt_str(args, "backup_path").unwrap_or_default(),
             opt_str(args, "target_path").unwrap_or_default()
         ),
-        "diagnose_host" => opt_str(args, "host_name")
+        "diagnose_host" | "docker_inspect" | "systemd_list" => opt_str(args, "host_name")
             .or_else(|| opt_str(args, "session_id"))
             .unwrap_or_else(|| "host".into()),
         _ => tool.to_string(),
@@ -2188,7 +2222,7 @@ mod tests {
             .await
             .unwrap();
         let tools_arr = tools["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools_arr.len(), 17);
+        assert_eq!(tools_arr.len(), 19);
         // Verify annotations & stripped credential schema on ssh_connect
         let list_hosts_tool = tools_arr.iter().find(|t| t["name"] == "list_hosts").unwrap();
         assert_eq!(list_hosts_tool["annotations"]["readOnlyHint"], true);

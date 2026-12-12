@@ -9,6 +9,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.7.0] - 2026-12-12
+
+### Added
+- **端到端零知识加密云同步（WebDAV / 自托管 E2EE）**：
+  - 新增 `crates/arcshell-core/src/sync.rs` 与「设置 → 云同步 (E2EE)」面板，内置 **坚果云 / Nextcloud / 群晖 NAS / Alist / 自定义 WebDAV** 预设，支持 Basic Auth 与 Bearer Token。
+  - 所有主机库、密码/私钥/TOTP、命令片段、KnownHosts 与工作区均在本地使用专属同步口令经 **Argon2id + AES-256-GCM (`pwenc:v2:`)** 加密后再上传，云端零明文泄露；支持一键连通性测试、加密推送、拉取合并与跨设备不同主密库无缝解密恢复。
+- **工作区快照 & 常用端口转发预设**：
+  - 主机侧边栏与命令面板（`Ctrl+K`）新增 **工作区快照（Workspace Profiles）**：一键保存当前打开的多台主机与 SFTP 组合，下次一键并发恢复整个排障/值班环境。
+  - SSH 隧道面板（`TunnelsPanel`）新增 **MySQL / Redis / PostgreSQL / SOCKS5 / 远程穿透 `-R`** 一键端口转发预设。
+- **远程可视化 Crontab 定时任务管理器**：
+  - 在 `crates/arcshell-core/src/ops.rs` 与 `TelemetryPanel` 新增第五个运维面板「**定时任务 (Cron)**」：支持结构化读取、中文白话翻译执行周期（如 `0 3 * * *` → 每天 03:00、`*/5 * * * *` → 每 5 分钟）、一键启用/暂停（保留 `# ARCSHELL_DISABLED:` 注释）、终端立即试跑、删除与快捷预设新增，写入前自动备份至 `/tmp/.arcshell-crontab.bak` 并通过 Base64 管道防注入原子安装。
+- **全屏专注模式（Zen Mode `Alt+Z`）+ 4 套经典终端配色 + SFTP 差异同步增强**：
+  - 新增 **Dracula / One Dark Pro / Gruvbox Dark / Solarized Dark** 共 8 套高频终端配色方案。
+  - 新增 **专注模式（`Alt+Z` / 状态栏快捷按钮）**：一键折叠左右侧栏、快捷栏、编排栏与监控栏，终端独占全屏视野；状态栏同步新增「云同步」快捷直达。
+  - SFTP 双栏目录对比模式将 `diff-size` 大小变更文件纳入一键「上传差异」队列，防止时间戳偏移导致漏同步。
+- **MCP 单一数据源工具目录升级（17 → 19 工具）**：
+  - 新增 **`docker_inspect`**（只读容器状态、端口与 CPU/内存统计）与 **`systemd_list`**（只读服务列表与 `failed_only` 异常过滤），全套 5 个 AI 插件包（Claude Code / DeepSeek Harness / WorkBuddy / `.mcpb` / 通用模板）与文档同步由单一数据源自动生成。
+
+---
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

@@ -10,7 +10,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 authors = ["Baotou Qingshan Jingcheng Kechuang Network Technology Studio (FWPT.CN) <admin@fwpt.cn>"]
 license = "PolyForm-Noncommercial-1.0.0"

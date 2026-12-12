@@ -1,6 +1,6 @@
 {
   "name": "arcshell",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Local-first SSH/SFTP operations via ArcShell MCP — credentials stay in ArcShell's vault, mutating commands require desktop approval, and every action is recorded in a SHA-256 audit log.",
   "author": {
     "name": "ArcShell Team",

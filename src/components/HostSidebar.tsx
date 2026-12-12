@@ -12,6 +12,7 @@ import {
   FileCode2,
   FileDown,
   FileInput,
+  FolderKanban,
   KeyRound,
   Lock,
   Play,
@@ -54,10 +55,16 @@ export const HostSidebar: React.FC = () => {
     probingHosts,
     probeAllHosts,
     importCompetitorHosts,
+    settings,
+    saveCurrentWorkspace,
+    launchWorkspace,
+    deleteWorkspace,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
   const [recentOnly, setRecentOnly] = useState(false);
+  const [wsOpen, setWsOpen] = useState(false);
+  const [wsDraftName, setWsDraftName] = useState("");
   const [quickInput, setQuickInput] = useState("");
   const [quickPass, setQuickPass] = useState("");
   const [showQuickPass, setShowQuickPass] = useState(false);
@@ -371,7 +378,92 @@ export const HostSidebar: React.FC = () => {
           <Clock className="w-3 h-3" />
           <span>最近</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setWsOpen((v) => !v)}
+          className={`h-7 px-1.5 rounded-[5px] border text-[10.5px] flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+            wsOpen || (settings.workspaces?.length ?? 0) > 0
+              ? "bg-[var(--sig-violet)]/12 border-[var(--sig-violet)]/40 text-[var(--sig-violet)]"
+              : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          }`}
+          title="工作区快照：一键保存或恢复多台主机组合"
+        >
+          <FolderKanban className="w-3 h-3" />
+          {(settings.workspaces?.length ?? 0) > 0 && (
+            <span className="font-mono-code text-[9.5px]">{settings.workspaces?.length}</span>
+          )}
+        </button>
       </div>
+
+      {/* Collapsible Workspace Snapshots Strip */}
+      {wsOpen && (
+        <div className="mx-2.5 mb-1.5 p-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--sig-violet)]/35 space-y-1.5 text-[11px]">
+          <div className="flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+            <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1">
+              <FolderKanban className="w-3 h-3 text-[var(--sig-violet)]" />
+              工作区快照
+            </span>
+            <span className="text-[9.5px] text-[var(--text-muted)]">一键启动多主机</span>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!wsDraftName.trim()) return;
+              void saveCurrentWorkspace(wsDraftName).then(() => setWsDraftName(""));
+            }}
+            className="flex items-center gap-1"
+          >
+            <input
+              type="text"
+              value={wsDraftName}
+              onChange={(e) => setWsDraftName(e.target.value)}
+              placeholder="将当前已开会话存为工作区..."
+              className="flex-1 h-6 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[10.5px] text-[var(--text-primary)] outline-none"
+            />
+            <button
+              type="submit"
+              className="h-6 px-2 rounded bg-[var(--sig-violet)] text-white text-[10px] font-semibold cursor-pointer shrink-0"
+            >
+              保存
+            </button>
+          </form>
+          {(settings.workspaces ?? []).length === 0 ? (
+            <div className="text-[10px] text-[var(--text-muted)] text-center py-1">
+              打开多台主机后输入名称保存，下次一键全开
+            </div>
+          ) : (
+            <div className="space-y-1 max-h-[120px] overflow-y-auto">
+              {(settings.workspaces ?? []).map((ws) => (
+                <div
+                  key={ws.id}
+                  className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void launchWorkspace(ws.id)}
+                    className="flex-1 min-w-0 text-left flex items-center gap-1.5 hover:text-[var(--accent)] cursor-pointer"
+                    title={`一键连接「${ws.name}」内的 ${ws.hostIds.length} 台主机`}
+                  >
+                    <Play className="w-2.5 h-2.5 text-[var(--sig-emerald)] fill-current shrink-0" />
+                    <span className="truncate font-medium text-[var(--text-primary)]">{ws.name}</span>
+                    <span className="text-[9.5px] font-mono-code text-[var(--text-muted)] shrink-0">
+                      ({ws.hostIds.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteWorkspace(ws.id)}
+                    className="p-0.5 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
+                    title="删除工作区"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Host List */}
       <div className="flex-1 overflow-y-auto px-2 py-1 space-y-2">

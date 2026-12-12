@@ -1,6 +1,6 @@
 {
   "name": "dsh-arcshell",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "ArcShell SSH/SFTP MCP plugin for DeepSeek Harness — vault-isolated credentials, risk-graded desktop approval, and SHA-256 hash-chained audit.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",

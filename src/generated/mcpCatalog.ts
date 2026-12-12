@@ -591,6 +591,65 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "host_name": "Optional saved host name or ID to auto-connect if session_id is omitted.",
       "include_journal_lines": "Optional number of recent error journal lines to inspect (default 30, max 100)."
     }
+  },
+  {
+    "name": "docker_inspect",
+    "risk": "low",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "title": {
+      "zh": "查看服务器 Docker 容器列表与资源占用",
+      "en": "Inspect Docker containers and resource usage"
+    },
+    "summary": {
+      "zh": "只读获取服务器上全部 Docker 容器的状态、端口映射及 CPU/内存实时占用",
+      "en": "Read-only listing of Docker containers, states, port bindings, and live CPU/memory stats"
+    },
+    "approval": {
+      "zh": "AI（{client}）请求只读查看 {host} 上的 Docker 容器状态",
+      "en": "AI ({client}) requested read-only Docker container status on {host}"
+    },
+    "docsMd": "mcp/zh/tools/docker_inspect.md",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/docker_inspect.md",
+    "requiredParams": [],
+    "params": {
+      "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
+      "host_name": "Optional saved host name or ID to auto-connect if session_id is omitted."
+    }
+  },
+  {
+    "name": "systemd_list",
+    "risk": "low",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "title": {
+      "zh": "查看服务器 Systemd 服务运行状态",
+      "en": "List systemd services and failed units"
+    },
+    "summary": {
+      "zh": "只读列出服务器 Systemd 服务运行状态（支持仅筛选 failed 异常服务）",
+      "en": "Read-only listing of systemd service units with optional failed-only filter"
+    },
+    "approval": {
+      "zh": "AI（{client}）请求只读查看 {host} 上的 Systemd 服务状态",
+      "en": "AI ({client}) requested read-only systemd service status on {host}"
+    },
+    "docsMd": "mcp/zh/tools/systemd_list.md",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/systemd_list.md",
+    "requiredParams": [],
+    "params": {
+      "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
+      "host_name": "Optional saved host name or ID to auto-connect if session_id is omitted.",
+      "failed_only": "Optional boolean; if true, return only services whose activeState is failed."
+    }
   }
 ];
 

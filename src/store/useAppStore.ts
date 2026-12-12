@@ -32,6 +32,7 @@ import type {
   TransferProgressEvent,
   TunnelInfo,
   SftpLogEntry,
+  WorkspaceProfile,
 } from "../types";
 
 const LS_CMD_HISTORY = "arcshell_cmd_history_v1";
@@ -222,7 +223,8 @@ interface AppState {
   // MCP (Model Context Protocol) state
   mcpStatus: McpServerStatus | null;
   mcpAuditLogs: McpAuditEntry[];
-  settingsInitialTab: "general" | "highlight" | "security" | "backup" | "mcp";
+  settingsInitialTab: "general" | "highlight" | "security" | "backup" | "sync" | "mcp";
+  zenMode: boolean;
 
   // Workbench UX states
   commandHistory: string[];
@@ -267,6 +269,11 @@ interface AppState {
   importCompetitorHosts: (format: string, content: string) => Promise<void>;
   toggleSftpBookmark: (hostKey: string, remotePath: string) => Promise<void>;
   saveAiApiKey: (apiKey: string | null) => Promise<void>;
+  saveCloudSyncSecrets: (password?: string | null, passphrase?: string | null) => Promise<void>;
+  saveCurrentWorkspace: (name: string, description?: string) => Promise<void>;
+  launchWorkspace: (workspaceId: string) => Promise<void>;
+  deleteWorkspace: (workspaceId: string) => Promise<void>;
+  toggleZenMode: () => void;
   toggleTelemetry: () => void;
   setTransferDrawerOpen: (open: boolean) => void;
 
@@ -360,7 +367,7 @@ interface AppState {
   clearMcpAuditLogs: () => Promise<void>;
   regenerateMcpToken: () => Promise<void>;
   removeMcpApprovedPattern: (patternId: string) => Promise<void>;
-  openSettingsTab: (tab: "general" | "highlight" | "security" | "backup" | "mcp") => void;
+  openSettingsTab: (tab: "general" | "highlight" | "security" | "backup" | "sync" | "mcp") => void;
 
   // Modal controls
   openHostModal: (host?: HostPublicView | null) => void;
@@ -451,6 +458,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   mcpStatus: null,
   mcpAuditLogs: [],
   settingsInitialTab: "general",
+  zenMode: false,
 
   commandHistory: loadCommandHistory(),
   lockedPanes: {},
@@ -2123,4 +2131,76 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     }));
   },
+  saveCloudSyncSecrets: async (password, passphrase) => {
+    const saved = await bridge.setCloudSyncSecrets(password, passphrase);
+    set((s) => ({
+      settings: {
+        ...s.settings,
+        ...saved,
+        mcp: {
+          ...DEFAULT_WEB_MCP_SETTINGS,
+          ...(saved.mcp ?? {}),
+        },
+      },
+    }));
+  },
+  saveCurrentWorkspace: async (name, description = "") => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const { tabs, sessions, settings } = get();
+    const hostIdSet = new Set<string>();
+    let hasSftp = false;
+    for (const tab of tabs) {
+      if (tab.viewMode === "sftp") {
+        hasSftp = true;
+        continue;
+      }
+      const sess = sessions[tab.primarySessionId];
+      if (sess?.hostId) hostIdSet.add(sess.hostId);
+    }
+    const hostIds = Array.from(hostIdSet);
+    if (hostIds.length === 0) {
+      toast.warning("当前未打开已保存的主机连接，请先连接至少一台主机后再保存工作区快照");
+      return;
+    }
+    const profile: WorkspaceProfile = {
+      id: uid("ws"),
+      name: cleanName,
+      description: description.trim(),
+      hostIds,
+      openSftp: hasSftp,
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    const nextList = [profile, ...(settings.workspaces ?? []).filter((w) => w.name !== cleanName)];
+    await get().updateSettings({ workspaces: nextList });
+    toast.success(`已保存工作区快照「${cleanName}」(${hostIds.length} 台主机)`);
+  },
+  launchWorkspace: async (workspaceId) => {
+    const { settings, hosts, connectSavedHost, openSftpTab } = get();
+    const ws = (settings.workspaces ?? []).find((w) => w.id === workspaceId);
+    if (!ws) return;
+    const targets = ws.hostIds
+      .map((id) => hosts.find((h) => h.id === id))
+      .filter((h): h is HostPublicView => Boolean(h));
+    if (targets.length === 0) {
+      toast.warning(`工作区「${ws.name}」内的主机已不存在`);
+      return;
+    }
+    toast.info(`正在启动工作区「${ws.name}」(${targets.length} 台主机)...`);
+    await Promise.allSettled(targets.map((h) => connectSavedHost(h)));
+    if (ws.openSftp) {
+      openSftpTab();
+    }
+  },
+  deleteWorkspace: async (workspaceId) => {
+    const list = (get().settings.workspaces ?? []).filter((w) => w.id !== workspaceId);
+    await get().updateSettings({ workspaces: list });
+    toast.info("已删除工作区快照");
+  },
+  toggleZenMode: () =>
+    set((s) => {
+      const next = !s.zenMode;
+      toast.info(next ? "已进入全屏专注模式 (Alt+Z 还原)" : "已退出专注模式");
+      return { zenMode: next };
+    }),
 }));

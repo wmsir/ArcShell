@@ -341,7 +341,15 @@ export interface HighlightRule {
 }
 
 export type UiThemeId = "obsidian" | "light" | "amber";
-export type TerminalThemeId = "arc-obsidian" | "tokyo-night" | "catppuccin-mocha" | "nord-light";
+export type TerminalThemeId =
+  | "arc-obsidian"
+  | "tokyo-night"
+  | "catppuccin-mocha"
+  | "nord-light"
+  | "dracula"
+  | "one-dark"
+  | "gruvbox-dark"
+  | "solarized-dark";
 
 export type UpdateChannel = "stable" | "beta";
 
@@ -411,8 +419,54 @@ export interface AppSettings {
   anonymousAnalytics?: boolean;
   onboardingCompleted?: boolean;
   ai?: AiSettings;
+  cloudSync?: CloudSyncSettings;
+  workspaces?: WorkspaceProfile[];
   sftpBookmarks?: Record<string, string[]>;
   selectionToolbarEnabled?: boolean;
+}
+
+export interface WorkspaceProfile {
+  id: string;
+  name: string;
+  description: string;
+  hostIds: string[];
+  openSftp: boolean;
+  createdAt: number;
+}
+
+export interface CloudSyncSettings {
+  enabled: boolean;
+  provider: string;
+  endpointUrl: string;
+  username: string;
+  hasPassword?: boolean;
+  hasPassphrase?: boolean;
+  remoteFileName: string;
+  syncSecrets: boolean;
+  syncSettings: boolean;
+  lastSyncAt?: number | null;
+  lastSyncDirection?: string | null;
+  lastRevision?: number;
+}
+
+export interface CloudSyncResult {
+  action: "test" | "push" | "pull" | string;
+  ok: boolean;
+  revision: number;
+  hostsCount: number;
+  snippetsCount: number;
+  knownHostsCount: number;
+  remoteUrl: string;
+  timestampSec: number;
+  message: string;
+}
+
+export interface CrontabJob {
+  id: string;
+  schedule: string;
+  command: string;
+  comment: string;
+  enabled: boolean;
 }
 
 export type AiProviderId =

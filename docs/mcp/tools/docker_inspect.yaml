@@ -1,0 +1,36 @@
+name: docker_inspect
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 查看服务器 Docker 容器列表与资源占用
+  en: Inspect Docker containers and resource usage
+agent:
+  description: >
+    List all Docker containers (running and stopped) along with image, state, port bindings, CPU%, and memory usage on an active SSH session in one structured read-only call.
+    Prefer this over running raw docker ps/stats shell commands when triaging containerized workloads.
+    Pass session_id (or host_name to auto-connect).
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    host_name: Optional saved host name or ID to auto-connect if session_id is omitted.
+  required: []
+  param_types:
+    session_id: string
+    host_name: string
+  examples:
+    - session_id: sess-01
+    - host_name: prod-web-01
+human:
+  summary:
+    zh: 只读获取服务器上全部 Docker 容器的状态、端口映射及 CPU/内存实时占用
+    en: Read-only listing of Docker containers, states, port bindings, and live CPU/memory stats
+  approval:
+    zh: "AI（{client}）请求只读查看 {host} 上的 Docker 容器状态"
+    en: "AI ({client}) requested read-only Docker container status on {host}"
+  docs_md: mcp/zh/tools/docker_inspect.md
+errors:
+  SESSION_NOT_FOUND: "No active session found. Pass host_name from list_hosts, or call ssh_connect first."
+  HOST_NOT_FOUND: "Saved host not found. Call list_hosts to inspect available host names."

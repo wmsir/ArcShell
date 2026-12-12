@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowLeftRight, Cable, Code2, Cpu, ExternalLink, Info, Keyboard, KeyRound, Layers, Lock, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
+import { Archive, ArrowLeftRight, Cable, Cloud, Code2, Cpu, ExternalLink, FolderKanban, Info, Keyboard, KeyRound, Layers, Lock, Maximize2, Play, Search, Server, Sparkles, Terminal, X, Zap } from "lucide-react";
 import { extractTemplateVariables } from "../lib/format";
 import { isOhosRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
@@ -29,6 +29,9 @@ export const CommandPalette: React.FC = () => {
     toggleAi,
     setBatchModalOpen,
     probeAllHosts,
+    toggleZenMode,
+    launchWorkspace,
+    settings,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
@@ -69,6 +72,32 @@ export const CommandPalette: React.FC = () => {
       icon: <Layers className="w-4 h-4 text-[var(--accent)]" />,
       run: () => setBatchModalOpen(true),
     });
+    list.push({
+      id: "act-cloud-sync",
+      kind: "Sync",
+      title: "端到端加密云同步设置 (WebDAV E2EE)",
+      subtitle: "跨 Windows / macOS / Linux / 鸿蒙全端安全同步加密主机库与片段",
+      icon: <Cloud className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => openSettingsTab("sync"),
+    });
+    list.push({
+      id: "act-zen-mode",
+      kind: "View",
+      title: "切换全屏专注模式 (Alt+Z)",
+      subtitle: "一键隐藏侧边栏与辅助工具栏，让终端独占全部视野",
+      icon: <Maximize2 className="w-4 h-4 text-[var(--sig-violet)]" />,
+      run: () => toggleZenMode(),
+    });
+    for (const ws of settings.workspaces ?? []) {
+      list.push({
+        id: `ws-${ws.id}`,
+        kind: "Workspace",
+        title: `启动工作区：${ws.name}`,
+        subtitle: `一键打开 ${ws.hostIds.length} 台主机${ws.openSftp ? " + SFTP 工作区" : ""}`,
+        icon: <FolderKanban className="w-4 h-4 text-[var(--sig-violet)]" />,
+        run: () => void launchWorkspace(ws.id),
+      });
+    }
     list.push({
       id: "act-probe-hosts",
       kind: "Network",

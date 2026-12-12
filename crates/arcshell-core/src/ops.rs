@@ -1,6 +1,7 @@
-use crate::models::{DockerContainerInfo, RemoteSearchMatch, SystemdServiceInfo};
+use crate::models::{CrontabJob, DockerContainerInfo, RemoteSearchMatch, SystemdServiceInfo};
 use crate::ssh::SshManager;
 use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use std::collections::HashMap;
 
 fn quote_posix(s: &str) -> String {
@@ -306,6 +307,189 @@ pub async fn search_remote_files(
     Ok(parse_remote_search_output(&res.stdout, search_content))
 }
 
+const CRON_DISABLED_PREFIX: &str = "# ARCSHELL_DISABLED: ";
+const CRON_MACROS: &[&str] = &[
+    "@reboot",
+    "@yearly",
+    "@annually",
+    "@monthly",
+    "@weekly",
+    "@daily",
+    "@midnight",
+    "@hourly",
+];
+
+fn split_cron_schedule_and_cmd(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    if trimmed.starts_with('@') {
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let sched = parts.next()?.trim();
+        let cmd = parts.next()?.trim();
+        if CRON_MACROS.iter().any(|m| m.eq_ignore_ascii_case(sched)) && !cmd.is_empty() {
+            return Some((sched.to_string(), cmd.to_string()));
+        }
+        return None;
+    }
+    let mut fields = Vec::with_capacity(5);
+    let mut rest = trimmed;
+    for _ in 0..5 {
+        rest = rest.trim_start();
+        let idx = rest.find(char::is_whitespace)?;
+        let token = &rest[..idx];
+        if token.contains('=') {
+            return None;
+        }
+        fields.push(token);
+        rest = &rest[idx..];
+    }
+    let cmd = rest.trim();
+    if cmd.is_empty() {
+        return None;
+    }
+    Some((fields.join(" "), cmd.to_string()))
+}
+
+pub fn parse_crontab_output(raw: &str) -> Vec<CrontabJob> {
+    let mut jobs = Vec::new();
+    let mut pending_comment = String::new();
+    for (idx, raw_line) in raw.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            pending_comment.clear();
+            continue;
+        }
+        if let Some(disabled_body) = trimmed.strip_prefix(CRON_DISABLED_PREFIX) {
+            if let Some((schedule, command)) = split_cron_schedule_and_cmd(disabled_body) {
+                jobs.push(CrontabJob {
+                    id: format!("cron-{idx}"),
+                    schedule,
+                    command,
+                    comment: std::mem::take(&mut pending_comment),
+                    enabled: false,
+                });
+                continue;
+            }
+        }
+        if let Some(comment_text) = trimmed.strip_prefix('#') {
+            pending_comment = comment_text.trim().to_string();
+            continue;
+        }
+        if let Some((schedule, command)) = split_cron_schedule_and_cmd(trimmed) {
+            jobs.push(CrontabJob {
+                id: format!("cron-{idx}"),
+                schedule,
+                command,
+                comment: std::mem::take(&mut pending_comment),
+                enabled: true,
+            });
+        } else {
+            pending_comment.clear();
+        }
+    }
+    jobs
+}
+
+pub fn validate_crontab_job(job: &CrontabJob) -> Result<()> {
+    let sched = job.schedule.trim();
+    let cmd = job.command.trim();
+    if sched.is_empty() || cmd.is_empty() {
+        return Err(anyhow!("crontab schedule and command cannot be empty"));
+    }
+    if sched.contains('\n') || sched.contains('\r') || cmd.contains('\n') || cmd.contains('\r') {
+        return Err(anyhow!("crontab fields cannot contain newline characters"));
+    }
+    if sched.starts_with('@') {
+        if !CRON_MACROS.iter().any(|m| m.eq_ignore_ascii_case(sched)) {
+            return Err(anyhow!("unsupported cron macro '{sched}'"));
+        }
+        return Ok(());
+    }
+    let count = sched.split_whitespace().count();
+    if count != 5 {
+        return Err(anyhow!(
+            "cron schedule '{sched}' must have 5 fields (min hour dom mon dow) or a macro like @daily"
+        ));
+    }
+    Ok(())
+}
+
+pub fn render_crontab_file(existing_raw: &str, jobs: &[CrontabJob]) -> Result<String> {
+    let mut header_lines = Vec::new();
+    for line in existing_raw.lines() {
+        let t = line.trim();
+        // Preserve environment assignments like PATH=, SHELL=, MAILTO=
+        if !t.is_empty()
+            && !t.starts_with('#')
+            && split_cron_schedule_and_cmd(t).is_none()
+            && t.contains('=')
+        {
+            header_lines.push(t.to_string());
+        }
+    }
+    let mut out = String::new();
+    for h in header_lines {
+        out.push_str(&h);
+        out.push('\n');
+    }
+    if !out.is_empty() && !jobs.is_empty() {
+        out.push('\n');
+    }
+    for job in jobs {
+        validate_crontab_job(job)?;
+        let comment = job.comment.replace(['\r', '\n'], " ");
+        if !comment.trim().is_empty() {
+            out.push_str(&format!("# {}\n", comment.trim()));
+        }
+        let line = format!("{} {}", job.schedule.trim(), job.command.trim());
+        if job.enabled {
+            out.push_str(&line);
+            out.push('\n');
+        } else {
+            out.push_str(CRON_DISABLED_PREFIX);
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+pub async fn list_crontab_jobs(ssh: &SshManager, session_id: &str) -> Result<Vec<CrontabJob>> {
+    let res = ssh
+        .exec_command(session_id, "crontab -l 2>/dev/null || true")
+        .await?;
+    Ok(parse_crontab_output(&res.stdout))
+}
+
+pub async fn save_crontab_jobs(
+    ssh: &SshManager,
+    session_id: &str,
+    jobs: &[CrontabJob],
+) -> Result<Vec<CrontabJob>> {
+    let existing = ssh
+        .exec_command(session_id, "crontab -l 2>/dev/null || true")
+        .await
+        .map(|r| r.stdout)
+        .unwrap_or_default();
+    let rendered = render_crontab_file(&existing, jobs)?;
+    let b64 = B64.encode(rendered.as_bytes());
+    let cmd = format!(
+        "sh -c 'crontab -l > /tmp/.arcshell-crontab.bak 2>/dev/null || true; printf \"%s\" {b64} | base64 -d | crontab -'"
+    );
+    let res = ssh.exec_command(session_id, &cmd).await?;
+    if res.exit_code != 0 {
+        let msg = if res.stderr.trim().is_empty() {
+            res.stdout.trim()
+        } else {
+            res.stderr.trim()
+        };
+        return Err(anyhow!("failed installing crontab: {msg}"));
+    }
+    list_crontab_jobs(ssh, session_id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,5 +532,33 @@ mod tests {
         assert_eq!(m2.len(), 2);
         assert!(!m2[0].is_dir);
         assert!(m2[1].is_dir);
+    }
+
+    #[test]
+    fn parses_and_renders_crontab_with_env_and_disabled_jobs() {
+        let raw = "SHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin\n\n# Nightly backup\n0 3 * * * /opt/backup.sh\n# Paused task\n# ARCSHELL_DISABLED: */5 * * * * /opt/check.sh\n@reboot /opt/init.sh\n";
+        let jobs = parse_crontab_output(raw);
+        assert_eq!(jobs.len(), 3);
+        assert_eq!(jobs[0].schedule, "0 3 * * *");
+        assert_eq!(jobs[0].comment, "Nightly backup");
+        assert!(jobs[0].enabled);
+        assert!(!jobs[1].enabled);
+        assert_eq!(jobs[1].schedule, "*/5 * * * *");
+        assert_eq!(jobs[2].schedule, "@reboot");
+
+        let rendered = render_crontab_file(raw, &jobs).unwrap();
+        assert!(rendered.contains("SHELL=/bin/bash"));
+        assert!(rendered.contains("0 3 * * * /opt/backup.sh"));
+        assert!(rendered.contains("# ARCSHELL_DISABLED: */5 * * * * /opt/check.sh"));
+        assert!(rendered.contains("@reboot /opt/init.sh"));
+
+        let bad = CrontabJob {
+            id: "bad".into(),
+            schedule: "* * *".into(),
+            command: "echo hi".into(),
+            comment: String::new(),
+            enabled: true,
+        };
+        assert!(validate_crontab_job(&bad).is_err());
     }
 }

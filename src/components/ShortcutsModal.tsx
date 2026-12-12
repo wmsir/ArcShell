@@ -28,6 +28,7 @@ const GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
       { keys: "Alt + C", desc: "显示 / 隐藏命令行编排栏" },
       { keys: "Alt + Q", desc: "显示 / 隐藏快捷命令栏" },
       { keys: "Alt + L", desc: "锁定 / 解锁当前终端窗格输入" },
+      { keys: "Alt + Z", desc: "切换全屏专注模式 (Zen Mode)" },
     ],
   },
   {

@@ -348,3 +348,32 @@ Parameters:
 Errors:
 - `SESSION_NOT_FOUND`: No active session found. Pass host_name from list_hosts, or call ssh_connect first.
 - `HOST_NOT_FOUND`: Saved host not found. Call list_hosts to inspect available host names.
+
+### `docker_inspect` — Inspect Docker containers and resource usage (查看服务器 Docker 容器列表与资源占用)
+
+- Risk: `low` | `readOnlyHint=true` | `destructiveHint=false` | `idempotentHint=true` | `openWorldHint=true`
+
+List all Docker containers (running and stopped) along with image, state, port bindings, CPU%, and memory usage on an active SSH session in one structured read-only call. Prefer this over running raw docker ps/stats shell commands when triaging containerized workloads. Pass session_id (or host_name to auto-connect).
+
+Parameters:
+- `session_id` (`string`, optional): Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name` (`string`, optional): Optional saved host name or ID to auto-connect if session_id is omitted.
+
+Errors:
+- `SESSION_NOT_FOUND`: No active session found. Pass host_name from list_hosts, or call ssh_connect first.
+- `HOST_NOT_FOUND`: Saved host not found. Call list_hosts to inspect available host names.
+
+### `systemd_list` — List systemd services and failed units (查看服务器 Systemd 服务运行状态)
+
+- Risk: `low` | `readOnlyHint=true` | `destructiveHint=false` | `idempotentHint=true` | `openWorldHint=true`
+
+List systemd service units (name, load/active/sub state, description) on an active SSH session in structured JSON. Set failed_only=true to quickly filter only failed services during incident response. Prefer this read-only tool over raw systemctl shell commands. Pass session_id or host_name.
+
+Parameters:
+- `session_id` (`string`, optional): Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name` (`string`, optional): Optional saved host name or ID to auto-connect if session_id is omitted.
+- `failed_only` (`boolean`, optional): Optional boolean; if true, return only services whose activeState is failed.
+
+Errors:
+- `SESSION_NOT_FOUND`: No active session found. Pass host_name from list_hosts, or call ssh_connect first.
+- `HOST_NOT_FOUND`: Saved host not found. Call list_hosts to inspect available host names.

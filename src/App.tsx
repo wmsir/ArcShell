@@ -101,6 +101,8 @@ export const App: React.FC = () => {
     setAboutOpen,
     toggleAi,
     setBatchModalOpen,
+    toggleZenMode,
+    zenMode,
     cycleUiTheme,
     pushTransferEvent,
     markPaneClosed,
@@ -679,6 +681,13 @@ export const App: React.FC = () => {
         return;
       }
 
+      // Alt+Z -> Toggle Zen Focus Mode
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        toggleZenMode();
+        return;
+      }
+
       // Font Zoom (Ctrl+=/Ctrl+-/Ctrl+0)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const target = e.target as HTMLElement | null;
@@ -712,6 +721,7 @@ export const App: React.FC = () => {
     setShortcutsOpen,
     setBatchModalOpen,
     toggleAi,
+    toggleZenMode,
     togglePaneLock,
     updateSettings,
   ]);
@@ -871,20 +881,22 @@ export const App: React.FC = () => {
       />
 
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
-        <ActivityRail
-          compactLayout={compactLayout}
-          onSelectSidebar={(view: SidebarView) => {
-            if (sidebarView === view) {
-              setDrawerOpen((v) => !v);
-            } else {
-              setSidebarView(view);
-              setDrawerOpen(true);
-            }
-          }}
-        />
+        {!zenMode && (
+          <ActivityRail
+            compactLayout={compactLayout}
+            onSelectSidebar={(view: SidebarView) => {
+              if (sidebarView === view) {
+                setDrawerOpen((v) => !v);
+              } else {
+                setSidebarView(view);
+                setDrawerOpen(true);
+              }
+            }}
+          />
+        )}
 
         {/* Left Sidebar: pinned resizable on desktop, slide-over drawer on compact HarmonyOS tablet/phone */}
-        {!compactLayout ? (
+        {!zenMode && !compactLayout ? (
           <>
             <aside
               style={{ width: `${sidebarWidth}px` }}
@@ -907,7 +919,7 @@ export const App: React.FC = () => {
             />
           </>
         ) : (
-          drawerOpen && (
+          !zenMode && drawerOpen && (
             <>
               <div
                 onClick={() => setDrawerOpen(false)}
@@ -934,14 +946,14 @@ export const App: React.FC = () => {
         {/* Center Stage: Split Terminal / SFTP + Quick Command Bar + Compose Bar + Server Load Telemetry */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           <TerminalStage />
-          {!isSftpActive && <QuickCommandBar />}
-          {!isSftpActive && <ComposeBar />}
-          <TelemetryPanel />
+          {!zenMode && !isSftpActive && <QuickCommandBar />}
+          {!zenMode && !isSftpActive && <ComposeBar />}
+          {!zenMode && <TelemetryPanel />}
         </main>
 
         {/* Right Drawer: Snippets / AI Assistant */}
-        <SnippetsPanel />
-        <AiAssistantPanel />
+        {!zenMode && <SnippetsPanel />}
+        {!zenMode && <AiAssistantPanel />}
       </div>
 
       {virtualKeysOpen && activeTab && !isSftpActive && (

@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Archive,
   Check,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
   Copy,
   Cpu,
   Download,
@@ -52,7 +55,34 @@ import type {
   UiThemeId,
 } from "../types";
 
-type SettingsTabId = "general" | "highlight" | "security" | "backup" | "mcp";
+type SettingsTabId = "general" | "highlight" | "security" | "backup" | "sync" | "mcp";
+
+const CLOUD_SYNC_PRESETS = [
+  {
+    id: "jianguoyun",
+    label: "坚果云 WebDAV (国内推荐)",
+    endpointUrl: "https://dav.jianguoyun.com/dav/ArcShell",
+    hint: "请使用坚果云「安全选项 → 第三方应用管理」生成的应用密码",
+  },
+  {
+    id: "nextcloud",
+    label: "Nextcloud / ownCloud WebDAV",
+    endpointUrl: "https://your-nextcloud.example.com/remote.php/dav/files/USERNAME/ArcShell",
+    hint: "在 Nextcloud 个人安全设置创建专用应用密码",
+  },
+  {
+    id: "synology",
+    label: "群晖 NAS / Alist WebDAV",
+    endpointUrl: "https://nas.example.com:5006/ArcShell",
+    hint: "支持群晖 WebDAV Server、Alist 或任意标准 WebDAV 服务端",
+  },
+  {
+    id: "custom_http",
+    label: "自定义 WebDAV / HTTP(S) 端点",
+    endpointUrl: "",
+    hint: "支持 Basic Auth（填写用户名+密码）或 Bearer Token（留空用户名，密码填 Token）",
+  },
+];
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -80,6 +110,8 @@ export const SettingsModal: React.FC = () => {
     setAppLocked,
     setReplayModalOpen,
     refreshSettingsFromBackend,
+    refreshHostsFromBackend,
+    saveCloudSyncSecrets,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
@@ -113,6 +145,85 @@ export const SettingsModal: React.FC = () => {
   const [importPassphrase, setImportPassphrase] = useState("");
   const [importMerge, setImportMerge] = useState(true);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
+
+  const [syncProvider, setSyncProvider] = useState("jianguoyun");
+  const [syncEndpoint, setSyncEndpoint] = useState("");
+  const [syncUsername, setSyncUsername] = useState("");
+  const [syncPasswordInput, setSyncPasswordInput] = useState("");
+  const [syncPassphraseInput, setSyncPassphraseInput] = useState("");
+  const [syncRemoteFile, setSyncRemoteFile] = useState("arcshell-vault-e2ee.json");
+  const [syncSecrets, setSyncSecrets] = useState(true);
+  const [syncSettingsFlag, setSyncSettingsFlag] = useState(true);
+  const [syncBusy, setSyncBusy] = useState<"test" | "push" | "pull" | "save" | null>(null);
+  const [syncLastMsg, setSyncLastMsg] = useState("");
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const cs = settings.cloudSync;
+    setSyncProvider(cs?.provider || "jianguoyun");
+    setSyncEndpoint(cs?.endpointUrl || "");
+    setSyncUsername(cs?.username || "");
+    setSyncRemoteFile(cs?.remoteFileName || "arcshell-vault-e2ee.json");
+    setSyncSecrets(cs?.syncSecrets ?? true);
+    setSyncSettingsFlag(cs?.syncSettings ?? true);
+    setSyncPasswordInput("");
+    setSyncPassphraseInput("");
+  }, [settingsOpen, settings.cloudSync]);
+
+  const handlePersistCloudSync = async (silent = false) => {
+    await updateSettings({
+      cloudSync: {
+        enabled: Boolean(syncEndpoint.trim()),
+        provider: syncProvider,
+        endpointUrl: syncEndpoint.trim(),
+        username: syncUsername.trim(),
+        remoteFileName: syncRemoteFile.trim() || "arcshell-vault-e2ee.json",
+        syncSecrets,
+        syncSettings: syncSettingsFlag,
+        hasPassword: settings.cloudSync?.hasPassword,
+        hasPassphrase: settings.cloudSync?.hasPassphrase,
+        lastSyncAt: settings.cloudSync?.lastSyncAt,
+        lastSyncDirection: settings.cloudSync?.lastSyncDirection,
+        lastRevision: settings.cloudSync?.lastRevision,
+      },
+    });
+    if (syncPasswordInput.trim() || syncPassphraseInput.trim()) {
+      await saveCloudSyncSecrets(
+        syncPasswordInput.trim() ? syncPasswordInput.trim() : null,
+        syncPassphraseInput.trim() ? syncPassphraseInput.trim() : null
+      );
+      setSyncPasswordInput("");
+      setSyncPassphraseInput("");
+    }
+    if (!silent) {
+      toast.success("端到端云同步配置已保存（密码与同步口令均已加密入系统钥匙串密库）");
+    }
+  };
+
+  const handleCloudSyncAction = async (action: "test" | "push" | "pull", merge = true) => {
+    setSyncBusy(action);
+    try {
+      await handlePersistCloudSync(true);
+      const res =
+        action === "test"
+          ? await bridge.cloudSyncTest()
+          : action === "push"
+          ? await bridge.cloudSyncPush()
+          : await bridge.cloudSyncPull(merge);
+      setSyncLastMsg(res.message);
+      toast.success(res.message);
+      await refreshSettingsFromBackend();
+      if (action === "pull") {
+        await refreshHostsFromBackend();
+      }
+    } catch (err) {
+      const msg = String(err);
+      setSyncLastMsg(`失败：${msg}`);
+      toast.error(msg);
+    } finally {
+      setSyncBusy(null);
+    }
+  };
 
   const mcpCfg: McpSettings = settings.mcp ?? DEFAULT_WEB_MCP_SETTINGS;
 
@@ -311,6 +422,7 @@ export const SettingsModal: React.FC = () => {
               { id: "highlight", label: "交互与高亮" },
               { id: "security", label: "安全与密钥" },
               { id: "backup", label: "备份与迁移" },
+              { id: "sync", label: "云同步 (E2EE)" },
               { id: "mcp", label: "AI / MCP 接口" },
             ] as const
           ).map((t) => (
@@ -325,8 +437,12 @@ export const SettingsModal: React.FC = () => {
               }`}
             >
               {t.id === "backup" && <Archive className="w-3.5 h-3.5" />}
+              {t.id === "sync" && <Cloud className="w-3.5 h-3.5" />}
               {t.id === "mcp" && <Cpu className="w-3.5 h-3.5" />}
               <span>{t.label}</span>
+              {t.id === "sync" && settings.cloudSync?.enabled && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+              )}
               {t.id === "mcp" && mcpCfg.enabled && (
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--sig-emerald)]" />
               )}
@@ -2008,6 +2124,215 @@ export const SettingsModal: React.FC = () => {
                     )}
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "sync" && (
+            <div className="space-y-4">
+              <div className="p-3.5 rounded-[8px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    <Cloud className="w-4 h-4 text-[var(--accent)]" />
+                    <span>端到端零知识加密云同步 (WebDAV / 自托管)</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)] text-[10.5px] font-medium flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3" />
+                    Argon2id + AES-256-GCM (pwenc:v2)
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                  跨 Windows / macOS / Linux / HarmonyOS 全端安全同步主机库、加密凭据、命令片段与工作区配置。所有数据均在本地使用您的专属同步口令端到端加密后再上传，云端网盘永远无法看到任何明文 IP、密码或私钥。
+                </p>
+                {settings.cloudSync?.lastSyncAt && (
+                  <div className="text-[11px] font-mono-code text-[var(--text-muted)] pt-1 border-t border-[var(--border-hairline)]/60 flex items-center gap-3 flex-wrap">
+                    <span>
+                      上次同步：{formatDateShort(settings.cloudSync.lastSyncAt)}
+                    </span>
+                    <span>
+                      方向：{settings.cloudSync.lastSyncDirection === "push" ? "推送至云端" : "从云端拉取"}
+                    </span>
+                    <span>版本：Rev #{settings.cloudSync.lastRevision ?? 0}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3.5 rounded-[8px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      云存储预设 (WebDAV 提供商)
+                    </label>
+                    <select
+                      value={syncProvider}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setSyncProvider(id);
+                        const preset = CLOUD_SYNC_PRESETS.find((p) => p.id === id);
+                        if (preset && preset.endpointUrl && !syncEndpoint.trim()) {
+                          setSyncEndpoint(preset.endpointUrl);
+                        }
+                      }}
+                      className="w-full h-8 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                    >
+                      {CLOUD_SYNC_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      远端密库文件名
+                    </label>
+                    <input
+                      type="text"
+                      value={syncRemoteFile}
+                      onChange={(e) => setSyncRemoteFile(e.target.value)}
+                      placeholder="arcshell-vault-e2ee.json"
+                      className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    WebDAV 目录地址 / 完整端点 URL *
+                  </label>
+                  <input
+                    type="text"
+                    value={syncEndpoint}
+                    onChange={(e) => setSyncEndpoint(e.target.value)}
+                    placeholder="https://dav.jianguoyun.com/dav/ArcShell"
+                    className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] focus:border-[var(--accent)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
+                  />
+                  <p className="text-[10.5px] text-[var(--text-muted)] mt-1">
+                    {CLOUD_SYNC_PRESETS.find((p) => p.id === syncProvider)?.hint}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      WebDAV 账号（Bearer Token 模式请留空）
+                    </label>
+                    <input
+                      type="text"
+                      value={syncUsername}
+                      onChange={(e) => setSyncUsername(e.target.value)}
+                      placeholder="user@example.com"
+                      className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      WebDAV 应用密码 / Token{" "}
+                      {settings.cloudSync?.hasPassword ? "(已加密保存)" : ""}
+                    </label>
+                    <input
+                      type="password"
+                      value={syncPasswordInput}
+                      onChange={(e) => setSyncPasswordInput(e.target.value)}
+                      placeholder={
+                        settings.cloudSync?.hasPassword
+                          ? "已入密库（留空保持不变）"
+                          : "输入应用密码或 Bearer Token"
+                      }
+                      className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    端到端加密同步主口令 (E2EE Passphrase，至少 6 位，多端需保持一致){" "}
+                    {settings.cloudSync?.hasPassphrase ? "(已加密保存)" : ""}
+                  </label>
+                  <input
+                    type="password"
+                    value={syncPassphraseInput}
+                    onChange={(e) => setSyncPassphraseInput(e.target.value)}
+                    placeholder={
+                      settings.cloudSync?.hasPassphrase
+                        ? "已入钥匙串密库（留空保持不变）"
+                        : "用于本地 Argon2id + AES-256-GCM 加解密的专属口令"
+                    }
+                    className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] focus:border-[var(--sig-emerald)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center gap-5 flex-wrap text-[11.5px] text-[var(--text-secondary)]">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syncSecrets}
+                      onChange={(e) => setSyncSecrets(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>同步主机密码、私钥与 TOTP（经 E2EE 口令二次加密）</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syncSettingsFlag}
+                      onChange={(e) => setSyncSettingsFlag(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>同步界面偏好、工作区与书签</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-[var(--border-hairline)]">
+                  <button
+                    type="button"
+                    disabled={syncBusy !== null}
+                    onClick={async () => {
+                      setSyncBusy("save");
+                      try {
+                        await handlePersistCloudSync(false);
+                      } finally {
+                        setSyncBusy(null);
+                      }
+                    }}
+                    className="h-8 px-3 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[12px] text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                  >
+                    保存配置
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncBusy !== null}
+                    onClick={() => void handleCloudSyncAction("test")}
+                    className="h-8 px-3 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[12px] text-[var(--accent)] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncBusy === "test" ? "animate-spin" : ""}`} />
+                    <span>测试连接</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncBusy !== null}
+                    onClick={() => void handleCloudSyncAction("push")}
+                    className="h-8 px-3.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer hover:brightness-110 disabled:opacity-50"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    <span>{syncBusy === "push" ? "加密推送中..." : "加密推送至云端"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncBusy !== null}
+                    onClick={() => void handleCloudSyncAction("pull", true)}
+                    className="h-8 px-3.5 rounded-[5px] bg-[var(--sig-emerald)]/15 border border-[var(--sig-emerald)]/45 text-[var(--sig-emerald)] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer hover:brightness-110 disabled:opacity-50"
+                  >
+                    <CloudDownload className="w-3.5 h-3.5" />
+                    <span>{syncBusy === "pull" ? "解密拉取中..." : "从云端拉取并合并"}</span>
+                  </button>
+                </div>
+
+                {syncLastMsg && (
+                  <div className="px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11px] font-mono-code text-[var(--text-secondary)]">
+                    {syncLastMsg}
+                  </div>
+                )}
               </div>
             </div>
           )}

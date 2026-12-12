@@ -28,10 +28,12 @@ import type {
   BatchExecRequest,
   BatchExecSummary,
   BatchHostResult,
+  CloudSyncResult,
   ConfigBundleExportOptions,
   ConfigBundleImportResult,
   ConnectResult,
   CreateTunnelRequest,
+  CrontabJob,
   DockerContainerInfo,
   GenerateKeyRequest,
   HostInput,
@@ -2185,5 +2187,136 @@ export const bridge = {
     return demoMatches.filter(
       (m) => m.path.toLowerCase().includes(q) || m.preview.toLowerCase().includes(q) || true
     );
+  },
+
+  async listCrontabJobs(kind: "ssh" | "local" | "demo", sessionId: string): Promise<CrontabJob[]> {
+    if (kind === "ssh" && (isTauriRuntime() || isOhosRuntime())) {
+      return callBackend<CrontabJob[]>("list_crontab_jobs", { sessionId });
+    }
+    return [
+      {
+        id: "demo-cron-0",
+        schedule: "0 3 * * *",
+        command: "/opt/scripts/mysql-backup.sh >> /var/log/backup.log 2>&1",
+        comment: "每日凌晨 03:00 数据库全量备份",
+        enabled: true,
+      },
+      {
+        id: "demo-cron-1",
+        schedule: "*/5 * * * *",
+        command: "/usr/local/bin/health-check.sh",
+        comment: "每 5 分钟服务健康探活",
+        enabled: true,
+      },
+      {
+        id: "demo-cron-2",
+        schedule: "0 4 * * 0",
+        command: "docker image prune -af",
+        comment: "每周日清理悬空容器镜像（已暂停）",
+        enabled: false,
+      },
+    ];
+  },
+
+  async saveCrontabJobs(
+    kind: "ssh" | "local" | "demo",
+    sessionId: string,
+    jobs: CrontabJob[]
+  ): Promise<CrontabJob[]> {
+    if (kind === "ssh" && (isTauriRuntime() || isOhosRuntime())) {
+      return callBackend<CrontabJob[]>("save_crontab_jobs", { sessionId, jobs });
+    }
+    return jobs;
+  },
+
+  async setCloudSyncSecrets(
+    password?: string | null,
+    passphrase?: string | null
+  ): Promise<AppSettings> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<AppSettings>("set_cloud_sync_secrets", {
+        password: password ?? null,
+        passphrase: passphrase ?? null,
+      });
+    }
+    const cur = await bridge.getSettings();
+    const prev = cur.cloudSync ?? {
+      enabled: false,
+      provider: "webdav",
+      endpointUrl: "",
+      username: "",
+      remoteFileName: "arcshell-vault-e2ee.json",
+      syncSecrets: true,
+      syncSettings: true,
+    };
+    const next: AppSettings = {
+      ...cur,
+      cloudSync: {
+        ...prev,
+        hasPassword:
+          password !== undefined && password !== null
+            ? password !== "__CLEAR__" && password.trim().length > 0
+            : prev.hasPassword,
+        hasPassphrase:
+          passphrase !== undefined && passphrase !== null
+            ? passphrase !== "__CLEAR__" && passphrase.trim().length > 0
+            : prev.hasPassphrase,
+      },
+    };
+    return bridge.saveSettings(next);
+  },
+
+  async cloudSyncTest(): Promise<CloudSyncResult> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<CloudSyncResult>("cloud_sync_test");
+    }
+    return {
+      action: "test",
+      ok: true,
+      revision: 1,
+      hostsCount: (await bridge.listHosts()).length,
+      snippetsCount: (await bridge.listSnippets()).length,
+      knownHostsCount: (await bridge.listKnownHosts()).length,
+      remoteUrl: "https://dav.example.com/ArcShell/arcshell-vault-e2ee.json",
+      timestampSec: Math.floor(Date.now() / 1000),
+      message: "【Demo 模式】桌面/鸿蒙端将通过 Rust 代理直连 WebDAV 并端到端加密同步",
+    };
+  },
+
+  async cloudSyncPush(): Promise<CloudSyncResult> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<CloudSyncResult>("cloud_sync_push");
+    }
+    const hosts = await bridge.listHosts();
+    const snippets = await bridge.listSnippets();
+    return {
+      action: "push",
+      ok: true,
+      revision: 1,
+      hostsCount: hosts.length,
+      snippetsCount: snippets.length,
+      knownHostsCount: 0,
+      remoteUrl: "https://dav.example.com/ArcShell/arcshell-vault-e2ee.json",
+      timestampSec: Math.floor(Date.now() / 1000),
+      message: `【Demo 模拟推送】已端到端加密打包 ${hosts.length} 主机 / ${snippets.length} 片段`,
+    };
+  },
+
+  async cloudSyncPull(merge = true): Promise<CloudSyncResult> {
+    if (isTauriRuntime() || isOhosRuntime()) {
+      return callBackend<CloudSyncResult>("cloud_sync_pull", { merge });
+    }
+    const hosts = await bridge.listHosts();
+    return {
+      action: "pull",
+      ok: true,
+      revision: 1,
+      hostsCount: hosts.length,
+      snippetsCount: 0,
+      knownHostsCount: 0,
+      remoteUrl: "https://dav.example.com/ArcShell/arcshell-vault-e2ee.json",
+      timestampSec: Math.floor(Date.now() / 1000),
+      message: `【Demo 模拟拉取】已解密${merge ? "合并" : "恢复"}云端密库`,
+    };
   },
 };

@@ -1,0 +1,39 @@
+name: systemd_list
+risk: low
+annotations:
+  readOnlyHint: true
+  destructiveHint: false
+  idempotentHint: true
+  openWorldHint: true
+title:
+  zh: 查看服务器 Systemd 服务运行状态
+  en: List systemd services and failed units
+agent:
+  description: >
+    List systemd service units (name, load/active/sub state, description) on an active SSH session in structured JSON.
+    Set failed_only=true to quickly filter only failed services during incident response.
+    Prefer this read-only tool over raw systemctl shell commands. Pass session_id or host_name.
+  params:
+    session_id: Active SSH session ID returned by ssh_connect or list_sessions.
+    host_name: Optional saved host name or ID to auto-connect if session_id is omitted.
+    failed_only: Optional boolean; if true, return only services whose activeState is failed.
+  required: []
+  param_types:
+    session_id: string
+    host_name: string
+    failed_only: boolean
+  examples:
+    - host_name: prod-web-01
+      failed_only: true
+    - session_id: sess-01
+human:
+  summary:
+    zh: 只读列出服务器 Systemd 服务运行状态（支持仅筛选 failed 异常服务）
+    en: Read-only listing of systemd service units with optional failed-only filter
+  approval:
+    zh: "AI（{client}）请求只读查看 {host} 上的 Systemd 服务状态"
+    en: "AI ({client}) requested read-only systemd service status on {host}"
+  docs_md: mcp/zh/tools/systemd_list.md
+errors:
+  SESSION_NOT_FOUND: "No active session found. Pass host_name from list_hosts, or call ssh_connect first."
+  HOST_NOT_FOUND: "Saved host not found. Call list_hosts to inspect available host names."

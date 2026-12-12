@@ -662,6 +662,60 @@
         "idempotentHint": true,
         "openWorldHint": true
       }
+    },
+    {
+      "name": "docker_inspect",
+      "title": "查看服务器 Docker 容器列表与资源占用",
+      "description": "List all Docker containers (running and stopped) along with image, state, port bindings, CPU%, and memory usage on an active SSH session in one structured read-only call. Prefer this over running raw docker ps/stats shell commands when triaging containerized workloads. Pass session_id (or host_name to auto-connect).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Active SSH session ID returned by ssh_connect or list_sessions."
+          },
+          "host_name": {
+            "type": "string",
+            "description": "Optional saved host name or ID to auto-connect if session_id is omitted."
+          }
+        }
+      },
+      "annotations": {
+        "title": "查看服务器 Docker 容器列表与资源占用",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "systemd_list",
+      "title": "查看服务器 Systemd 服务运行状态",
+      "description": "List systemd service units (name, load/active/sub state, description) on an active SSH session in structured JSON. Set failed_only=true to quickly filter only failed services during incident response. Prefer this read-only tool over raw systemctl shell commands. Pass session_id or host_name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Active SSH session ID returned by ssh_connect or list_sessions."
+          },
+          "host_name": {
+            "type": "string",
+            "description": "Optional saved host name or ID to auto-connect if session_id is omitted."
+          },
+          "failed_only": {
+            "type": "boolean",
+            "description": "Optional boolean; if true, return only services whose activeState is failed."
+          }
+        }
+      },
+      "annotations": {
+        "title": "查看服务器 Systemd 服务运行状态",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
     }
   ]
 }

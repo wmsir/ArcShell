@@ -1,5 +1,5 @@
 import React from "react";
-import { Cpu, Highlighter, Keyboard, Lock, ShieldCheck, Smartphone, Terminal, Unlock, Wifi, Zap } from "lucide-react";
+import { Cloud, Cpu, Highlighter, Keyboard, Lock, Maximize2, Minimize2, ShieldCheck, Smartphone, Terminal, Unlock, Wifi, Zap } from "lucide-react";
 import { getOhosPlatformInfo, isOhosRuntime } from "../lib/bridge";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
@@ -28,6 +28,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     togglePaneLock,
     mcpStatus,
     openSettingsTab,
+    zenMode,
+    toggleZenMode,
   } = useAppStore();
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeSession = standalone
@@ -158,8 +160,36 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                 <span className="hidden md:inline">{activePaneLocked ? "已锁定" : "未锁"}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={toggleZenMode}
+              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                zenMode
+                  ? "text-[var(--sig-violet)] bg-[var(--sig-violet)]/15 font-semibold"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+              title="切换全屏专注模式 (Alt+Z)"
+            >
+              {zenMode ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+              <span className="hidden md:inline">{zenMode ? "退出专注" : "专注"}</span>
+            </button>
           </>
         )}
+
+        <button
+          type="button"
+          onClick={() => openSettingsTab("sync")}
+          className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+            settings.cloudSync?.enabled
+              ? "text-[var(--accent)] bg-[var(--accent-soft)]"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          }`}
+          title="打开端到端加密云同步 (WebDAV E2EE)"
+        >
+          <Cloud className="w-3 h-3" />
+          <span className="hidden lg:inline">云同步</span>
+        </button>
 
         <button
           type="button"

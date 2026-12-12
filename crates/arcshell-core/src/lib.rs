@@ -16,6 +16,7 @@ pub mod serial;
 pub mod sftp;
 pub mod ssh;
 pub mod storage;
+pub mod sync;
 pub mod telemetry;
 pub mod telnet;
 pub mod trigger;
@@ -24,9 +25,10 @@ pub mod zmodem;
 
 use crate::batch::BatchProgressCallback;
 use crate::models::{
-    AiChatRequest, AiChatResponse, BatchExecRequest, BatchExecSummary, ConnectResult,
-    DockerContainerInfo, GenerateKeyRequest, HostConfig, HostProbeResult, HostProtocol,
-    RemoteSearchMatch, ServerMetrics, SshKeyInfo, SystemdServiceInfo,
+    AiChatRequest, AiChatResponse, BatchExecRequest, BatchExecSummary, CloudSyncResult,
+    ConnectResult, CrontabJob, DockerContainerInfo, GenerateKeyRequest, HostConfig,
+    HostProbeResult, HostProtocol, RemoteSearchMatch, ServerMetrics, SshKeyInfo,
+    SystemdServiceInfo,
 };
 use crate::recorder::SessionRecorderManager;
 use crate::serial::SerialManager;
@@ -358,6 +360,30 @@ impl ArcShellCore {
     ) -> Result<Vec<RemoteSearchMatch>> {
         ops::search_remote_files(&self.ssh, session_id, base_dir, query, search_content, max_results)
             .await
+    }
+
+    pub async fn list_crontab_jobs(&self, session_id: &str) -> Result<Vec<CrontabJob>> {
+        ops::list_crontab_jobs(&self.ssh, session_id).await
+    }
+
+    pub async fn save_crontab_jobs(
+        &self,
+        session_id: &str,
+        jobs: &[CrontabJob],
+    ) -> Result<Vec<CrontabJob>> {
+        ops::save_crontab_jobs(&self.ssh, session_id, jobs).await
+    }
+
+    pub async fn cloud_sync_test(&self) -> Result<CloudSyncResult> {
+        sync::cloud_sync_test(self.storage.clone()).await
+    }
+
+    pub async fn cloud_sync_push(&self) -> Result<CloudSyncResult> {
+        sync::cloud_sync_push(self.storage.clone()).await
+    }
+
+    pub async fn cloud_sync_pull(&self, merge: bool) -> Result<CloudSyncResult> {
+        sync::cloud_sync_pull(self.storage.clone(), merge).await
     }
 
     pub async fn disconnect_session(&self, session_id: &str) -> Result<()> {
