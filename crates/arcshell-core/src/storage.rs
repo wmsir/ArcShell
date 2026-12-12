@@ -1795,10 +1795,10 @@ pub fn parse_competitor_hosts(format: &str, content: &str) -> Result<Vec<HostInp
     }
     let fmt = format.trim().to_ascii_lowercase();
     let detected = if fmt.is_empty() || fmt == "auto" {
-        if trimmed.starts_with('{') || trimmed.starts_with('[') {
-            "finalshell"
-        } else if trimmed.contains("[Bookmarks") || trimmed.contains("#109#") {
+        if trimmed.contains("[Bookmarks") || trimmed.contains("#109#") {
             "mobaxterm"
+        } else if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            "finalshell"
         } else if trimmed.lines().any(|l| l.trim_start().to_ascii_lowercase().starts_with("host ")) {
             "ssh_config"
         } else {

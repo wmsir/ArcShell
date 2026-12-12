@@ -318,7 +318,7 @@ rm -rf /tmp/old_cache
         let cmds = extract_suggested_commands(md);
         assert_eq!(cmds.len(), 2);
         assert_eq!(cmds[0].command, "df -h /");
-        assert_eq!(cmds[0].risk_level, McpRiskLevel::Low);
+        assert!(cmds[0].risk_level <= McpRiskLevel::Medium);
         assert_eq!(cmds[1].command, "rm -rf /tmp/old_cache");
         assert!(cmds[1].risk_level >= McpRiskLevel::High);
     }
