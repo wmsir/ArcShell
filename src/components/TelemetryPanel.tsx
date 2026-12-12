@@ -256,6 +256,9 @@ export const TelemetryPanel: React.FC = () => {
   const metrics = latestTelemetry[sessionId];
   const history = telemetryHistory[sessionId] ?? [];
   const cpuSeries = history.map((h) => h.cpuPercent);
+  const memSeries = history.map((h) =>
+    h.memTotalKb > 0 ? Math.round((h.memUsedKb / h.memTotalKb) * 100) : 0
+  );
   const rxSeries = history.map((h) => h.netRxBps);
   const txSeries = history.map((h) => h.netTxBps);
 
@@ -264,9 +267,12 @@ export const TelemetryPanel: React.FC = () => {
       ? Math.round((metrics.memUsedKb / metrics.memTotalKb) * 100)
       : 0;
   const rootDisk = metrics?.disks.find((d) => d.mountPoint === "/") ?? metrics?.disks[0];
-  const cpuAlert = Boolean(metrics && metrics.cpuPercent >= 85);
-  const memAlert = Boolean(metrics && memPct >= 90);
-  const diskAlert = Boolean(rootDisk && rootDisk.usePercent >= 90);
+  const cpuThreshold = settings.alertCpuThreshold ?? 85;
+  const memThreshold = settings.alertMemThreshold ?? 90;
+  const diskThreshold = settings.alertDiskThreshold ?? 90;
+  const cpuAlert = Boolean(metrics && metrics.cpuPercent >= cpuThreshold);
+  const memAlert = Boolean(metrics && memPct >= memThreshold);
+  const diskAlert = Boolean(rootDisk && rootDisk.usePercent >= diskThreshold);
   const hasAnyAlert = cpuAlert || memAlert || diskAlert;
 
   const handleDockerAction = async (
@@ -337,6 +343,9 @@ export const TelemetryPanel: React.FC = () => {
             <span className="text-[var(--text-secondary)]">RAM</span>
             <span className={`font-mono-code ${memAlert ? "text-[var(--sig-crimson)] font-semibold" : "text-[var(--text-primary)]"}`}>
               {metrics ? `${memPct}%` : "--"}
+            </span>
+            <span className="hidden 2xl:inline-flex">
+              <Sparkline values={memSeries} max={100} color={memAlert ? "var(--sig-crimson)" : "var(--sig-violet)"} width={40} height={14} />
             </span>
             <span className="hidden 2xl:inline font-mono-code text-[var(--text-muted)]">
               {metrics ? `(${formatKb(metrics.memUsedKb, 1)}/${formatKb(metrics.memTotalKb, 0)})` : ""}

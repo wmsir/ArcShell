@@ -962,6 +962,26 @@ pub struct AppSettings {
     pub sftp_bookmarks: BTreeMap<String, Vec<String>>,
     #[serde(default = "default_true")]
     pub selection_toolbar_enabled: bool,
+    #[serde(default = "default_alert_cpu")]
+    pub alert_cpu_threshold: u8,
+    #[serde(default = "default_alert_mem")]
+    pub alert_mem_threshold: u8,
+    #[serde(default = "default_alert_disk")]
+    pub alert_disk_threshold: u8,
+    #[serde(default = "default_true")]
+    pub bell_notification_enabled: bool,
+}
+
+fn default_alert_cpu() -> u8 {
+    85
+}
+
+fn default_alert_mem() -> u8 {
+    90
+}
+
+fn default_alert_disk() -> u8 {
+    90
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1423,6 +1443,10 @@ impl Default for AppSettings {
             workspaces: Vec::new(),
             sftp_bookmarks: BTreeMap::new(),
             selection_toolbar_enabled: true,
+            alert_cpu_threshold: default_alert_cpu(),
+            alert_mem_threshold: default_alert_mem(),
+            alert_disk_threshold: default_alert_disk(),
+            bell_notification_enabled: true,
         }
     }
 }
@@ -1663,5 +1687,9 @@ mod tests {
         assert!(parsed.highlight_enabled);
         assert_eq!(parsed.highlight_rules.len(), 5);
         assert!(!parsed.auto_reconnect);
+        assert_eq!(parsed.alert_cpu_threshold, 85);
+        assert_eq!(parsed.alert_mem_threshold, 90);
+        assert_eq!(parsed.alert_disk_threshold, 90);
+        assert!(parsed.bell_notification_enabled);
     }
 }

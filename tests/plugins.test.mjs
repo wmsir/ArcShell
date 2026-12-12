@@ -119,7 +119,7 @@ test("workbuddy plugin: configs, recommended permissions & one-click installer/u
   const perms = JSON.parse(
     readFileSync(path.join(ROOT, "plugins/workbuddy/permissions.recommended.json"), "utf-8")
   );
-  assert.equal(perms.permissions.allow.length + perms.permissions.ask.length, 19);
+  assert.equal(perms.permissions.allow.length + perms.permissions.ask.length, 20);
   assert.equal(perms.permissions.allow.includes("mcp__arcshell__list_hosts"), true);
   assert.equal(perms.permissions.allow.includes("mcp__arcshell__server_telemetry"), true);
   assert.equal(perms.permissions.ask.includes("mcp__arcshell__ssh_exec"), true);
@@ -196,7 +196,7 @@ test("claude-code, mcpb, and generic packages follow spec with zero hardcoded se
   assert.equal(mcpb.version, ROOT_VERSION);
   assert.equal(mcpb.server.type, "binary");
   assert.equal(mcpb.server.mcp_config.platform_overrides.win32.command.endsWith(".exe"), true);
-  assert.equal(mcpb.tools.length, 19);
+  assert.equal(mcpb.tools.length, 20);
   assert.equal(mcpb.prompts.length, 4);
 
   for (const name of ["cursor", "trae", "lingma", "workbuddy", "codebuddy", "cline"]) {

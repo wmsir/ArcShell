@@ -9,6 +9,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.8.0] - 2026-12-12
+
+### Added
+- **跨系统真实服务器监控采集（Linux + macOS Darwin + FreeBSD + BusyBox）与自定义告警阈值**：
+  - 升级 `crates/arcshell-core/src/telemetry.rs`：补齐 **macOS（`kern.boottime` / `top` / `vm_stat` / `vm.swapusage` / `netstat -ibn`）** 与 **FreeBSD（`kern.cp_time` / `hw.physmem` / `vm.stats.vm` / `netstat -ibn`）** 真实 CPU、内存、Swap、网络吞吐、Uptime 与 TCP 连接采集，并兼容 Alpine/BusyBox `ps` 回退。
+  - 「设置 → 外观与终端」新增 **CPU / 内存 / 磁盘自定义告警阈值** 与 **后台响铃提醒开关**；监控条新增 **RAM 实时迷你趋势曲线（Sparkline）**。
+- **OpenSSH 用户证书（`-cert.pub`）CA 认证支持**：
+  - 在 `crates/arcshell-core/src/ssh.rs` 支持自动识别私钥同级 `<key>-cert.pub`（及 `.pem`/`.key` 对应的 `<stem>-cert.pub`）OpenSSH 短期 CA 证书（兼容 HashiCorp Vault SSH CA / Teleport / step-ca），优先调用 `authenticate_openssh_cert` 并在被拒时无缝回退至标准公钥认证。
+- **终端高级正则查找计数 & 后台标签响铃提醒（BEL `\x07`）**：
+  - 终端内联查找栏（`Ctrl+F`）新增 **区分大小写 (`Aa`)**、**全词匹配 (`\b`)**、**正则表达式 (`.*`)** 切换按钮、高亮装饰与实时匹配计数（如 `3/18`）。
+  - 订阅 `term.onBell`：当后台标签页耗时构建/备份任务触发响铃时，标签栏自动跳动铃铛图标并弹出节流提醒（切回该标签自动清除）。
+- **SFTP 文件完整性校验（SHA-256 / MD5）与一键实时日志追踪（`tail -f`）**：
+  - SFTP 远端右键菜单新增「**校验和 (SHA-256 / MD5)**」弹窗（兼容 Linux / macOS / BSD，支持一键复制与粘贴预期哈希实时比对）及「**实时追踪日志 (`tail -n 100 -f`)**」直跳终端追踪。
+- **主机侧边栏标签筛选芯片 & 多选批量操作栏**：
+  - 自动聚合所有主机 `#标签` 统计芯片，点击即过滤并支持一键对筛选标签下全部 SSH 主机发起批量执行；新增多选模式（勾选多台主机一键批量执行命令、批量 TCP 测速或批量导出 `~/.ssh/config`）。
+- **20 工具安全 MCP 升级 + 全工作台中英双语国际化（`zh-CN / en-US`）**：
+  - 新增只读 MCP 工具 **`crontab_list`**（20 工具单一数据源，自动同步 88 份文档与插件产物）。
+  - 扩展 `src/lib/i18nMessages.ts`（60+ 双语词条，100% 键 parity 单元测试保障），全面接入 `ActivityRail`、`StatusBar`、`TitleBar`、`SettingsModal` 与 `TerminalStage`。
+
+---
+
 ## [0.7.0] - 2026-12-12
 
 ### Added

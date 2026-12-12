@@ -251,6 +251,14 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
     y: number;
     entry: SftpEntry | null;
   } | null>(null);
+  const [checksumModal, setChecksumModal] = useState<{
+    entry: SftpEntry;
+    loading: boolean;
+    sha256: string;
+    md5: string;
+    expected: string;
+    error?: string;
+  } | null>(null);
 
   const remotePathRef = useRef(remotePath);
   remotePathRef.current = remotePath;
@@ -660,6 +668,80 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
       openTerminalForSession(sessionId);
     }
     toast.success(`终端已切换至 ${dirPath}`);
+  };
+
+  const handleTailRemoteFile = async (filePath: string) => {
+    if (!sessionId) return;
+    const cmd = `tail -n 100 -f ${quotePosix(filePath)}\r`;
+    const panes = Object.values(useAppStore.getState().tabs)
+      .filter((t) => t.viewMode !== "sftp")
+      .flatMap((t) => (t.primarySessionId === sessionId ? [t.activePaneId] : []));
+    if (panes.length === 0) {
+      openTerminalForSession(sessionId);
+      setTimeout(() => {
+        const latestTab = useAppStore
+          .getState()
+          .tabs.find((t) => t.viewMode !== "sftp" && t.primarySessionId === sessionId);
+        if (latestTab) {
+          void bridge.writeShellPane(sessionKind, latestTab.activePaneId, cmd);
+        }
+      }, 350);
+    } else {
+      await bridge.writeShellPane(sessionKind, panes[0], cmd);
+      openTerminalForSession(sessionId);
+    }
+    toast.success(`已在终端启动实时追踪：tail -f ${filePath}`);
+  };
+
+  const handleComputeRemoteChecksum = async (entry: SftpEntry) => {
+    if (!sessionId || entry.isDir) return;
+    setChecksumModal({
+      entry,
+      loading: true,
+      sha256: "",
+      md5: "",
+      expected: "",
+    });
+    if (sessionKind === "demo") {
+      setChecksumModal({
+        entry,
+        loading: false,
+        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        md5: "d41d8cd98f00b204e9800998ecf8427e",
+        expected: "",
+      });
+      return;
+    }
+    try {
+      const q = quotePosix(entry.path);
+      const cmd = `sh -c 'S=$(sha256sum ${q} 2>/dev/null || shasum -a 256 ${q} 2>/dev/null); M=$(md5sum ${q} 2>/dev/null || md5 -q ${q} 2>/dev/null); echo "SHA256:$S"; echo "MD5:$M"'`;
+      const res = await bridge.execRemoteCommand(sessionId, cmd);
+      let sha256 = "";
+      let md5 = "";
+      for (const line of (res.stdout || "").split(/\r?\n/)) {
+        if (line.startsWith("SHA256:")) {
+          sha256 = line.slice(7).trim().split(/\s+/)[0] || "";
+        } else if (line.startsWith("MD5:")) {
+          md5 = line.slice(4).trim().split(/\s+/)[0] || "";
+        }
+      }
+      setChecksumModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              loading: false,
+              sha256,
+              md5,
+              error: !sha256 && !md5 ? res.stderr || "远端主机未安装 sha256sum / md5sum" : undefined,
+            }
+          : null
+      );
+      pushSftpLog({ op: "HASH", detail: `${entry.name} (${sha256.slice(0, 12) || md5.slice(0, 12)})`, ok: Boolean(sha256 || md5) });
+    } catch (err) {
+      setChecksumModal((prev) =>
+        prev ? { ...prev, loading: false, error: String(err) } : null
+      );
+    }
   };
 
   const handleRunRemoteExec = async (cmd: string, label: string) => {
@@ -2610,6 +2692,26 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                 <Terminal className="w-3.5 h-3.5" />
                 <span>在终端中进入此目录</span>
               </button>
+              {!remoteCtxMenu.entry.isDir && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleTailRemoteFile(remoteCtxMenu.entry!.path)}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--sig-emerald)] cursor-pointer text-left"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>实时追踪日志 (tail -f)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleComputeRemoteChecksum(remoteCtxMenu.entry!)}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer text-left"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>校验和 (SHA-256 / MD5)</span>
+                  </button>
+                </>
+              )}
               {remoteCtxMenu.entry.isDir && (
                 <button
                   type="button"
@@ -2710,6 +2812,130 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
           )}
         </div>
       )}
+
+      {/* Remote File Integrity Checksum Modal (SHA-256 / MD5 + Verification) */}
+      {checksumModal && (() => {
+        const expClean = checksumModal.expected.trim().toLowerCase();
+        const shaMatch = Boolean(expClean && checksumModal.sha256 && expClean === checksumModal.sha256.toLowerCase());
+        const md5Match = Boolean(expClean && checksumModal.md5 && expClean === checksumModal.md5.toLowerCase());
+        const verified = shaMatch || md5Match;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setChecksumModal(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[540px] rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                    文件完整性校验 · {checksumModal.entry.name}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChecksumModal(null)}
+                  className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3 text-[12px]">
+                <div className="text-[11px] font-mono-code text-[var(--text-muted)] break-all">
+                  {checksumModal.entry.path} ({formatBytes(checksumModal.entry.size)})
+                </div>
+                {checksumModal.loading ? (
+                  <div className="py-5 text-center text-[var(--text-secondary)] flex items-center justify-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                    <span>正在远端计算 SHA-256 与 MD5 摘要...</span>
+                  </div>
+                ) : checksumModal.error ? (
+                  <div className="p-2.5 rounded-[6px] bg-[var(--sig-crimson)]/10 border border-[var(--sig-crimson)]/35 text-[var(--sig-crimson)]">
+                    {checksumModal.error}
+                  </div>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                        <span>SHA-256</span>
+                        {checksumModal.sha256 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void bridge.copyText(checksumModal.sha256);
+                              toast.success("已复制 SHA-256");
+                            }}
+                            className="text-[var(--accent)] hover:underline cursor-pointer flex items-center gap-1"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>复制</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="p-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] break-all select-all">
+                        {checksumModal.sha256 || "--"}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                        <span>MD5</span>
+                        {checksumModal.md5 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void bridge.copyText(checksumModal.md5);
+                              toast.success("已复制 MD5");
+                            }}
+                            className="text-[var(--accent)] hover:underline cursor-pointer flex items-center gap-1"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>复制</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="p-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[11px] text-[var(--text-primary)] break-all select-all">
+                        {checksumModal.md5 || "--"}
+                      </div>
+                    </div>
+                    <div className="pt-1 space-y-1.5">
+                      <label className="block text-[11px] text-[var(--text-secondary)]">
+                        粘贴预期 SHA-256 / MD5 立即比对
+                      </label>
+                      <input
+                        type="text"
+                        value={checksumModal.expected}
+                        onChange={(e) =>
+                          setChecksumModal((prev) =>
+                            prev ? { ...prev, expected: e.target.value } : null
+                          )
+                        }
+                        placeholder="粘贴发布方或本地文件的 SHA-256 / MD5 哈希..."
+                        className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none font-mono-code text-[11.5px] text-[var(--text-primary)]"
+                      />
+                      {expClean && (
+                        <div
+                          className={`px-2.5 py-1.5 rounded-[5px] text-[11.5px] font-medium ${
+                            verified
+                              ? "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)] border border-[var(--sig-emerald)]/40"
+                              : "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] border border-[var(--sig-crimson)]/40"
+                          }`}
+                        >
+                          {verified
+                            ? `✓ 校验一致（${shaMatch ? "SHA-256" : "MD5"} 完全匹配）`
+                            : "✗ 校验不匹配！请检查文件传输完整性或重新上传/下载。"}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

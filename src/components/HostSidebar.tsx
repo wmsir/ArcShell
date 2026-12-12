@@ -3,6 +3,7 @@ import {
   Activity,
   Archive,
   ArrowLeftRight,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -14,15 +15,18 @@ import {
   FileInput,
   FolderKanban,
   KeyRound,
+  Layers,
   Lock,
   Play,
   Plus,
   Search,
   Server,
   Sparkles,
+  Tag,
   Terminal,
   Trash2,
   Upload,
+  X,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -59,10 +63,14 @@ export const HostSidebar: React.FC = () => {
     saveCurrentWorkspace,
     launchWorkspace,
     deleteWorkspace,
+    setBatchModalOpen,
   } = useAppStore();
 
   const [query, setQuery] = useState("");
   const [recentOnly, setRecentOnly] = useState(false);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkSelected, setBulkSelected] = useState<Record<string, boolean>>({});
   const [wsOpen, setWsOpen] = useState(false);
   const [wsDraftName, setWsDraftName] = useState("");
   const [quickInput, setQuickInput] = useState("");
@@ -94,17 +102,34 @@ export const HostSidebar: React.FC = () => {
     return set;
   }, [sessions]);
 
+  const allTagCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const h of hosts) {
+      for (const raw of h.tags ?? []) {
+        const t = raw.trim();
+        if (t) counts.set(t, (counts.get(t) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [hosts]);
+
+  const bulkSelectedIds = useMemo(
+    () => hosts.filter((h) => bulkSelected[h.id]).map((h) => h.id),
+    [hosts, bulkSelected]
+  );
+
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
     let filtered = hosts.filter(
       (h) =>
-        !q ||
-        h.name.toLowerCase().includes(q) ||
-        h.host.toLowerCase().includes(q) ||
-        h.username.toLowerCase().includes(q) ||
-        h.group.toLowerCase().includes(q) ||
-        (h.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
-        (h.notes ?? "").toLowerCase().includes(q)
+        (!activeTag || (h.tags ?? []).some((t) => t.trim() === activeTag)) &&
+        (!q ||
+          h.name.toLowerCase().includes(q) ||
+          h.host.toLowerCase().includes(q) ||
+          h.username.toLowerCase().includes(q) ||
+          h.group.toLowerCase().includes(q) ||
+          (h.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
+          (h.notes ?? "").toLowerCase().includes(q))
     );
     if (recentOnly) {
       filtered = [...filtered]
@@ -393,7 +418,78 @@ export const HostSidebar: React.FC = () => {
             <span className="font-mono-code text-[9.5px]">{settings.workspaces?.length}</span>
           )}
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setBulkMode((v) => {
+              if (v) setBulkSelected({});
+              return !v;
+            });
+          }}
+          className={`h-7 px-1.5 rounded-[5px] border text-[10.5px] flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+            bulkMode
+              ? "bg-[var(--sig-amber)]/15 border-[var(--sig-amber)] text-[var(--sig-amber)] font-semibold"
+              : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          }`}
+          title="多选批量操作（批量执行 / 测速 / 导出 SSH Config）"
+        >
+          <CheckSquare className="w-3 h-3" />
+        </button>
       </div>
+
+      {/* Tag Filter Chips */}
+      {allTagCounts.length > 0 && (
+        <div className="px-2.5 pb-1.5 flex items-center gap-1 flex-wrap">
+          <Tag className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+          {allTagCounts.slice(0, 10).map(([tag, cnt]) => {
+            const active = activeTag === tag;
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setActiveTag(active ? null : tag)}
+                className={`px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono-code transition-colors cursor-pointer ${
+                  active
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
+                    : "bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                #{tag} <span className="opacity-70">{cnt}</span>
+              </button>
+            );
+          })}
+          {activeTag && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const sshIds = hosts
+                    .filter((h) => (h.protocol || "ssh") === "ssh" && (h.tags ?? []).some((t) => t.trim() === activeTag))
+                    .map((h) => h.id);
+                  if (sshIds.length === 0) {
+                    toast.info(`标签 #${activeTag} 下没有 SSH 主机`);
+                    return;
+                  }
+                  setBatchModalOpen(true, sshIds);
+                }}
+                className="px-1.5 py-0.5 rounded-[4px] bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)] hover:bg-[var(--sig-emerald)]/25 text-[10px] font-medium flex items-center gap-0.5 cursor-pointer"
+                title={`对 #${activeTag} 全部 SSH 主机批量执行命令`}
+              >
+                <Layers className="w-2.5 h-2.5" />
+                <span>批量执行</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTag(null)}
+                className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer"
+                title="清除标签筛选"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Collapsible Workspace Snapshots Strip */}
       {wsOpen && (
@@ -510,14 +606,36 @@ export const HostSidebar: React.FC = () => {
                     return (
                       <div
                         key={h.id}
-                        onDoubleClick={() => void connectSavedHost(h)}
+                        onClick={() => {
+                          if (bulkMode) {
+                            setBulkSelected((prev) => ({ ...prev, [h.id]: !prev[h.id] }));
+                          }
+                        }}
+                        onDoubleClick={() => {
+                          if (!bulkMode) void connectSavedHost(h);
+                        }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
                           setHostCtxMenu({ x: e.clientX, y: e.clientY, host: h });
                         }}
-                        className="group px-2 py-1.5 rounded-[6px] hover:bg-[var(--bg-hover)] border border-transparent hover:border-[var(--border-hairline)] flex items-center gap-2 cursor-pointer transition-colors"
+                        className={`group px-2 py-1.5 rounded-[6px] hover:bg-[var(--bg-hover)] border flex items-center gap-2 cursor-pointer transition-colors ${
+                          bulkMode && bulkSelected[h.id]
+                            ? "bg-[var(--accent-soft)]/50 border-[var(--accent)]/50"
+                            : "border-transparent hover:border-[var(--border-hairline)]"
+                        }`}
                       >
+                        {bulkMode && (
+                          <input
+                            type="checkbox"
+                            checked={Boolean(bulkSelected[h.id])}
+                            onChange={() =>
+                              setBulkSelected((prev) => ({ ...prev, [h.id]: !prev[h.id] }))
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            className="accent-[var(--accent)] shrink-0 cursor-pointer"
+                          />
+                        )}
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: isOnline ? "#10B981" : h.colorTag }}
@@ -633,6 +751,77 @@ export const HostSidebar: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Bulk Selection Action Bar */}
+      {bulkMode && (
+        <div className="px-2 py-1.5 border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)]/85 space-y-1.5">
+          <div className="flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+            <span>已选 {bulkSelectedIds.length} 台主机</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  for (const [, list] of grouped) {
+                    for (const h of list) next[h.id] = true;
+                  }
+                  setBulkSelected(next);
+                }}
+                className="text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                全选
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkSelected({})}
+                className="text-[var(--text-muted)] hover:underline cursor-pointer"
+              >
+                清空
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            <button
+              type="button"
+              disabled={bulkSelectedIds.length === 0}
+              onClick={() => {
+                const sshIds = hosts
+                  .filter((h) => bulkSelected[h.id] && (h.protocol || "ssh") === "ssh")
+                  .map((h) => h.id);
+                if (sshIds.length === 0) {
+                  toast.info("请至少选择一台 SSH 主机");
+                  return;
+                }
+                setBatchModalOpen(true, sshIds);
+              }}
+              className="h-6 rounded-[4px] bg-[var(--accent)] text-[var(--accent-fg)] disabled:opacity-40 text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Layers className="w-3 h-3" />
+              <span>批量执行</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkSelectedIds.length === 0 || probingHosts}
+              onClick={() => void probeAllHosts(bulkSelectedIds)}
+              className="h-6 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[var(--sig-emerald)] disabled:opacity-40 text-[10.5px] flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Activity className="w-3 h-3" />
+              <span>测速</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkSelectedIds.length === 0}
+              onClick={() =>
+                void exportSshConfig({ hostIds: bulkSelectedIds, includeNotes: true })
+              }
+              className="h-6 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 text-[10.5px] flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <FileDown className="w-3 h-3" />
+              <span>导出</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Footer quick launchers */}
       <div className="p-2 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-1.5">

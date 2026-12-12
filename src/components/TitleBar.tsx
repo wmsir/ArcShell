@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
+  Bell,
   CopyPlus,
   Cpu,
   Edit3,
@@ -215,7 +216,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         title={`快速连接 / 命令面板 (${isMac ? "⌘K" : "Ctrl+K"})`}
       >
         <Search className="w-3 h-3 text-[var(--accent)]" />
-        <span className="hidden sm:inline">快速连接 / 搜索</span>
+        <span className="hidden sm:inline">{t("title.quickSearch")}</span>
         <kbd className="ml-1 px-1 py-0.2 rounded text-[10px] font-mono-code bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-hairline)]">
           {isMac ? "⌘K" : "Ctrl+K"}
         </kbd>
@@ -293,6 +294,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               {tab.viewMode !== "sftp" && tab.protocol === "telnet" && (
                 <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-amber)]/15 text-[var(--sig-amber)]">
                   TEL
+                </span>
+              )}
+              {tab.hasBell && !active && (
+                <span
+                  className="text-[var(--sig-amber)] animate-bounce shrink-0"
+                  title="后台终端收到响铃 (BEL)"
+                >
+                  <Bell className="w-3 h-3 fill-current" />
                 </span>
               )}
               {tab.broadcastMode && (

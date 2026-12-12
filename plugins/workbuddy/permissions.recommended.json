@@ -13,7 +13,8 @@
       "mcp__arcshell__server_telemetry",
       "mcp__arcshell__diagnose_host",
       "mcp__arcshell__docker_inspect",
-      "mcp__arcshell__systemd_list"
+      "mcp__arcshell__systemd_list",
+      "mcp__arcshell__crontab_list"
     ],
     "ask": [
       "mcp__arcshell__ssh_exec",

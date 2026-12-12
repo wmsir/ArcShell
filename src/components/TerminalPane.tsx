@@ -94,6 +94,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [searchWholeWord, setSearchWholeWord] = useState(false);
+  const [searchResult, setSearchResult] = useState<{ index: number; count: number } | null>(null);
+  const lastBellToastRef = useRef<number>(0);
   const [recording, setRecording] = useState(() => isPaneRecording(paneId));
   const [paneEncoding, setPaneEncodingState] = useState<TerminalEncodingId>(() =>
     normalizeTerminalEncoding(sessions[sessionId]?.encoding || getPaneEncoding(paneId))
@@ -446,6 +451,25 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }, 150);
     });
 
+    // Subscribe to @xterm/addon-search match count updates
+    const onSearchResultsDisposable = rec.search.onDidChangeResults((ev) => {
+      setSearchResult({ index: ev.resultIndex, count: ev.resultCount });
+    });
+
+    // Subscribe to terminal BEL (\x07) for background-tab completion alerts
+    const onBellDisposable = rec.term.onBell(() => {
+      const cur = useAppStore.getState();
+      if (cur.settings.bellNotificationEnabled === false) return;
+      if (cur.activeTabId !== tabId) {
+        cur.markTabBell(tabId);
+        const now = Date.now();
+        if (now - lastBellToastRef.current > 4000) {
+          lastBellToastRef.current = now;
+          toast.info(`后台终端响铃：${title}`, { duration: 3200 });
+        }
+      }
+    });
+
     // Intercept native browser / Ctrl+V paste events for Lock & Multiline safety
     const onPasteCapture = (e: ClipboardEvent) => {
       const state = useAppStore.getState();
@@ -490,6 +514,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (copyTimer) clearTimeout(copyTimer);
       onDataDisposable.dispose();
       onSelDisposable.dispose();
+      onSearchResultsDisposable.dispose();
+      onBellDisposable.dispose();
       rec?.hostEl.removeEventListener("paste", onPasteCapture, true);
       observer.disconnect();
       // Dispose only if this pane was actually removed from all tabs (avoid disposing on maximize/StrictMode)
@@ -808,52 +834,145 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
       </div>
 
-      {/* Inline Find Bar */}
-      {searchOpen && (
-        <div className="h-[30px] px-2 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center gap-1.5 shrink-0">
-          <Search className="w-3 h-3 text-[var(--text-muted)]" />
-          <input
-            autoFocus
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (e.target.value) termRegistry.get(paneId)?.search.findNext(e.target.value);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                if (e.shiftKey) termRegistry.get(paneId)?.search.findPrevious(searchQuery);
-                else termRegistry.get(paneId)?.search.findNext(searchQuery);
-              } else if (e.key === "Escape") {
+      {/* Inline Find Bar (Regex / Case / WholeWord + Live Match Counter) */}
+      {searchOpen && (() => {
+        const searchOpts = {
+          caseSensitive: searchCaseSensitive,
+          regex: searchRegex,
+          wholeWord: searchWholeWord,
+          decorations: {
+            matchBackground: "#F59E0B55",
+            matchBorder: "#F59E0B88",
+            matchOverviewRuler: "#F59E0B",
+            activeMatchBackground: "#38BDF8AA",
+            activeMatchBorder: "#38BDF8",
+            activeMatchColorOverviewRuler: "#38BDF8",
+          },
+        };
+        const runFind = (q: string, dir: "next" | "prev" = "next", override?: Partial<typeof searchOpts>) => {
+          const addon = termRegistry.get(paneId)?.search;
+          if (!addon) return;
+          if (!q) {
+            addon.clearDecorations();
+            setSearchResult(null);
+            return;
+          }
+          const opts = { ...searchOpts, ...override };
+          if (dir === "prev") addon.findPrevious(q, opts);
+          else addon.findNext(q, opts);
+        };
+        return (
+          <div className="h-[30px] px-2 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center gap-1 shrink-0">
+            <Search className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+            <input
+              autoFocus
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                runFind(e.target.value, "next");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  runFind(searchQuery, e.shiftKey ? "prev" : "next");
+                } else if (e.key === "Escape") {
+                  termRegistry.get(paneId)?.search.clearDecorations();
+                  setSearchResult(null);
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder={searchRegex ? "正则查找 (Enter 下一个)..." : "查找关键词 (Enter 下一个)..."}
+              className="flex-1 min-w-[100px] h-5 bg-transparent outline-none text-[11.5px] font-mono-code text-[var(--text-primary)]"
+            />
+            {searchQuery && searchResult && (
+              <span
+                className={`px-1 text-[10px] font-mono-code tabular-nums shrink-0 ${
+                  searchResult.count === 0 ? "text-[var(--sig-crimson)]" : "text-[var(--text-secondary)]"
+                }`}
+              >
+                {searchResult.count === 0
+                  ? "0/0"
+                  : `${Math.max(0, searchResult.index) + 1}/${searchResult.count}`}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !searchCaseSensitive;
+                setSearchCaseSensitive(next);
+                if (searchQuery) runFind(searchQuery, "next", { caseSensitive: next });
+              }}
+              title="区分大小写 (Case Sensitive)"
+              className={`h-5 px-1 rounded text-[10px] font-mono-code cursor-pointer ${
+                searchCaseSensitive
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Aa
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !searchWholeWord;
+                setSearchWholeWord(next);
+                if (searchQuery) runFind(searchQuery, "next", { wholeWord: next });
+              }}
+              title="全词匹配 (Whole Word)"
+              className={`h-5 px-1 rounded text-[10px] font-mono-code cursor-pointer ${
+                searchWholeWord
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              \b
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !searchRegex;
+                setSearchRegex(next);
+                if (searchQuery) runFind(searchQuery, "next", { regex: next });
+              }}
+              title="正则表达式 (Regex)"
+              className={`h-5 px-1 rounded text-[10px] font-mono-code cursor-pointer ${
+                searchRegex
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              .*
+            </button>
+            <button
+              type="button"
+              onClick={() => runFind(searchQuery, "prev")}
+              title="上一个匹配 (Shift+Enter)"
+              className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => runFind(searchQuery, "next")}
+              title="下一个匹配 (Enter)"
+              className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                termRegistry.get(paneId)?.search.clearDecorations();
+                setSearchResult(null);
                 setSearchOpen(false);
-              }
-            }}
-            placeholder="查找关键词 (Enter 下一个)..."
-            className="flex-1 h-5 bg-transparent outline-none text-[11.5px] font-mono-code text-[var(--text-primary)]"
-          />
-          <button
-            type="button"
-            onClick={() => termRegistry.get(paneId)?.search.findPrevious(searchQuery)}
-            className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <ArrowUp className="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => termRegistry.get(paneId)?.search.findNext(searchQuery)}
-            className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <ArrowDown className="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setSearchOpen(false)}
-            className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        </div>
-      )}
+              }}
+              className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* xterm.js Canvas Mount */}
       <div

@@ -23,6 +23,7 @@
 | `diagnose_host` | `low` | `true` | `false` | — | Run one-shot structured host health diagnosis |
 | `docker_inspect` | `low` | `true` | `false` | — | Inspect Docker containers and resource usage |
 | `systemd_list` | `low` | `true` | `false` | — | List systemd services and failed units |
+| `crontab_list` | `low` | `true` | `false` | — | List scheduled crontab jobs |
 
 ## Tool Details
 
@@ -180,6 +181,13 @@ List systemd service units (name, load/active/sub state, description) on an acti
 - `session_id`: Active SSH session ID returned by ssh_connect or list_sessions.
 - `host_name`: Optional saved host name or ID to auto-connect if session_id is omitted.
 - `failed_only`: Optional boolean; if true, return only services whose activeState is failed.
+
+### `crontab_list`
+
+List scheduled crontab entries (schedule, command, comment, enabled state) for the connected SSH user in structured JSON. Use during incident triage to check whether scheduled backups, log rotations, or scripts caused periodic CPU/IO spikes. Prefer this read-only tool over running raw crontab shell commands. Pass session_id or host_name.
+
+- `session_id`: Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name`: Optional saved host name or ID to auto-connect if session_id is omitted.
 
 ## Error Codes & Next Steps
 

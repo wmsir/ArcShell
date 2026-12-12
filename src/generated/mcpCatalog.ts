@@ -650,6 +650,35 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "host_name": "Optional saved host name or ID to auto-connect if session_id is omitted.",
       "failed_only": "Optional boolean; if true, return only services whose activeState is failed."
     }
+  },
+  {
+    "name": "crontab_list",
+    "risk": "low",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "title": {
+      "zh": "查看服务器 Crontab 定时任务",
+      "en": "List scheduled crontab jobs"
+    },
+    "summary": {
+      "zh": "只读列出服务器当前用户的 Crontab 定时任务（含启用/暂停状态与注释）",
+      "en": "Read-only listing of user crontab scheduled jobs including enabled state and comments"
+    },
+    "approval": {
+      "zh": "AI（{client}）请求只读查看 {host} 上的 Crontab 定时任务",
+      "en": "AI ({client}) requested read-only crontab job listing on {host}"
+    },
+    "docsMd": "mcp/zh/tools/crontab_list.md",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/crontab_list.md",
+    "requiredParams": [],
+    "params": {
+      "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
+      "host_name": "Optional saved host name or ID to auto-connect if session_id is omitted."
+    }
   }
 ];
 

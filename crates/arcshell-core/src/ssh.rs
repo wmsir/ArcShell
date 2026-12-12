@@ -10,8 +10,8 @@ use base64::{
 };
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::{
-    decode_secret_key, load_secret_key, PrivateKeyWithHashAlg, PublicKeyBase64,
-    PublicKeyOrCertificate,
+    decode_secret_key, load_openssh_certificate, load_secret_key, Certificate, PrivateKey,
+    PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate,
 };
 use russh::{ChannelMsg, ChannelWriteHalf, Disconnect};
 use russh_sftp::client::SftpSession;
@@ -1509,6 +1509,97 @@ enum AuthStepOutcome {
     Failed,
 }
 
+/// Resolves companion OpenSSH user certificate paths (`<key>-cert.pub`, or `<stem>-cert.pub` for `.pem`/`.key`).
+pub fn companion_certificate_candidates(key_path: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let raw = key_path.as_os_str().to_string_lossy();
+    out.push(PathBuf::from(format!("{raw}-cert.pub")));
+    if let (Some(parent), Some(stem), Some(ext)) = (
+        key_path.parent(),
+        key_path.file_stem().and_then(|s| s.to_str()),
+        key_path.extension().and_then(|s| s.to_str()),
+    ) {
+        if ext.eq_ignore_ascii_case("pem") || ext.eq_ignore_ascii_case("key") {
+            let alt = parent.join(format!("{stem}-cert.pub"));
+            if !out.contains(&alt) {
+                out.push(alt);
+            }
+        }
+    }
+    out
+}
+
+fn try_load_companion_certificate(key_path: &std::path::Path) -> Option<Certificate> {
+    for cand in companion_certificate_candidates(key_path) {
+        if cand.is_file() {
+            match load_openssh_certificate(&cand) {
+                Ok(cert) => {
+                    log::info!(
+                        "Loaded companion OpenSSH user certificate {}",
+                        cand.display()
+                    );
+                    return Some(cert);
+                }
+                Err(err) => {
+                    log::warn!(
+                        "Ignoring unreadable OpenSSH certificate {}: {err}",
+                        cand.display()
+                    );
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn authenticate_key_with_optional_cert(
+    handle: &mut client::Handle<ClientHandler>,
+    username: &str,
+    key: Arc<PrivateKey>,
+    key_path: Option<&std::path::Path>,
+) -> Result<AuthStepOutcome> {
+    // 1. If a companion OpenSSH certificate (`<key>-cert.pub`) exists, try CA certificate auth first
+    if let Some(cert) = key_path.and_then(try_load_companion_certificate) {
+        match handle
+            .authenticate_openssh_cert(username, key.clone(), cert)
+            .await
+        {
+            Ok(AuthResult::Success) => return Ok(AuthStepOutcome::Success),
+            Ok(AuthResult::Failure {
+                partial_success: true,
+                ..
+            }) => return Ok(AuthStepOutcome::PartialSuccess),
+            Ok(AuthResult::Failure { .. }) => {
+                log::info!("OpenSSH certificate rejected by server; falling back to plain public key");
+            }
+            Err(err) => {
+                log::warn!("OpenSSH certificate auth error ({err}); falling back to plain public key");
+            }
+        }
+    }
+
+    // 2. Standard public key auth
+    let hash_alg = if key.algorithm().is_rsa() {
+        handle
+            .best_supported_rsa_hash()
+            .await
+            .ok()
+            .flatten()
+            .flatten()
+    } else {
+        None
+    };
+    let key_with_hash = PrivateKeyWithHashAlg::new(key, hash_alg);
+    match handle.authenticate_publickey(username, key_with_hash).await? {
+        AuthResult::Success => Ok(AuthStepOutcome::Success),
+        AuthResult::Failure {
+            partial_success: true,
+            ..
+        } => Ok(AuthStepOutcome::PartialSuccess),
+        AuthResult::Failure { .. } => Ok(AuthStepOutcome::Failed),
+    }
+}
+
 async fn try_default_ssh_keys(
     handle: &mut client::Handle<ClientHandler>,
     username: &str,
@@ -1526,18 +1617,11 @@ async fn try_default_ssh_keys(
         let Ok(key) = load_secret_key(&path, passphrase) else {
             continue;
         };
-        let hash_alg = if key.algorithm().is_rsa() {
-            handle.best_supported_rsa_hash().await.ok().flatten().flatten()
-        } else {
-            None
-        };
-        let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-        match handle.authenticate_publickey(username, key_with_hash).await {
-            Ok(AuthResult::Success) => return AuthStepOutcome::Success,
-            Ok(AuthResult::Failure {
-                partial_success: true,
-                ..
-            }) => return AuthStepOutcome::PartialSuccess,
+        match authenticate_key_with_optional_cert(handle, username, Arc::new(key), Some(&path))
+            .await
+        {
+            Ok(AuthStepOutcome::Success) => return AuthStepOutcome::Success,
+            Ok(AuthStepOutcome::PartialSuccess) => return AuthStepOutcome::PartialSuccess,
             _ => {}
         }
     }
@@ -1940,28 +2024,13 @@ async fn authenticate_handle(
                 let key = load_secret_key(&resolved, pass).with_context(|| {
                     format!("failed loading private key file {}", resolved.display())
                 })?;
-                let hash_alg = if key.algorithm().is_rsa() {
-                    handle
-                        .best_supported_rsa_hash()
-                        .await
-                        .ok()
-                        .flatten()
-                        .flatten()
-                } else {
-                    None
-                };
-                let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-                match handle
-                    .authenticate_publickey(&host.username, key_with_hash)
-                    .await?
-                {
-                    AuthResult::Success => AuthStepOutcome::Success,
-                    AuthResult::Failure {
-                        partial_success: true,
-                        ..
-                    } => AuthStepOutcome::PartialSuccess,
-                    AuthResult::Failure { .. } => AuthStepOutcome::Failed,
-                }
+                authenticate_key_with_optional_cert(
+                    handle,
+                    &host.username,
+                    Arc::new(key),
+                    Some(&resolved),
+                )
+                .await?
             } else {
                 match try_default_ssh_keys(handle, &host.username, pass).await {
                     AuthStepOutcome::Success => AuthStepOutcome::Success,
@@ -2187,5 +2256,16 @@ mod tests {
         assert!(legacy.kex.contains(&russh::kex::DH_G14_SHA1));
         assert!(legacy.cipher.contains(&russh::cipher::AES_128_CBC));
         assert!(legacy.mac.contains(&russh::mac::HMAC_SHA1));
+    }
+
+    #[test]
+    fn resolves_openssh_companion_certificate_candidates() {
+        let c1 = companion_certificate_candidates(std::path::Path::new("/home/ops/.ssh/id_ed25519"));
+        assert_eq!(c1, vec![PathBuf::from("/home/ops/.ssh/id_ed25519-cert.pub")]);
+
+        let c2 = companion_certificate_candidates(std::path::Path::new("/home/ops/.ssh/prod.pem"));
+        assert_eq!(c2.len(), 2);
+        assert!(c2.iter().any(|p| p.ends_with("prod.pem-cert.pub")));
+        assert!(c2.iter().any(|p| p.ends_with("prod-cert.pub")));
     }
 }

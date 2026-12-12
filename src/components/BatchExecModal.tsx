@@ -31,7 +31,8 @@ const DANGEROUS_RE =
   /\b(rm\s+-[^\n]*r[^\n]*f|mkfs|shutdown|reboot|poweroff|halt|dd\s+if=|wipefs|chmod\s+-R\s+777\s+\/|iptables\s+-F)\b/i;
 
 export const BatchExecModal: React.FC = () => {
-  const { batchModalOpen, setBatchModalOpen, hosts, snippets, sessions } = useAppStore();
+  const { batchModalOpen, batchPreselectedHostIds, setBatchModalOpen, hosts, snippets, sessions } =
+    useAppStore();
 
   const sshHosts = useMemo(
     () => hosts.filter((h) => (h.protocol || "ssh") === "ssh"),
@@ -57,6 +58,15 @@ export const BatchExecModal: React.FC = () => {
     });
     return s;
   }, [sessions]);
+
+  useEffect(() => {
+    if (!batchModalOpen) return;
+    if (batchPreselectedHostIds && batchPreselectedHostIds.length > 0) {
+      const next: Record<string, boolean> = {};
+      for (const id of batchPreselectedHostIds) next[id] = true;
+      setSelectedIds(next);
+    }
+  }, [batchModalOpen, batchPreselectedHostIds]);
 
   useEffect(() => {
     if (!batchModalOpen) return;

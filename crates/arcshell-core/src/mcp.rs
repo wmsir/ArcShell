@@ -1068,6 +1068,7 @@ impl McpEngine {
                                 | "diagnose_host"
                                 | "docker_inspect"
                                 | "systemd_list"
+                                | "crontab_list"
                         ))
                 {
                     redact_mcp_value(&mut payload);
@@ -1705,6 +1706,17 @@ impl McpEngine {
                     "services": services
                 }))
             }
+            "crontab_list" => {
+                let sid = self.resolve_or_auto_connect_session(&args).await?;
+                let jobs = self.core.list_crontab_jobs(&sid).await?;
+                let enabled_count = jobs.iter().filter(|j| j.enabled).count();
+                Ok(json!({
+                    "sessionId": sid,
+                    "total": jobs.len(),
+                    "enabledCount": enabled_count,
+                    "jobs": jobs
+                }))
+            }
             other => Err(anyhow!("unknown MCP tool: '{other}'")),
         }
     }
@@ -1974,9 +1986,11 @@ fn summarize_tool_args(tool: &str, args: &Value) -> String {
             opt_str(args, "backup_path").unwrap_or_default(),
             opt_str(args, "target_path").unwrap_or_default()
         ),
-        "diagnose_host" | "docker_inspect" | "systemd_list" => opt_str(args, "host_name")
-            .or_else(|| opt_str(args, "session_id"))
-            .unwrap_or_else(|| "host".into()),
+        "diagnose_host" | "docker_inspect" | "systemd_list" | "crontab_list" => {
+            opt_str(args, "host_name")
+                .or_else(|| opt_str(args, "session_id"))
+                .unwrap_or_else(|| "host".into())
+        }
         _ => tool.to_string(),
     }
 }
@@ -2222,7 +2236,7 @@ mod tests {
             .await
             .unwrap();
         let tools_arr = tools["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools_arr.len(), 19);
+        assert_eq!(tools_arr.len(), 20);
         // Verify annotations & stripped credential schema on ssh_connect
         let list_hosts_tool = tools_arr.iter().find(|t| t["name"] == "list_hosts").unwrap();
         assert_eq!(list_hosts_tool["annotations"]["readOnlyHint"], true);

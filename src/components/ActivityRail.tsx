@@ -12,6 +12,7 @@ import {
   Sparkles,
   TerminalSquare,
 } from "lucide-react";
+import { useI18n } from "../lib/i18n";
 import { useAppStore, type SidebarView } from "../store/useAppStore";
 
 interface ActivityRailProps {
@@ -43,6 +44,7 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
     setKeyManagerOpen,
   } = useAppStore();
 
+  const { t } = useI18n();
   const activeTab = tabs.find((t) => t.id === activeTabId);
 
   const navBtn = (
@@ -78,31 +80,31 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
       <div className="flex flex-col items-center gap-1.5">
         {navBtn(
           sidebarView === "hosts",
-          "主机资产管理",
+          t("rail.hosts"),
           <Server className="w-[18px] h-[18px]" />,
           () => (compactLayout && onSelectSidebar ? onSelectSidebar("hosts") : setSidebarView("hosts"))
         )}
         {navBtn(
           sidebarView === "sftp",
-          "SFTP 远程目录树 (支持拖拽上传下载)",
+          t("rail.sftpTree"),
           <FolderTree className="w-[18px] h-[18px]" />,
           () => (compactLayout && onSelectSidebar ? onSelectSidebar("sftp") : setSidebarView("sftp"))
         )}
         {navBtn(
           activeTab?.viewMode === "sftp",
-          "SFTP 双栏文件传输工作区 (Alt+F)",
+          t("rail.dualSftp"),
           <ArrowLeftRight className="w-[18px] h-[18px]" />,
           () => openSftpTab()
         )}
         {navBtn(
           sidebarView === "tunnels",
-          "SSH 端口转发隧道 (-L / -R / -D)",
+          t("rail.tunnels"),
           <Cable className="w-[18px] h-[18px]" />,
           () => (compactLayout && onSelectSidebar ? onSelectSidebar("tunnels") : setSidebarView("tunnels"))
         )}
         {navBtn(
           keyManagerOpen,
-          "用户密钥管理 (生成 / ssh-copy-id 部署)",
+          t("rail.keys"),
           <KeyRound className="w-[18px] h-[18px]" />,
           () => setKeyManagerOpen(true),
           "var(--sig-amber)"
@@ -112,13 +114,13 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
 
         {navBtn(
           false,
-          "左右分屏当前终端",
+          t("rail.split"),
           <TerminalSquare className="w-[18px] h-[18px]" />,
           () => splitActivePane("horizontal")
         )}
         {navBtn(
           Boolean(activeTab?.broadcastMode),
-          "集群广播输入 (向当前标签所有分屏同时键入)",
+          t("rail.broadcast"),
           <Radio className="w-[18px] h-[18px]" />,
           () => {
             if (activeTab) toggleBroadcastMode(activeTab.id);
@@ -127,7 +129,7 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
         )}
         {navBtn(
           batchModalOpen,
-          "多机批量执行 & 集群巡检台 (Ctrl+Shift+B)",
+          t("rail.batch"),
           <Layers className="w-[18px] h-[18px]" />,
           () => setBatchModalOpen(true),
           "var(--accent)"
@@ -137,21 +139,21 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
       <div className="flex flex-col items-center gap-1.5">
         {navBtn(
           aiOpen,
-          "AI 运维助手 (Ctrl+I · 自然语言生成命令 / 诊断报错)",
+          t("rail.ai"),
           <Sparkles className="w-[18px] h-[18px]" />,
           toggleAi,
           "var(--sig-violet)"
         )}
         {navBtn(
           telemetryExpanded,
-          "服务器实时负载仪表盘",
+          t("rail.telemetry"),
           <Activity className="w-[18px] h-[18px]" />,
           toggleTelemetry,
           "var(--sig-emerald)"
         )}
         {navBtn(
           snippetsOpen,
-          "命令片段 (Snippets) 抽屉",
+          t("rail.snippets"),
           <Code2 className="w-[18px] h-[18px]" />,
           toggleSnippets
         )}

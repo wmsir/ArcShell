@@ -6,7 +6,7 @@
     <title>ArcShell — 现代跨平台 SSH / 串口运维工作台 & AI 安全 MCP 网关</title>
     <meta
       name="description"
-      content="ArcShell 是面向国内运维、网工与 AI 开发者的现代全端终端工作台：支持 SSH/Telnet/串口、GBK/GB18030、ZMODEM、双栏 SFTP 断点续传与目录对比同步、内置 AI 助手、零知识 E2EE 云同步、多机批量巡检、Docker/Systemd/Crontab 可视化运维、Asciicast 审计回放、系统钥匙串密库，以及 19 工具安全可控 AI MCP 插件。"
+      content="ArcShell 是面向国内运维、网工与 AI 开发者的现代全端终端工作台：支持 SSH/Telnet/串口、OpenSSH CA 证书、GBK/GB18030、ZMODEM、双栏 SFTP 断点续传与校验比对、内置 AI 助手、零知识 E2EE 云同步、多机批量巡检、Linux/macOS/FreeBSD 实时监控、Docker/Systemd/Crontab 可视化运维、Asciicast 审计回放、系统钥匙串密库，以及 20 工具安全可控 AI MCP 插件。"
     />
     <style>
       :root {
@@ -269,11 +269,11 @@
 
     <header class="hero">
       <div class="wrap">
-        <div class="pill">v0.7.0 · Windows / macOS / Linux / HarmonyOS NEXT 全端原生</div>
+        <div class="pill">v0.8.0 · Windows / macOS / Linux / HarmonyOS NEXT 全端原生</div>
         <h1>为现代运维与 AI 时代打造的<br />安全跨平台终端工作台</h1>
         <p>
-          集 SSH / Telnet / 串口 Console、GBK/GB18030 编码、ZMODEM、双栏 SFTP 断点续传与目录差异同步、内置 AI 助手、零知识 E2EE 云同步、多机并发批量巡检、Docker/Systemd/Crontab 可视化运维、Asciicast v2 录像回放、系统钥匙串密库与
-          19 工具安全可控 AI MCP 内核于一体。个人非商业免费，商业与团队使用提供清晰离线授权。
+          集 SSH / OpenSSH 证书 / Telnet / 串口 Console、GBK/GB18030 编码、ZMODEM、双栏 SFTP 差异同步与 SHA-256 校验、内置 AI 助手、零知识 E2EE 云同步、多机并发批量巡检、Linux/macOS/FreeBSD 实时监控、Docker/Systemd/Crontab 可视化运维、Asciicast v2 回放、系统钥匙串密库与
+          20 工具安全可控 AI MCP 内核于一体。个人非商业免费，商业与团队使用提供清晰离线授权。
         </p>
         <div class="hero-actions">
           <a
@@ -355,7 +355,7 @@
 
     <section id="mcp">
       <div class="wrap">
-        <h2 class="sec-title">让 AI 安全操作你的服务器（19 个 MCP 工具）</h2>
+        <h2 class="sec-title">让 AI 安全操作你的服务器（20 个 MCP 工具）</h2>
         <p class="sec-sub">
           凭据永不暴露给大模型 · 危险命令强审批 · 自动修改前快照与一键 sftp_rollback · SHA-256 防篡改审计链
         </p>
@@ -365,7 +365,7 @@ npm install -g dsh-arcshell
 # 2. Claude Code / WorkBuddy / Cursor / Trae / 通义灵码
 # 安装 ArcShell 桌面端（自动内置 arcshell-mcp sidecar），在 设置 → AI / MCP 一键复制配置或安装插件包
 
-# 3. 19 工具单一事实源：涵盖一键只读 diagnose_host 诊断、docker_inspect、systemd_list 与 sftp_rollback 回滚</code></pre>
+# 3. 20 工具单一事实源：涵盖一键只读 diagnose_host 诊断、docker_inspect、systemd_list、crontab_list 与 sftp_rollback 回滚</code></pre>
       </div>
     </section>
 
@@ -381,7 +381,7 @@ npm install -g dsh-arcshell
               <ul>
                 <li>全端桌面 + 鸿蒙完整终端与 SFTP</li>
                 <li>系统钥匙串加密 + 2FA/TOTP + 串口</li>
-                <li>本机 19 工具 MCP + 桌面审批弹窗</li>
+                <li>本机 20 工具 MCP + 桌面审批弹窗</li>
                 <li>仅限个人学习与非商业用途</li>
               </ul>
             </div>

@@ -69,6 +69,7 @@
 | `diagnose_host` | 一键生成服务器健康诊断报告 | `low` | ✅ | — | 一次只读调用完成服务器全面健康诊断（负载、磁盘、内存、失败服务、OOM 日志与监听端口） | [中文](mcp/zh/tools/diagnose_host.md) / [EN](mcp/en/tools/diagnose_host.md) |
 | `docker_inspect` | 查看服务器 Docker 容器列表与资源占用 | `low` | ✅ | — | 只读获取服务器上全部 Docker 容器的状态、端口映射及 CPU/内存实时占用 | [中文](mcp/zh/tools/docker_inspect.md) / [EN](mcp/en/tools/docker_inspect.md) |
 | `systemd_list` | 查看服务器 Systemd 服务运行状态 | `low` | ✅ | — | 只读列出服务器 Systemd 服务运行状态（支持仅筛选 failed 异常服务） | [中文](mcp/zh/tools/systemd_list.md) / [EN](mcp/en/tools/systemd_list.md) |
+| `crontab_list` | 查看服务器 Crontab 定时任务 | `low` | ✅ | — | 只读列出服务器当前用户的 Crontab 定时任务（含启用/暂停状态与注释） | [中文](mcp/zh/tools/crontab_list.md) / [EN](mcp/en/tools/crontab_list.md) |
 
 ## 三、内置运维剧本（MCP Prompts）
 

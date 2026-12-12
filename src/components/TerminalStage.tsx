@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 import { isOhosRuntime } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import type { PaneNode, TabItem } from "../types";
 import { TerminalPane } from "./TerminalPane";
 
@@ -109,7 +110,8 @@ export const TerminalStage: React.FC = () => {
     setSidebarView,
   } = useAppStore();
 
-  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const { t } = useI18n();
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
 
   if (tabs.length === 0) {
     return (
@@ -127,10 +129,10 @@ export const TerminalStage: React.FC = () => {
                 </span>
               </div>
               <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">
-                一体化远程终端与 SFTP 运维工作台
+                {t("stage.headline")}
               </h1>
               <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-                支持左侧 SFTP 目录树拖拽上传下载、实时服务器负载仪表盘、多标签树状分屏与集群广播，以及命令片段一键发送。
+                {t("stage.subtitle")}
               </p>
             </div>
           </div>
@@ -145,14 +147,14 @@ export const TerminalStage: React.FC = () => {
               <div className="flex items-center justify-between">
                 <Sparkles className="w-4 h-4 text-[var(--sig-emerald)]" />
                 <span className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--sig-emerald)]/20 text-[var(--sig-emerald)]">
-                  立即体验
+                  {t("stage.tryNow")}
                 </span>
               </div>
               <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                启动演示服务器
+                {t("stage.demoTitle")}
               </div>
               <div className="text-[11px] text-[var(--text-secondary)]">
-                免配置体验终端、SFTP 树拖拽与实时性能大盘
+                {t("stage.demoDesc")}
               </div>
             </button>
 
@@ -163,10 +165,10 @@ export const TerminalStage: React.FC = () => {
             >
               <Plus className="w-4 h-4 text-[var(--accent)]" />
               <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                新建 SSH 主机
+                {t("stage.newHostTitle")}
               </div>
               <div className="text-[11px] text-[var(--text-secondary)]">
-                密码 / 私钥 / ProxyJump 跳板机与本地密库加密
+                {t("stage.newHostDesc")}
               </div>
             </button>
 
@@ -178,10 +180,10 @@ export const TerminalStage: React.FC = () => {
               >
                 <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />
                 <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                  打开 SFTP 双栏传输
+                  {t("stage.dualSftpTitle")}
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
-                  沙箱与远程 SFTP 双栏同步浏览、目录对比与批量队列
+                  {t("stage.dualSftpDesc")}
                 </div>
               </button>
             ) : (
@@ -192,10 +194,10 @@ export const TerminalStage: React.FC = () => {
               >
                 <Terminal className="w-4 h-4 text-[var(--sig-violet)]" />
                 <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                  打开本地终端
+                  {t("stage.localTitle")}
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)]">
-                  原生 PowerShell / Bash PTY 会话，支持分屏对照
+                  {t("stage.localDesc")}
                 </div>
               </button>
             )}

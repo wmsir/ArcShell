@@ -33,3 +33,4 @@
 - `diagnose_host`（一键生成服务器健康诊断报告）：[中文](zh/tools/diagnose_host.md) · [English](en/tools/diagnose_host.md)
 - `docker_inspect`（查看服务器 Docker 容器列表与资源占用）：[中文](zh/tools/docker_inspect.md) · [English](en/tools/docker_inspect.md)
 - `systemd_list`（查看服务器 Systemd 服务运行状态）：[中文](zh/tools/systemd_list.md) · [English](en/tools/systemd_list.md)
+- `crontab_list`（查看服务器 Crontab 定时任务）：[中文](zh/tools/crontab_list.md) · [English](en/tools/crontab_list.md)

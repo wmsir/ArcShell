@@ -201,6 +201,7 @@ interface AppState {
   aiOpen: boolean;
   aiDraft: { prompt?: string; context?: string; mode?: "chat" | "generate" | "explain"; nonce: number } | null;
   batchModalOpen: boolean;
+  batchPreselectedHostIds: string[] | null;
   composeDraft: { text: string; nonce: number } | null;
   hostProbes: Record<string, HostProbeResult>;
   probingHosts: boolean;
@@ -262,7 +263,8 @@ interface AppState {
   setAiOpen: (open: boolean) => void;
   openAiWithDraft: (draft: { prompt?: string; context?: string; mode?: "chat" | "generate" | "explain" }) => void;
   clearAiDraft: () => void;
-  setBatchModalOpen: (open: boolean) => void;
+  setBatchModalOpen: (open: boolean, preselectedHostIds?: string[] | null) => void;
+  markTabBell: (tabId: string) => void;
   pushComposeDraft: (text: string) => void;
   clearComposeDraft: () => void;
   probeAllHosts: (hostIds?: string[]) => Promise<void>;
@@ -418,6 +420,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   updateChannel: "stable",
   privacyConsentAccepted: false,
   privacyConsentVersion: "",
+  alertCpuThreshold: 85,
+  alertMemThreshold: 90,
+  alertDiskThreshold: 90,
+  bellNotificationEnabled: true,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -436,6 +442,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   aiOpen: false,
   aiDraft: null,
   batchModalOpen: false,
+  batchPreselectedHostIds: null,
   composeDraft: null,
   hostProbes: {},
   probingHosts: false,
@@ -1142,7 +1149,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  setActiveTab: (tabId) => set({ activeTabId: tabId }),
+  setActiveTab: (tabId) =>
+    set((s) => ({
+      activeTabId: tabId,
+      tabs: s.tabs.map((t) => (t.id === tabId && t.hasBell ? { ...t, hasBell: false } : t)),
+    })),
+
+  markTabBell: (tabId) =>
+    set((s) => {
+      if (s.activeTabId === tabId) return s;
+      return {
+        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, hasBell: true } : t)),
+      };
+    }),
 
   setActivePane: (tabId, paneId) =>
     set((s) => ({
@@ -2064,7 +2083,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       aiDraft: { ...draft, nonce: Date.now() },
     }),
   clearAiDraft: () => set({ aiDraft: null }),
-  setBatchModalOpen: (open) => set({ batchModalOpen: open }),
+  setBatchModalOpen: (open, preselectedHostIds = null) =>
+    set({
+      batchModalOpen: open,
+      batchPreselectedHostIds: open ? preselectedHostIds : null,
+    }),
   pushComposeDraft: (text) => {
     const cur = get().settings;
     if (!cur.composeBarOpen) {

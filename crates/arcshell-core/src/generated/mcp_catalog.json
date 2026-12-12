@@ -716,6 +716,31 @@
         "idempotentHint": true,
         "openWorldHint": true
       }
+    },
+    {
+      "name": "crontab_list",
+      "title": "查看服务器 Crontab 定时任务",
+      "description": "List scheduled crontab entries (schedule, command, comment, enabled state) for the connected SSH user in structured JSON. Use during incident triage to check whether scheduled backups, log rotations, or scripts caused periodic CPU/IO spikes. Prefer this read-only tool over running raw crontab shell commands. Pass session_id or host_name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Active SSH session ID returned by ssh_connect or list_sessions."
+          },
+          "host_name": {
+            "type": "string",
+            "description": "Optional saved host name or ID to auto-connect if session_id is omitted."
+          }
+        }
+      },
+      "annotations": {
+        "title": "查看服务器 Crontab 定时任务",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
     }
   ]
 }

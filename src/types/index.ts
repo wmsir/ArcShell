@@ -423,6 +423,10 @@ export interface AppSettings {
   workspaces?: WorkspaceProfile[];
   sftpBookmarks?: Record<string, string[]>;
   selectionToolbarEnabled?: boolean;
+  alertCpuThreshold?: number;
+  alertMemThreshold?: number;
+  alertDiskThreshold?: number;
+  bellNotificationEnabled?: boolean;
 }
 
 export interface WorkspaceProfile {
@@ -741,6 +745,7 @@ export interface TabItem {
   activePaneId: string;
   maximizedPaneId: string | null;
   broadcastMode: boolean;
+  hasBell?: boolean;
 }
 
 export interface PendingMultilinePaste {

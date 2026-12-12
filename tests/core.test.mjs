@@ -31,6 +31,7 @@ const mcpCatalog = await loadTsModule("src/generated/mcpCatalog.ts");
 const legalDocs = await loadTsModule("src/lib/legalDocs.ts");
 const diffLib = await loadTsModule("src/lib/diff.ts");
 const themesLib = await loadTsModule("src/lib/themes.ts");
+const i18nLib = await loadTsModule("src/lib/i18nMessages.ts");
 
 test("updater: semver parsing and comparison", () => {
   assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
@@ -201,7 +202,7 @@ test("mcpPresets: generates valid configs for domestic and international clients
 });
 
 test("mcpCatalog: single-source generated catalog integrity and human formatters", () => {
-  assert.equal(mcpCatalog.MCP_TOOL_CATALOG.length, 19);
+  assert.equal(mcpCatalog.MCP_TOOL_CATALOG.length, 20);
   assert.equal(mcpCatalog.MCP_PROMPTS.length, 4);
   assert.equal(mcpCatalog.MCP_SERVER_META.defaultProtocolVersion, "2025-06-18");
   assert.equal(
@@ -314,4 +315,15 @@ test("themes: includes 8 classic terminal themes including Dracula, One Dark, Gr
   for (const id of ["arc-obsidian", "tokyo-night", "catppuccin-mocha", "nord-light", "dracula", "one-dark", "gruvbox-dark", "solarized-dark"]) {
     assert.ok(themesLib.TERMINAL_THEMES[id]?.theme?.background, `missing theme ${id}`);
   }
+});
+
+test("i18n: zh-CN and en-US dictionaries have 100% key parity and fallback cleanly", () => {
+  const zhKeys = Object.keys(i18nLib.MESSAGES["zh-CN"]).sort();
+  const enKeys = Object.keys(i18nLib.MESSAGES["en-US"]).sort();
+  assert.ok(zhKeys.length >= 60);
+  assert.deepEqual(enKeys, zhKeys);
+  assert.equal(i18nLib.normalizeLocale("en"), "en-US");
+  assert.equal(i18nLib.normalizeLocale("zh-CN"), "zh-CN");
+  assert.equal(i18nLib.translate("settings.title", "en-US"), "ArcShell Settings");
+  assert.equal(i18nLib.translate("settings.title", "zh-CN"), "ArcShell 全局设置");
 });

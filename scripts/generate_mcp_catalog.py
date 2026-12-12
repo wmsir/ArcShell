@@ -57,6 +57,7 @@ TOOL_ORDER = [
     "diagnose_host",
     "docker_inspect",
     "systemd_list",
+    "crontab_list",
 ]
 
 REQUIRED_PROTOCOL_VERSIONS = [

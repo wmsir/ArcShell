@@ -36,6 +36,7 @@ import {
   MCP_TOOL_CATALOG,
 } from "../generated/mcpCatalog";
 import { bridge, DEFAULT_WEB_MCP_SETTINGS, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import { formatDateShort } from "../lib/format";
 import { DEFAULT_HIGHLIGHT_RULES, validateHighlightPattern } from "../lib/highlightEngine";
 import {
@@ -114,6 +115,7 @@ export const SettingsModal: React.FC = () => {
     saveCloudSyncSecrets,
   } = useAppStore();
 
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
   const [newRuleName, setNewRuleName] = useState("");
   const [newRulePattern, setNewRulePattern] = useState("");
@@ -403,7 +405,7 @@ export const SettingsModal: React.FC = () => {
         <div className="px-4 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center justify-between shrink-0">
           <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
             <Settings className="w-4 h-4 text-[var(--accent)]" />
-            ArcShell 全局设置
+            {t("settings.title")}
           </span>
           <button
             type="button"
@@ -418,32 +420,32 @@ export const SettingsModal: React.FC = () => {
         <div className="px-4 pt-2 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)]/45 flex items-center gap-1.5 shrink-0 overflow-x-auto no-scrollbar">
           {(
             [
-              { id: "general", label: "外观与终端" },
-              { id: "highlight", label: "交互与高亮" },
-              { id: "security", label: "安全与密钥" },
-              { id: "backup", label: "备份与迁移" },
-              { id: "sync", label: "云同步 (E2EE)" },
-              { id: "mcp", label: "AI / MCP 接口" },
+              { id: "general", label: t("settings.tab.general") },
+              { id: "highlight", label: t("settings.tab.highlight") },
+              { id: "security", label: t("settings.tab.security") },
+              { id: "backup", label: t("settings.tab.backup") },
+              { id: "sync", label: t("settings.tab.sync") },
+              { id: "mcp", label: t("settings.tab.mcp") },
             ] as const
-          ).map((t) => (
+          ).map((tabItem) => (
             <button
-              key={t.id}
+              key={tabItem.id}
               type="button"
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => setActiveTab(tabItem.id)}
               className={`px-3 py-1.5 text-[12px] rounded-t-[6px] border-t border-x transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                activeTab === t.id
+                activeTab === tabItem.id
                   ? "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--accent)] font-semibold -mb-px pb-2"
                   : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              {t.id === "backup" && <Archive className="w-3.5 h-3.5" />}
-              {t.id === "sync" && <Cloud className="w-3.5 h-3.5" />}
-              {t.id === "mcp" && <Cpu className="w-3.5 h-3.5" />}
-              <span>{t.label}</span>
-              {t.id === "sync" && settings.cloudSync?.enabled && (
+              {tabItem.id === "backup" && <Archive className="w-3.5 h-3.5" />}
+              {tabItem.id === "sync" && <Cloud className="w-3.5 h-3.5" />}
+              {tabItem.id === "mcp" && <Cpu className="w-3.5 h-3.5" />}
+              <span>{tabItem.label}</span>
+              {tabItem.id === "sync" && settings.cloudSync?.enabled && (
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
               )}
-              {t.id === "mcp" && mcpCfg.enabled && (
+              {tabItem.id === "mcp" && mcpCfg.enabled && (
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--sig-emerald)]" />
               )}
             </button>
@@ -590,6 +592,67 @@ export const SettingsModal: React.FC = () => {
                   />
                 </div>
               </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    CPU 告警阈值 (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={99}
+                    value={settings.alertCpuThreshold ?? 85}
+                    onChange={(e) => {
+                      const v = Math.min(99, Math.max(50, Math.round(Number(e.target.value) || 85)));
+                      void updateSettings({ alertCpuThreshold: v });
+                    }}
+                    className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    内存告警阈值 (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={99}
+                    value={settings.alertMemThreshold ?? 90}
+                    onChange={(e) => {
+                      const v = Math.min(99, Math.max(50, Math.round(Number(e.target.value) || 90)));
+                      void updateSettings({ alertMemThreshold: v });
+                    }}
+                    className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    磁盘告警阈值 (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={99}
+                    value={settings.alertDiskThreshold ?? 90}
+                    onChange={(e) => {
+                      const v = Math.min(99, Math.max(50, Math.round(Number(e.target.value) || 90)));
+                      void updateSettings({ alertDiskThreshold: v });
+                    }}
+                    className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.bellNotificationEnabled !== false}
+                  onChange={(e) => void updateSettings({ bellNotificationEnabled: e.target.checked })}
+                  className="accent-[var(--accent)]"
+                />
+                <span>后台终端响铃 (BEL \x07) 时在标签栏高亮并弹出提醒（适合编译/备份完成通知）</span>
+              </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>

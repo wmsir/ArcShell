@@ -1,6 +1,7 @@
 import React from "react";
 import { Cloud, Cpu, Highlighter, Keyboard, Lock, Maximize2, Minimize2, ShieldCheck, Smartphone, Terminal, Unlock, Wifi, Zap } from "lucide-react";
 import { getOhosPlatformInfo, isOhosRuntime } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
 interface StatusBarProps {
@@ -31,6 +32,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     zenMode,
     toggleZenMode,
   } = useAppStore();
+  const { t } = useI18n();
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeSession = standalone
     ? standaloneSessionId
@@ -66,19 +68,19 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             }`}
           />
           <span className="truncate font-mono-code">
-            {activeSession ? activeSession.hostLabel : "就绪 · 未连接远程会话"}
+            {activeSession ? activeSession.hostLabel : t("status.idle")}
           </span>
         </span>
 
         {paneCount > 0 && (
           <span className="text-[var(--text-muted)] font-mono-code">
-            {paneCount} 窗格
+            {paneCount} {t("status.panes")}
           </span>
         )}
 
         {runningTx > 0 && (
           <span className="text-[var(--accent)] font-mono-code">
-            正在传输 {runningTx} 项
+            {t("status.transferring")} {runningTx}
           </span>
         )}
       </div>
@@ -94,10 +96,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                   ? "text-[var(--sig-amber)] bg-[var(--sig-amber)]/12"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
-              title="切换快捷命令栏 (Alt+Q)"
+              title={t("status.quickBarTip")}
             >
               <Zap className="w-3 h-3" />
-              <span className="hidden sm:inline">快捷栏</span>
+              <span className="hidden sm:inline">{t("status.quickBar")}</span>
             </button>
 
             <button
@@ -108,10 +110,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                   ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
-              title="切换命令行编排栏 (Alt+C)"
+              title={t("status.composeBarTip")}
             >
               <Terminal className="w-3 h-3" />
-              <span className="hidden sm:inline">编排栏</span>
+              <span className="hidden sm:inline">{t("status.composeBar")}</span>
             </button>
 
             <button
@@ -122,10 +124,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                   ? "text-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
-              title="切换关键字高亮引擎"
+              title={t("status.highlightTip")}
             >
               <Highlighter className="w-3 h-3" />
-              <span className="hidden md:inline">高亮</span>
+              <span className="hidden md:inline">{t("status.highlight")}</span>
             </button>
 
             {activeTab && activeTab.viewMode !== "sftp" && onToggleVirtualKeys && (
@@ -138,10 +140,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                     ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
-                title="显示/隐藏触控虚拟扩展键盘"
+                title={t("status.virtualKeysTip")}
               >
                 <Keyboard className="w-3 h-3" />
-                <span className="hidden md:inline">触控键</span>
+                <span className="hidden md:inline">{t("status.virtualKeys")}</span>
               </button>
             )}
 
@@ -154,10 +156,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                     ? "text-[var(--sig-crimson)] bg-[var(--sig-crimson)]/15"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
-                title="锁定/解锁当前窗格输入 (Alt+L)"
+                title={t("status.lockTip")}
               >
                 {activePaneLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                <span className="hidden md:inline">{activePaneLocked ? "已锁定" : "未锁"}</span>
+                <span className="hidden md:inline">{activePaneLocked ? t("status.locked") : t("status.unlocked")}</span>
               </button>
             )}
 
@@ -169,10 +171,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                   ? "text-[var(--sig-violet)] bg-[var(--sig-violet)]/15 font-semibold"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
-              title="切换全屏专注模式 (Alt+Z)"
+              title={t("status.zenTip")}
             >
               {zenMode ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-              <span className="hidden md:inline">{zenMode ? "退出专注" : "专注"}</span>
+              <span className="hidden md:inline">{zenMode ? t("status.exitZen") : t("status.zen")}</span>
             </button>
           </>
         )}
@@ -185,10 +187,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               ? "text-[var(--accent)] bg-[var(--accent-soft)]"
               : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
-          title="打开端到端加密云同步 (WebDAV E2EE)"
+          title={t("status.cloudSyncTip")}
         >
           <Cloud className="w-3 h-3" />
-          <span className="hidden lg:inline">云同步</span>
+          <span className="hidden lg:inline">{t("status.cloudSync")}</span>
         </button>
 
         <button
@@ -199,7 +201,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               ? "text-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12"
               : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
-          title="打开 AI / MCP 大模型接口配置"
+          title={t("status.mcpTip")}
         >
           <Cpu className="w-3 h-3" />
           <span>{mcpEnabled ? `MCP :${mcpPort}` : "MCP"}</span>

@@ -74,6 +74,7 @@ pub fn is_read_only_tool(tool: &str) -> bool {
             | "diagnose_host"
             | "docker_inspect"
             | "systemd_list"
+            | "crontab_list"
             | "ssh_disconnect"
     )
 }

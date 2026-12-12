@@ -377,3 +377,17 @@ Parameters:
 Errors:
 - `SESSION_NOT_FOUND`: No active session found. Pass host_name from list_hosts, or call ssh_connect first.
 - `HOST_NOT_FOUND`: Saved host not found. Call list_hosts to inspect available host names.
+
+### `crontab_list` — List scheduled crontab jobs (查看服务器 Crontab 定时任务)
+
+- Risk: `low` | `readOnlyHint=true` | `destructiveHint=false` | `idempotentHint=true` | `openWorldHint=true`
+
+List scheduled crontab entries (schedule, command, comment, enabled state) for the connected SSH user in structured JSON. Use during incident triage to check whether scheduled backups, log rotations, or scripts caused periodic CPU/IO spikes. Prefer this read-only tool over running raw crontab shell commands. Pass session_id or host_name.
+
+Parameters:
+- `session_id` (`string`, optional): Active SSH session ID returned by ssh_connect or list_sessions.
+- `host_name` (`string`, optional): Optional saved host name or ID to auto-connect if session_id is omitted.
+
+Errors:
+- `SESSION_NOT_FOUND`: No active session found. Pass host_name from list_hosts, or call ssh_connect first.
+- `HOST_NOT_FOUND`: Saved host not found. Call list_hosts to inspect available host names.
