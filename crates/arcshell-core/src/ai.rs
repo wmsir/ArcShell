@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 static INIT_RUSTLS_RING: Once = Once::new();
 
+#[allow(deprecated)]
 fn ensure_rustls_ring_provider() {
     INIT_RUSTLS_RING.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();

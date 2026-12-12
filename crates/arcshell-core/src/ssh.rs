@@ -2059,6 +2059,7 @@ mod tests {
             pending_prompts: Arc::new(std::sync::Mutex::new(HashMap::new())),
             on_host_key_prompt: None,
             remote_forwards: Arc::new(RwLock::new(HashMap::new())),
+            forward_agent: false,
         };
         assert!(!handler.check_server_key(&pub1).await.unwrap());
 
@@ -2145,6 +2146,7 @@ mod tests {
                 // Intentionally never resolve
             })),
             remote_forwards: Arc::new(RwLock::new(HashMap::new())),
+            forward_agent: false,
         };
 
         let timed = tokio::time::timeout(

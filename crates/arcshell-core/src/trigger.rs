@@ -1,5 +1,6 @@
-use crate::crypto::generate_totp_now;
+use crate::crypto::generate_totp_code;
 use crate::models::{HostConfig, LoginTriggerRule};
+use chrono::Utc;
 use regex::{Regex, RegexBuilder};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -98,10 +99,11 @@ fn expand_trigger_payload(template: &str, ctx: &TriggerContext) -> String {
         out = out.replace("{{password}}", pw);
     }
     if out.contains("{{totp}}") {
+        let now_secs = Utc::now().timestamp().max(0) as u64;
         let code = ctx
             .totp_secret
             .as_deref()
-            .and_then(|sec| generate_totp_now(sec).ok())
+            .and_then(|sec| generate_totp_code(sec, now_secs).ok())
             .unwrap_or_default();
         out = out.replace("{{totp}}", &code);
     }
