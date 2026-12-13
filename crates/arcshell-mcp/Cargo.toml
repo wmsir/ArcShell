@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 arcshell-core = { path = "../arcshell-core" }
 anyhow = "1"
-dirs = "6"
+dirs = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
