@@ -1,3 +1,4 @@
+mod account;
 mod local_shell;
 mod updater;
 
@@ -87,6 +88,92 @@ async fn check_for_update(
 }
 
 #[tauri::command]
+async fn get_fwpt_account(
+    state: State<'_, AppState>,
+) -> Result<account::AccountPublicView, String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || account::get_account_public(&dir))
+        .await
+        .map_err(|e| format!("读取账号状态失败：{e}"))
+}
+
+#[tauri::command]
+async fn login_fwpt_account(
+    state: State<'_, AppState>,
+    account: String,
+    password: String,
+) -> Result<account::AccountPublicView, String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || account::login_direct(&dir, account, password))
+        .await
+        .map_err(|e| format!("登录线程异常：{e}"))?
+}
+
+#[tauri::command]
+async fn register_fwpt_account(
+    state: State<'_, AppState>,
+    username: String,
+    password: String,
+    email: String,
+) -> Result<account::AccountPublicView, String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || account::register_direct(&dir, username, password, email))
+        .await
+        .map_err(|e| format!("注册线程异常：{e}"))?
+}
+
+#[tauri::command]
+async fn logout_fwpt_account(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || account::logout(&dir))
+        .await
+        .map_err(|e| format!("退出登录失败：{e}"))
+}
+
+#[tauri::command]
+async fn delete_fwpt_account(
+    state: State<'_, AppState>,
+    password: String,
+) -> Result<String, String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || account::delete_account(&dir, password))
+        .await
+        .map_err(|e| format!("注销线程异常：{e}"))?
+}
+
+#[tauri::command]
+async fn submit_app_feedback(
+    state: State<'_, AppState>,
+    input: account::FeedbackSubmitInput,
+) -> Result<serde_json::Value, String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || account::submit_feedback(&dir, input))
+        .await
+        .map_err(|e| format!("提交反馈线程异常：{e}"))?
+}
+
+#[tauri::command]
+async fn list_my_feedbacks(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    tokio::task::spawn_blocking(move || account::list_my_feedbacks(&dir))
+        .await
+        .map_err(|e| format!("加载反馈列表异常：{e}"))?
+}
+
+#[tauri::command]
+async fn mark_feedback_read(
+    state: State<'_, AppState>,
+    feedback_id: Option<i64>,
+    all: Option<bool>,
+) -> Result<(), String> {
+    let dir = state.core.storage.data_dir().to_path_buf();
+    let mark_all = all.unwrap_or(false);
+    tokio::task::spawn_blocking(move || account::mark_feedback_read(&dir, feedback_id, mark_all))
+        .await
+        .map_err(|e| format!("标记已读异常：{e}"))?
+}
+
+#[tauri::command]
 async fn list_hosts(state: State<'_, AppState>) -> Result<Vec<HostPublicView>, String> {
     Ok(state.core.storage.list_hosts().await)
 }
@@ -97,7 +184,12 @@ async fn upsert_host(
     state: State<'_, AppState>,
     input: HostInput,
 ) -> Result<HostPublicView, String> {
-    let out = state.core.storage.upsert_host(input).await.map_err(map_err)?;
+    let out = state
+        .core
+        .storage
+        .upsert_host(input)
+        .await
+        .map_err(map_err)?;
     let _ = app.emit("hosts-updated", ());
     Ok(out)
 }
@@ -108,7 +200,12 @@ async fn delete_host(
     state: State<'_, AppState>,
     host_id: String,
 ) -> Result<(), String> {
-    state.core.storage.delete_host(&host_id).await.map_err(map_err)?;
+    state
+        .core
+        .storage
+        .delete_host(&host_id)
+        .await
+        .map_err(map_err)?;
     let _ = app.emit("hosts-updated", ());
     Ok(())
 }
@@ -367,10 +464,7 @@ async fn set_app_lock_pin(
 }
 
 #[tauri::command]
-async fn verify_app_lock_pin(
-    state: State<'_, AppState>,
-    pin: String,
-) -> Result<bool, String> {
+async fn verify_app_lock_pin(state: State<'_, AppState>, pin: String) -> Result<bool, String> {
     Ok(state.core.storage.verify_app_lock_pin(&pin).await)
 }
 
@@ -431,11 +525,7 @@ async fn list_tunnels(
     state: State<'_, AppState>,
     session_id: Option<String>,
 ) -> Result<Vec<TunnelInfo>, String> {
-    Ok(state
-        .core
-        .tunnels
-        .list_tunnels(session_id.as_deref())
-        .await)
+    Ok(state.core.tunnels.list_tunnels(session_id.as_deref()).await)
 }
 
 #[tauri::command]
@@ -600,10 +690,8 @@ async fn zmodem_abort(state: State<'_, AppState>, pane_id: String) -> Result<(),
 
 #[tauri::command]
 async fn zmodem_send_zrinit(state: State<'_, AppState>, pane_id: String) -> Result<(), String> {
-    let hdr = arcshell_core::zmodem::build_zhex_header(
-        arcshell_core::zmodem::ZRINIT,
-        [0, 0, 0, 0x23],
-    );
+    let hdr =
+        arcshell_core::zmodem::build_zhex_header(arcshell_core::zmodem::ZRINIT, [0, 0, 0, 0x23]);
     state
         .core
         .write_shell(&pane_id, &hdr)
@@ -633,10 +721,8 @@ async fn zmodem_finish_receive(
     .map_err(|e| format!("zmodem extract task failed: {e}"))?
     .map_err(map_err)?;
 
-    let mut fin = arcshell_core::zmodem::build_zhex_header(
-        arcshell_core::zmodem::ZFIN,
-        [0, 0, 0, 0],
-    );
+    let mut fin =
+        arcshell_core::zmodem::build_zhex_header(arcshell_core::zmodem::ZFIN, [0, 0, 0, 0]);
     fin.extend_from_slice(b"OO");
     let _ = state.core.write_shell(&pane_id, &fin).await;
 
@@ -662,11 +748,7 @@ async fn resize_shell_pane(
 
 #[tauri::command]
 async fn close_shell_pane(state: State<'_, AppState>, pane_id: String) -> Result<(), String> {
-    state
-        .core
-        .close_shell(&pane_id)
-        .await
-        .map_err(map_err)
+    state.core.close_shell(&pane_id).await.map_err(map_err)
 }
 
 #[tauri::command]
@@ -767,7 +849,11 @@ async fn poll_server_metrics(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<ServerMetrics, String> {
-    state.core.poll_telemetry(&session_id).await.map_err(map_err)
+    state
+        .core
+        .poll_telemetry(&session_id)
+        .await
+        .map_err(map_err)
 }
 
 #[tauri::command]
@@ -1042,9 +1128,7 @@ async fn mcp_resolve_approval(
 }
 
 #[tauri::command]
-async fn mcp_verify_audit_chain(
-    state: State<'_, AppState>,
-) -> Result<McpAuditChainStatus, String> {
+async fn mcp_verify_audit_chain(state: State<'_, AppState>) -> Result<McpAuditChainStatus, String> {
     Ok(state.mcp.engine.verify_audit_chain().await)
 }
 
@@ -1060,7 +1144,10 @@ async fn mcp_remove_approved_pattern(
     pattern_id: String,
 ) -> Result<AppSettings, String> {
     let mut settings = state.core.storage.get_settings().await;
-    settings.mcp.approved_patterns.retain(|p| p.id != pattern_id);
+    settings
+        .mcp
+        .approved_patterns
+        .retain(|p| p.id != pattern_id);
     let saved = state
         .core
         .storage
@@ -1190,10 +1277,7 @@ fn encode_query_component(raw: &str) -> String {
 }
 
 #[tauri::command]
-async fn open_sftp_window(
-    app: AppHandle,
-    session_id: Option<String>,
-) -> Result<String, String> {
+async fn open_sftp_window(app: AppHandle, session_id: Option<String>) -> Result<String, String> {
     let label = "sftp-main".to_string();
     let clean_sid = session_id
         .as_deref()
@@ -1212,7 +1296,10 @@ async fn open_sftp_window(
     }
 
     let url_str = match clean_sid {
-        Some(ref sid) => format!("index.html?mode=sftp&session={}", encode_query_component(sid)),
+        Some(ref sid) => format!(
+            "index.html?mode=sftp&session={}",
+            encode_query_component(sid)
+        ),
         None => "index.html?mode=sftp".to_string(),
     };
 
@@ -1244,7 +1331,11 @@ async fn export_ssh_config(
     include_notes: Option<bool>,
 ) -> Result<String, String> {
     let notes = include_notes.unwrap_or(true);
-    if let Some(sid) = session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(sid) = session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if let Some(meta) = state.core.ssh.get_session_export_meta(sid).await {
             let saved_hosts = state.core.storage.list_hosts().await;
             let matched = meta
@@ -1377,10 +1468,7 @@ async fn set_ai_api_key(
 }
 
 #[tauri::command]
-async fn ai_chat(
-    state: State<'_, AppState>,
-    req: AiChatRequest,
-) -> Result<AiChatResponse, String> {
+async fn ai_chat(state: State<'_, AppState>, req: AiChatRequest) -> Result<AiChatResponse, String> {
     state.core.ai_chat(req).await.map_err(map_err)
 }
 
@@ -1735,6 +1823,14 @@ pub fn run() {
             open_data_dir,
             get_app_meta,
             check_for_update,
+            get_fwpt_account,
+            login_fwpt_account,
+            register_fwpt_account,
+            logout_fwpt_account,
+            delete_fwpt_account,
+            submit_app_feedback,
+            list_my_feedbacks,
+            mark_feedback_read,
             open_logs_dir,
             export_diagnostics_report,
             get_license_status,

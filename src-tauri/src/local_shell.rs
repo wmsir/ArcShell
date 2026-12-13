@@ -72,7 +72,12 @@ fn find_git_bash() -> Option<std::path::PathBuf> {
         }
     }
     let from_git = find_in_path("git.exe")
-        .and_then(|git_exe| git_exe.parent().and_then(|p| p.parent()).map(std::path::Path::to_path_buf))
+        .and_then(|git_exe| {
+            git_exe
+                .parent()
+                .and_then(|p| p.parent())
+                .map(std::path::Path::to_path_buf)
+        })
         .map(|root| root.join("bin").join("bash.exe"))
         .filter(|bash| bash.is_file());
     from_git
@@ -268,11 +273,7 @@ impl LocalShellManager {
         .await
         .map_err(|e| anyhow!("local shell spawn task failed: {e}"))??;
 
-        let previous = self
-            .panes
-            .lock()
-            .await
-            .insert(pane_id.to_string(), handle);
+        let previous = self.panes.lock().await.insert(pane_id.to_string(), handle);
         if let Some(prev) = previous {
             let _ = tokio::task::spawn_blocking(move || {
                 if let Ok(mut k) = prev.killer.lock() {
@@ -329,7 +330,10 @@ impl LocalShellManager {
             }
             {
                 let mut guard = panes_ref.lock().await;
-                if guard.get(&pid).is_some_and(|h| h.instance_id == instance_id) {
+                if guard
+                    .get(&pid)
+                    .is_some_and(|h| h.instance_id == instance_id)
+                {
                     guard.remove(&pid);
                 }
             }

@@ -780,3 +780,42 @@ export interface ConfigBundleImportResult {
   settingsUpdated: boolean;
   merge: boolean;
 }
+
+export interface FwptAccountView {
+  loggedIn: boolean;
+  sub: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
+export interface FeedbackSubmitInput {
+  category: "bug" | "feature" | "ux" | "license" | "other";
+  rating: number;
+  title: string;
+  content: string;
+  contact: string;
+  includeDiagnostics: boolean;
+  diagnosticsSummary?: Record<string, unknown>;
+}
+
+export interface FeedbackTicketItem {
+  id: number;
+  ticket_no: string;
+  app_key: string;
+  app_name: string;
+  category: string;
+  rating: number;
+  title: string;
+  content: string;
+  status: string;
+  admin_reply: string;
+  replied_at: string;
+  user_read: boolean;
+  created_at: string;
+}
+
+export interface FeedbackMineResponse {
+  items: FeedbackTicketItem[];
+  unread_count: number;
+}

@@ -7,6 +7,7 @@ import {
   FolderTree,
   KeyRound,
   Layers,
+  MessageSquarePlus,
   Radio,
   Server,
   Sparkles,
@@ -42,6 +43,9 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
     openSftpTab,
     keyManagerOpen,
     setKeyManagerOpen,
+    feedbackModalOpen,
+    setFeedbackModalOpen,
+    feedbackUnreadCount,
   } = useAppStore();
 
   const { t } = useI18n();
@@ -157,6 +161,22 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
           <Code2 className="w-[18px] h-[18px]" />,
           toggleSnippets
         )}
+        <button
+          type="button"
+          onClick={() => setFeedbackModalOpen(true)}
+          title="登录 / 意见反馈与官方回复"
+          aria-label="意见反馈与官方回复"
+          className={`relative w-9 h-9 rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
+            feedbackModalOpen
+              ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+          }`}
+        >
+          <MessageSquarePlus className="w-[18px] h-[18px]" />
+          {feedbackUnreadCount > 0 && (
+            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[var(--sig-crimson)]" />
+          )}
+        </button>
       </div>
     </aside>
   );

@@ -239,6 +239,8 @@ interface AppState {
   settingsOpen: boolean;
   shortcutsOpen: boolean;
   aboutOpen: boolean;
+  feedbackModalOpen: boolean;
+  feedbackUnreadCount: number;
   replayModalOpen: boolean;
   keyManagerOpen: boolean;
   editorState: EditorState | null;
@@ -378,6 +380,8 @@ interface AppState {
   setSettingsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
+  setFeedbackModalOpen: (open: boolean) => void;
+  setFeedbackUnreadCount: (count: number) => void;
   setReplayModalOpen: (open: boolean) => void;
   setKeyManagerOpen: (open: boolean) => void;
   setEditorState: (s: EditorState | null) => void;
@@ -477,6 +481,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   settingsOpen: false,
   shortcutsOpen: false,
   aboutOpen: false,
+  feedbackModalOpen: false,
+  feedbackUnreadCount: 0,
   replayModalOpen: false,
   keyManagerOpen: false,
   editorState: null,
@@ -2015,6 +2021,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   setAboutOpen: (open) => set({ aboutOpen: open }),
+  setFeedbackModalOpen: (open) => set({ feedbackModalOpen: open }),
+  setFeedbackUnreadCount: (count) => set({ feedbackUnreadCount: Math.max(0, count) }),
   setReplayModalOpen: (open) => set({ replayModalOpen: open }),
   setKeyManagerOpen: (open) => set({ keyManagerOpen: open }),
   setEditorState: (s) => set({ editorState: s }),

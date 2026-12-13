@@ -78,6 +78,9 @@ const ShortcutsModal = lazy(() =>
 const AboutModal = lazy(() =>
   import("./components/AboutModal").then((m) => ({ default: m.AboutModal }))
 );
+const AccountFeedbackModal = lazy(() =>
+  import("./components/AccountFeedbackModal").then((m) => ({ default: m.AccountFeedbackModal }))
+);
 const SessionReplayModal = lazy(() =>
   import("./components/SessionReplayModal").then((m) => ({ default: m.SessionReplayModal }))
 );
@@ -105,6 +108,8 @@ export const App: React.FC = () => {
     setSettingsOpen,
     setShortcutsOpen,
     setAboutOpen,
+    setFeedbackModalOpen,
+    setFeedbackUnreadCount,
     toggleAi,
     setBatchModalOpen,
     toggleZenMode,
@@ -140,6 +145,7 @@ export const App: React.FC = () => {
     settingsOpen,
     shortcutsOpen,
     aboutOpen,
+    feedbackModalOpen,
     replayModalOpen,
     batchModalOpen,
     keyManagerOpen,
@@ -214,6 +220,7 @@ export const App: React.FC = () => {
         commandPaletteOpen ||
         shortcutsOpen ||
         aboutOpen ||
+        feedbackModalOpen ||
         batchModalOpen ||
         settingsOpen ||
         keyManagerOpen ||
@@ -245,6 +252,10 @@ export const App: React.FC = () => {
       }
       if (aboutOpen) {
         setAboutOpen(false);
+        return true;
+      }
+      if (feedbackModalOpen) {
+        setFeedbackModalOpen(false);
         return true;
       }
       if (batchModalOpen) {
@@ -284,6 +295,7 @@ export const App: React.FC = () => {
     commandPaletteOpen,
     shortcutsOpen,
     aboutOpen,
+    feedbackModalOpen,
     batchModalOpen,
     settingsOpen,
     keyManagerOpen,
@@ -297,6 +309,7 @@ export const App: React.FC = () => {
     setCommandPaletteOpen,
     setShortcutsOpen,
     setAboutOpen,
+    setFeedbackModalOpen,
     setBatchModalOpen,
     setSettingsOpen,
     setKeyManagerOpen,
@@ -306,6 +319,16 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void bootstrap().then(() => {
+      if (isTauriRuntime()) {
+        void bridge
+          .getFwptAccount()
+          .then((acc) => {
+            if (acc.loggedIn) {
+              return bridge.listMyFeedbacks().then((d) => setFeedbackUnreadCount(d.unread_count || 0));
+            }
+          })
+          .catch(() => {});
+      }
       if (isStandaloneSftp) {
         void syncActiveBackendSessions();
       }
@@ -980,6 +1003,7 @@ export const App: React.FC = () => {
         {settingsOpen && <SettingsModal />}
         {shortcutsOpen && <ShortcutsModal />}
         {aboutOpen && <AboutModal />}
+        {feedbackModalOpen && <AccountFeedbackModal />}
         {replayModalOpen && <SessionReplayModal />}
         {batchModalOpen && <BatchExecModal />}
         {keyManagerOpen && <KeyManagerModal />}

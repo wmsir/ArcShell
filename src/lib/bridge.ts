@@ -35,6 +35,9 @@ import type {
   CreateTunnelRequest,
   CrontabJob,
   DockerContainerInfo,
+  FeedbackMineResponse,
+  FeedbackSubmitInput,
+  FwptAccountView,
   GenerateKeyRequest,
   HostInput,
   HostKeyPromptEvent,
@@ -2318,5 +2321,63 @@ export const bridge = {
       timestampSec: Math.floor(Date.now() / 1000),
       message: `【Demo 模拟拉取】已解密${merge ? "合并" : "恢复"}云端密库`,
     };
+  },
+
+  async getFwptAccount(): Promise<FwptAccountView> {
+    if (isTauriRuntime()) {
+      return callBackend<FwptAccountView>("get_fwpt_account");
+    }
+    return { loggedIn: false, sub: "", name: "", email: "", role: "" };
+  },
+
+  async loginFwptAccount(account: string, password: string): Promise<FwptAccountView> {
+    if (isTauriRuntime()) {
+      return callBackend<FwptAccountView>("login_fwpt_account", { account, password });
+    }
+    throw new Error("请在桌面客户端或官网 https://fwpt.cn 登录 FWPT 通行证账号");
+  },
+
+  async registerFwptAccount(
+    username: string,
+    password: string,
+    email: string
+  ): Promise<FwptAccountView> {
+    if (isTauriRuntime()) {
+      return callBackend<FwptAccountView>("register_fwpt_account", { username, password, email });
+    }
+    throw new Error("请在桌面客户端或官网 https://fwpt.cn 注册 FWPT 通行证账号");
+  },
+
+  async logoutFwptAccount(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>("logout_fwpt_account");
+    }
+  },
+
+  async deleteFwptAccount(password: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return callBackend<string>("delete_fwpt_account", { password });
+    }
+    throw new Error("请在桌面客户端或官网个人中心执行注销账号");
+  },
+
+  async submitAppFeedback(input: FeedbackSubmitInput): Promise<{ data?: { ticket_no?: string } }> {
+    if (isTauriRuntime()) {
+      return callBackend<{ data?: { ticket_no?: string } }>("submit_app_feedback", { input });
+    }
+    throw new Error("请先登录 FWPT 账号后再提交意见反馈");
+  },
+
+  async listMyFeedbacks(): Promise<FeedbackMineResponse> {
+    if (isTauriRuntime()) {
+      return callBackend<FeedbackMineResponse>("list_my_feedbacks");
+    }
+    return { items: [], unread_count: 0 };
+  },
+
+  async markFeedbackRead(feedbackId: number | null, all = false): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>("mark_feedback_read", { feedbackId, all });
+    }
   },
 };

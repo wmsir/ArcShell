@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Info,
   KeyRound,
+  MessageSquarePlus,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -23,7 +24,6 @@ import {
   DOMESTIC_DOWNLOAD_PAGE,
   formatAssetSize,
   getCachedUpdateResult,
-  GITHUB_ISSUES_PAGE,
   subscribeUpdateResult,
   type UpdateCheckResult,
 } from "../lib/updater";
@@ -38,7 +38,7 @@ const COMMERCIAL_LICENSE_URL =
   "https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md";
 
 export const AboutModal: React.FC = () => {
-  const { aboutOpen, setAboutOpen, settings, updateSettings } = useAppStore();
+  const { aboutOpen, setAboutOpen, setFeedbackModalOpen, settings, updateSettings } = useAppStore();
   const [meta, setMeta] = useState<AppMeta | null>(null);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [licenseDraft, setLicenseDraft] = useState("");
@@ -610,11 +610,14 @@ export const AboutModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => void bridge.openUrl(GITHUB_ISSUES_PAGE)}
+              onClick={() => {
+                setAboutOpen(false);
+                setFeedbackModalOpen(true);
+              }}
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
-              <ExternalLink className="w-3 h-3" />
-              <span>问题反馈 / Issues</span>
+              <MessageSquarePlus className="w-3 h-3" />
+              <span>意见反馈 / 官方工单</span>
             </button>
           </div>
         </div>

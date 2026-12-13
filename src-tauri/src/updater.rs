@@ -101,10 +101,7 @@ struct ParsedSemver {
 }
 
 pub fn normalize_version(raw: &str) -> String {
-    raw.trim()
-        .trim_start_matches(['v', 'V'])
-        .trim()
-        .to_string()
+    raw.trim().trim_start_matches(['v', 'V']).trim().to_string()
 }
 
 fn parse_semver(raw: &str) -> Option<ParsedSemver> {
@@ -372,7 +369,15 @@ fn parse_domestic_manifest(
     let stable_raw = data.version.or(data.tag_name).unwrap_or_default();
     let raw_ver = if channel == "beta" {
         if let Some(ref bv) = data.beta_version {
-            if compare_semver(bv, if stable_raw.is_empty() { "0.0.0" } else { &stable_raw }) >= 0 {
+            if compare_semver(
+                bv,
+                if stable_raw.is_empty() {
+                    "0.0.0"
+                } else {
+                    &stable_raw
+                },
+            ) >= 0
+            {
                 bv.clone()
             } else {
                 stable_raw
@@ -441,7 +446,10 @@ fn parse_github_release(
     channel: &str,
     prefer_portable: bool,
 ) -> Option<UpdateCheckResult> {
-    let raw_ver = data.tag_name.or_else(|| data.name.clone()).unwrap_or_default();
+    let raw_ver = data
+        .tag_name
+        .or_else(|| data.name.clone())
+        .unwrap_or_default();
     let latest_version = normalize_version(&raw_ver);
     if latest_version.is_empty() {
         return None;
@@ -471,7 +479,12 @@ fn parse_github_release(
     })
 }
 
-fn fetch_json_text(agent: &ureq::Agent, url: &str, current: &str, accept: &str) -> Result<String, String> {
+fn fetch_json_text(
+    agent: &ureq::Agent,
+    url: &str,
+    current: &str,
+    accept: &str,
+) -> Result<String, String> {
     let resp = agent
         .get(url)
         .set("User-Agent", &format!("ArcShell/{current}"))
@@ -533,7 +546,9 @@ pub fn check(channel: &str, prefer_portable: bool) -> Result<UpdateCheckResult, 
             "application/vnd.github+json",
         )
         .ok()
-        .and_then(|text| serde_json::from_str::<Vec<GithubRelease>>(text.trim_start_matches('\u{feff}')).ok())
+        .and_then(|text| {
+            serde_json::from_str::<Vec<GithubRelease>>(text.trim_start_matches('\u{feff}')).ok()
+        })
         .and_then(|list| list.into_iter().find(|r| !r.draft))
         .and_then(|r| parse_github_release(r, current, "beta", prefer_portable))
     } else {
@@ -544,7 +559,9 @@ pub fn check(channel: &str, prefer_portable: bool) -> Result<UpdateCheckResult, 
             "application/vnd.github+json",
         )
         .ok()
-        .and_then(|text| serde_json::from_str::<GithubRelease>(text.trim_start_matches('\u{feff}')).ok())
+        .and_then(|text| {
+            serde_json::from_str::<GithubRelease>(text.trim_start_matches('\u{feff}')).ok()
+        })
         .filter(|r| !r.draft)
         .and_then(|r| parse_github_release(r, current, "stable", prefer_portable))
     };
