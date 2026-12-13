@@ -15,7 +15,7 @@ russh = { version = "0.65", default-features = false, features = ["ring", "flate
 russh-sftp = "4.0"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 argon2 = "0.6"
 ring = "0.17"
 sha2 = "0.10"
