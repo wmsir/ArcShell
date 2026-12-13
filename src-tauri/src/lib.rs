@@ -1,4 +1,5 @@
 mod local_shell;
+mod updater;
 
 use arcshell_core::batch::BatchProgressCallback;
 use arcshell_core::diagnostics::{
@@ -70,6 +71,19 @@ struct SftpListPayload {
 
 fn map_err(e: anyhow::Error) -> String {
     format!("{e:#}")
+}
+
+#[tauri::command]
+async fn check_for_update(
+    state: State<'_, AppState>,
+    channel: Option<String>,
+) -> Result<updater::UpdateCheckResult, String> {
+    let ch = channel.unwrap_or_else(|| "stable".to_string());
+    let prefer_portable =
+        is_portable_data_dir(state.core.storage.data_dir()) || updater::is_running_portable();
+    tokio::task::spawn_blocking(move || updater::check(&ch, prefer_portable))
+        .await
+        .map_err(|e| format!("检查更新线程异常：{e}"))?
 }
 
 #[tauri::command]
@@ -1720,6 +1734,7 @@ pub fn run() {
             get_data_dir,
             open_data_dir,
             get_app_meta,
+            check_for_update,
             open_logs_dir,
             export_diagnostics_report,
             get_license_status,

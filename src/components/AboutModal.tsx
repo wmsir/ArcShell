@@ -21,7 +21,10 @@ import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import {
   checkForUpdates,
   DOMESTIC_DOWNLOAD_PAGE,
+  formatAssetSize,
+  getCachedUpdateResult,
   GITHUB_ISSUES_PAGE,
+  subscribeUpdateResult,
   type UpdateCheckResult,
 } from "../lib/updater";
 import type { LegalDocTab } from "../lib/legalDocs";
@@ -43,7 +46,9 @@ export const AboutModal: React.FC = () => {
   const [showLicBox, setShowLicBox] = useState(false);
   const licFileRef = useRef<HTMLInputElement>(null);
   const [checking, setChecking] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(() =>
+    getCachedUpdateResult()
+  );
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [exportingDiag, setExportingDiag] = useState(false);
   const [legalDocTab, setLegalDocTab] = useState<LegalDocTab | null>(null);
@@ -51,9 +56,15 @@ export const AboutModal: React.FC = () => {
   const isOhos = isOhosRuntime();
   const isDesktop = isTauriRuntime();
   const currentVersion =
-    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.4");
+    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.8.1");
   const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
   const autoCheck = settings.checkUpdates !== false;
+
+  useEffect(() => {
+    return subscribeUpdateResult((next) => {
+      if (next) setUpdateResult(next);
+    });
+  }, []);
 
   useEffect(() => {
     if (!aboutOpen) {
@@ -488,14 +499,31 @@ export const AboutModal: React.FC = () => {
                       </p>
                     )}
                     {updateResult.hasUpdate && (
-                      <button
-                        type="button"
-                        onClick={() => void bridge.openUrl(updateResult.releaseUrl)}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>打开下载页面</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                        {updateResult.assetUrl && (
+                          <button
+                            type="button"
+                            onClick={() => void bridge.openUrl(updateResult.assetUrl!)}
+                            className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-white hover:brightness-110 inline-flex items-center gap-1.5 text-[11.5px] font-medium cursor-pointer"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>
+                              下载安装包
+                              {formatAssetSize(updateResult.assetSize)
+                                ? ` (${formatAssetSize(updateResult.assetSize)})`
+                                : ""}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void bridge.openUrl(updateResult.releaseUrl)}
+                          className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>打开发布页面</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}

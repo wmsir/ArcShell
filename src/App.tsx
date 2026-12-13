@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { HardDrive, Minus, Settings, Square, SunMoon, X } from "lucide-react";
+import { AlertTriangle, Download, HardDrive, Minus, Settings, Square, SunMoon, X } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { ActivityRail } from "./components/ActivityRail";
 import { AiAssistantPanel } from "./components/AiAssistantPanel";
@@ -21,7 +21,13 @@ import {
   isOhosTouchDevice,
   isTauriRuntime,
 } from "./lib/bridge";
-import { checkForUpdates } from "./lib/updater";
+import {
+  checkForUpdates,
+  formatAssetSize,
+  getSkippedUpdateVersion,
+  setSkippedUpdateVersion,
+  type UpdateCheckResult,
+} from "./lib/updater";
 import {
   cancelPaneZmodemCapture,
   encodeBytesToBase64,
@@ -327,8 +333,9 @@ export const App: React.FC = () => {
     };
   }, [isStandaloneSftp, syncActiveBackendSessions]);
 
-  // Optional quiet startup update check on desktop after privacy consent
+  // Quiet startup update check on desktop after privacy consent (main window only, single weak-network retry)
   const updateCheckedRef = useRef(false);
+  const [updateNotice, setUpdateNotice] = useState<UpdateCheckResult | null>(null);
   useEffect(() => {
     if (
       updateCheckedRef.current ||
@@ -342,39 +349,40 @@ export const App: React.FC = () => {
       return;
     }
     updateCheckedRef.current = true;
-    const currentVer = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.3";
+    const currentVer = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.8.1";
     const channel = settings.updateChannel === "beta" ? "beta" : "stable";
-    const timer = window.setTimeout(() => {
-      void checkForUpdates(currentVer, channel, 6000)
+    let cancelled = false;
+    let retryTimer: number | null = null;
+
+    const runCheck = (allowRetry: boolean) => {
+      void checkForUpdates(currentVer, channel, 8000)
         .then((res) => {
-          if (res.mandatoryUpgrade) {
-            toast.warning(`ArcShell 安全更新 v${res.latestVersion} 已发布，建议立即升级`, {
-              action: {
-                label: "查看详情",
-                onClick: () => setAboutOpen(true),
-              },
-            });
-          } else if (res.hasUpdate) {
-            toast.info(`发现 ArcShell 新版本 v${res.latestVersion}`, {
-              action: {
-                label: "前往更新",
-                onClick: () => setAboutOpen(true),
-              },
-            });
-          }
+          if (cancelled || !res.hasUpdate) return;
+          const skipped = getSkippedUpdateVersion();
+          if (!res.mandatoryUpgrade && skipped && skipped === res.latestVersion) return;
+          setUpdateNotice(res);
         })
         .catch(() => {
-          // Silent on offline / air-gapped networks
+          if (!cancelled && allowRetry) {
+            retryTimer = window.setTimeout(() => {
+              if (!cancelled) runCheck(false);
+            }, 12000);
+          }
         });
-    }, 3500);
-    return () => window.clearTimeout(timer);
+    };
+
+    const timer = window.setTimeout(() => runCheck(true), 1800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
   }, [
     initialized,
     isStandaloneSftp,
     settings.privacyConsentAccepted,
     settings.checkUpdates,
     settings.updateChannel,
-    setAboutOpen,
   ]);
 
   // Suppress WebView2 / Chromium default browser context menu ("Web capture", "Save as", "Print", "Inspect")
@@ -985,6 +993,81 @@ export const App: React.FC = () => {
         <PrivacyConsentModal />
         <OnboardingModal />
       </Suspense>
+      {updateNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-8 right-4 z-40 w-[336px] max-w-[calc(100vw-2rem)] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl p-3.5 space-y-2.5 text-[12px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              {updateNotice.mandatoryUpgrade ? (
+                <AlertTriangle className="w-4 h-4 text-[var(--sig-crimson)] shrink-0 mt-0.5" />
+              ) : (
+                <Download className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+              )}
+              <div className="min-w-0">
+                <div className="font-semibold text-[var(--text-primary)] leading-snug">
+                  {updateNotice.mandatoryUpgrade
+                    ? `ArcShell 安全更新 v${updateNotice.latestVersion} 已发布`
+                    : `ArcShell v${updateNotice.latestVersion} 已发布`}
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                  当前版本 v{updateNotice.currentVersion} ·{" "}
+                  {updateNotice.source === "fwpt" ? "fwpt.cn 国内镜像" : "GitHub"}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUpdateNotice(null)}
+              aria-label="关闭更新提示"
+              className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                const targetUrl = updateNotice.assetUrl || updateNotice.releaseUrl;
+                void bridge.openUrl(targetUrl);
+              }}
+              className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-white hover:brightness-110 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
+              <span>
+                {updateNotice.assetUrl
+                  ? `下载安装包${formatAssetSize(updateNotice.assetSize) ? ` (${formatAssetSize(updateNotice.assetSize)})` : ""}`
+                  : "立即下载"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAboutOpen(true);
+                setUpdateNotice(null);
+              }}
+              className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11.5px] text-[var(--text-primary)] cursor-pointer"
+            >
+              详情
+            </button>
+            {!updateNotice.mandatoryUpgrade && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSkippedUpdateVersion(updateNotice.latestVersion);
+                  setUpdateNotice(null);
+                }}
+                className="h-7 px-2 rounded-[5px] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer ml-auto"
+              >
+                跳过此版本
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <Toaster
         position="bottom-right"
         theme={settings.theme === "light" ? "light" : "dark"}

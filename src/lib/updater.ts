@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { UpdateChannel } from "../types";
 
 export const DOMESTIC_UPDATE_MANIFEST = "https://fwpt.cn/downloads/arcshell/latest.json";
@@ -11,6 +12,8 @@ export const GITHUB_RELEASES_PAGE = "https://github.com/wmsir/ArcShell/releases"
 export const GITHUB_ISSUES_PAGE = "https://github.com/wmsir/ArcShell/issues";
 export const CURRENT_PRIVACY_CONSENT_VERSION = "2026-12-07";
 
+const SKIPPED_VERSION_KEY = "arcshell.skippedUpdateVersion";
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
@@ -23,6 +26,9 @@ export interface UpdateCheckResult {
   publishedAt: string;
   source: "fwpt" | "github";
   channel: UpdateChannel;
+  assetUrl?: string;
+  assetName?: string;
+  assetSize?: number;
 }
 
 interface ParsedSemver {
@@ -30,6 +36,56 @@ interface ParsedSemver {
   minor: number;
   patch: number;
   pre: string[];
+}
+
+let cachedUpdateResult: UpdateCheckResult | null = null;
+const updateListeners = new Set<(res: UpdateCheckResult | null) => void>();
+
+export function getCachedUpdateResult(): UpdateCheckResult | null {
+  return cachedUpdateResult;
+}
+
+export function setCachedUpdateResult(res: UpdateCheckResult | null): void {
+  cachedUpdateResult = res;
+  updateListeners.forEach((cb) => cb(res));
+}
+
+export function subscribeUpdateResult(
+  cb: (res: UpdateCheckResult | null) => void
+): () => void {
+  updateListeners.add(cb);
+  return () => {
+    updateListeners.delete(cb);
+  };
+}
+
+export function getSkippedUpdateVersion(): string {
+  try {
+    return (globalThis.localStorage?.getItem(SKIPPED_VERSION_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function setSkippedUpdateVersion(version: string): void {
+  try {
+    const clean = normalizeVersion(version);
+    if (clean) {
+      globalThis.localStorage?.setItem(SKIPPED_VERSION_KEY, clean);
+    } else {
+      globalThis.localStorage?.removeItem(SKIPPED_VERSION_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+export function formatAssetSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 export function normalizeVersion(raw: string): string {
@@ -184,6 +240,11 @@ export function parseGithubRelease(
   };
 }
 
+function appendCacheBuster(url: string): string {
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}t=${Math.floor(Date.now() / 1000)}`;
+}
+
 async function fetchJsonWithTimeout<T>(
   url: string,
   headers: Record<string, string>,
@@ -207,48 +268,95 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
+function isTauriDesktop(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean((window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
+
 /**
- * Checks for updates with domestic mirror priority (`fwpt.cn`) and automatic fallback
- * to GitHub Releases when the mirror manifest is unavailable.
+ * Checks for updates via native Rust backend in Tauri desktop (immune to WebView CORS/CSP
+ * and capable of matching exact platform/arch/portable installers), falling back to
+ * cache-busted JS fetch in browser preview or Node test environments.
  */
 export async function checkForUpdates(
   currentVersion: string,
   channel: UpdateChannel = "stable",
   timeoutMs = 8000
 ): Promise<UpdateCheckResult> {
-  // 1. Primary: domestic mirror manifest on fwpt.cn
+  if (isTauriDesktop()) {
+    const nativeRes = await invoke<UpdateCheckResult>("check_for_update", { channel });
+    const normalized: UpdateCheckResult = {
+      ...nativeRes,
+      releaseUrl: sanitizeReleaseUrl(nativeRes.releaseUrl, DOMESTIC_DOWNLOAD_PAGE),
+      assetUrl: nativeRes.assetUrl
+        ? sanitizeReleaseUrl(nativeRes.assetUrl, "")
+        : "",
+      source: nativeRes.source === "github" ? "github" : "fwpt",
+      channel: nativeRes.channel === "beta" ? "beta" : "stable",
+    };
+    setCachedUpdateResult(normalized);
+    return normalized;
+  }
+
+  // 1. Primary: domestic mirror manifest on fwpt.cn (with cache-busting timestamp)
+  let domesticResult: UpdateCheckResult | null = null;
   try {
     const manifest = await fetchJsonWithTimeout<DomesticManifestPayload>(
-      DOMESTIC_UPDATE_MANIFEST,
+      appendCacheBuster(DOMESTIC_UPDATE_MANIFEST),
       { Accept: "application/json" },
       Math.min(timeoutMs, 5000)
     );
-    const parsed = parseDomesticManifest(manifest, currentVersion, channel);
-    if (parsed) return parsed;
+    domesticResult = parseDomesticManifest(manifest, currentVersion, channel);
+    if (domesticResult && domesticResult.hasUpdate) {
+      setCachedUpdateResult(domesticResult);
+      return domesticResult;
+    }
   } catch {
     // Fall through cleanly to GitHub Releases API
   }
 
-  // 2. Fallback: GitHub Releases API
-  if (channel === "beta") {
-    const releases = await fetchJsonWithTimeout<GithubReleasePayload[]>(
-      GITHUB_RELEASES_ALL_API,
-      { Accept: "application/vnd.github+json" },
-      timeoutMs
-    );
-    const candidate = (Array.isArray(releases) ? releases : []).find((r) => !r.draft);
-    if (candidate) {
-      const parsed = parseGithubRelease(candidate, currentVersion, "beta");
-      if (parsed) return parsed;
+  // 2. Fallback / cross-check: GitHub Releases API
+  let githubResult: UpdateCheckResult | null = null;
+  try {
+    if (channel === "beta") {
+      const releases = await fetchJsonWithTimeout<GithubReleasePayload[]>(
+        GITHUB_RELEASES_ALL_API,
+        { Accept: "application/vnd.github+json" },
+        timeoutMs
+      );
+      const candidate = (Array.isArray(releases) ? releases : []).find((r) => !r.draft);
+      if (candidate) {
+        githubResult = parseGithubRelease(candidate, currentVersion, "beta");
+      }
+    } else {
+      const data = await fetchJsonWithTimeout<GithubReleasePayload>(
+        GITHUB_RELEASES_API,
+        { Accept: "application/vnd.github+json" },
+        timeoutMs
+      );
+      githubResult = parseGithubRelease(data, currentVersion, "stable");
     }
-  } else {
-    const data = await fetchJsonWithTimeout<GithubReleasePayload>(
-      GITHUB_RELEASES_API,
-      { Accept: "application/vnd.github+json" },
-      timeoutMs
-    );
-    const parsed = parseGithubRelease(data, currentVersion, "stable");
-    if (parsed) return parsed;
+  } catch {
+    // Keep domestic result if GitHub is unavailable
+  }
+
+  if (domesticResult && githubResult) {
+    const chosen =
+      compareSemver(githubResult.latestVersion, domesticResult.latestVersion) > 0
+        ? githubResult
+        : domesticResult;
+    setCachedUpdateResult(chosen);
+    return chosen;
+  }
+  if (domesticResult) {
+    setCachedUpdateResult(domesticResult);
+    return domesticResult;
+  }
+  if (githubResult) {
+    setCachedUpdateResult(githubResult);
+    return githubResult;
   }
 
   throw new Error("Invalid release payload");
