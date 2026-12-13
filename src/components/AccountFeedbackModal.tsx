@@ -185,7 +185,7 @@ export const AccountFeedbackModal: React.FC = () => {
         diagnosticsSummary: includeDiag
           ? {
               app: "ArcShell",
-              version: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.8.2",
+              version: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0",
               hostCount: hosts.length,
               userAgent: navigator.userAgent.slice(0, 120),
             }
@@ -255,7 +255,7 @@ export const AccountFeedbackModal: React.FC = () => {
                   onClick={() => setAuthTab("login")}
                   className={`h-7 px-3 rounded-[5px] text-[11.5px] font-medium cursor-pointer ${
                     authTab === "login"
-                      ? "bg-[var(--accent)] text-white"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                       : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
                   }`}
                 >
@@ -266,7 +266,7 @@ export const AccountFeedbackModal: React.FC = () => {
                   onClick={() => setAuthTab("register")}
                   className={`h-7 px-3 rounded-[5px] text-[11.5px] font-medium cursor-pointer ${
                     authTab === "register"
-                      ? "bg-[var(--accent)] text-white"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                       : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
                   }`}
                 >
@@ -334,7 +334,7 @@ export const AccountFeedbackModal: React.FC = () => {
                   <button
                     type="submit"
                     disabled={authBusy}
-                    className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-white font-medium hover:brightness-110 disabled:opacity-60 cursor-pointer"
+                    className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] font-medium hover:brightness-110 disabled:opacity-60 cursor-pointer"
                   >
                     {authBusy ? "处理中..." : authTab === "login" ? "立即登录" : "注册并登录"}
                   </button>
@@ -362,7 +362,7 @@ export const AccountFeedbackModal: React.FC = () => {
                     onClick={() => setViewTab("submit")}
                     className={`h-7 px-2.5 rounded-[5px] text-[11px] cursor-pointer ${
                       viewTab === "submit"
-                        ? "bg-[var(--accent)] text-white"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                         : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
                     }`}
                   >
@@ -376,7 +376,7 @@ export const AccountFeedbackModal: React.FC = () => {
                     }}
                     className={`h-7 px-2.5 rounded-[5px] text-[11px] inline-flex items-center gap-1 cursor-pointer ${
                       viewTab === "mine"
-                        ? "bg-[var(--accent)] text-white"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                         : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
                     }`}
                   >
@@ -392,7 +392,7 @@ export const AccountFeedbackModal: React.FC = () => {
                     onClick={() => setViewTab("account")}
                     className={`h-7 px-2.5 rounded-[5px] text-[11px] cursor-pointer ${
                       viewTab === "account"
-                        ? "bg-[var(--accent)] text-white"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                         : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
                     }`}
                   >
@@ -481,7 +481,7 @@ export const AccountFeedbackModal: React.FC = () => {
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-white font-medium hover:brightness-110 inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                      className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] font-medium hover:brightness-110 inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>{submitting ? "提交中..." : "提交反馈"}</span>

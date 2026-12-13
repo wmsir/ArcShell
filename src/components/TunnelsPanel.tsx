@@ -32,7 +32,8 @@ export const TunnelsPanel: React.FC = () => {
         (s) =>
           (s.kind === "ssh" || s.kind === "demo") &&
           s.status === "connected" &&
-          s.protocol !== "telnet"
+          s.protocol !== "telnet" &&
+          s.protocol !== "serial"
       ),
     [sessions]
   );
@@ -41,7 +42,8 @@ export const TunnelsPanel: React.FC = () => {
   const activeRemoteSession =
     activeTab &&
     (activeTab.kind === "ssh" || activeTab.kind === "demo") &&
-    activeTab.protocol !== "telnet"
+    activeTab.protocol !== "telnet" &&
+    activeTab.protocol !== "serial"
       ? sessions[activeTab.primarySessionId]
       : undefined;
 

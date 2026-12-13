@@ -762,6 +762,20 @@ export const bridge = {
     return cur.appLockPinHash === `webdemo:${btoa(pin)}`;
   },
 
+  async lockVault(): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return callBackend<boolean>("lock_vault");
+    }
+    return true;
+  },
+
+  async getVaultLockStatus(): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return callBackend<boolean>("get_vault_lock_status");
+    }
+    return false;
+  },
+
   async connectHost(hostId: string): Promise<ConnectResult> {
     return callBackend<ConnectResult>("connect_host", { hostId });
   },
@@ -851,6 +865,12 @@ export const bridge = {
   async zmodemSendZrinit(paneId: string): Promise<void> {
     if (isTauriRuntime() || isOhosRuntime()) {
       await callBackend<void>("zmodem_send_zrinit", { paneId });
+    }
+  },
+
+  async zmodemSendZrpos(paneId: string, offset = 0): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>("zmodem_send_zrpos", { paneId, offset });
     }
   },
 
@@ -996,13 +1016,14 @@ export const bridge = {
     kind: "ssh" | "local" | "demo",
     sessionId: string,
     path: string,
-    mode: string
+    mode: string,
+    recursive = false
   ): Promise<void> {
     if (kind === "demo" || sessionId.startsWith("demo-")) {
       demoEngine.sftpChmod(path, mode);
       return;
     }
-    return callBackend<void>("sftp_chmod", { sessionId, path, mode });
+    return callBackend<void>("sftp_chmod", { sessionId, path, mode, recursive });
   },
 
   async sftpDelete(
@@ -1084,6 +1105,20 @@ export const bridge = {
       return;
     }
     return callBackend<void>("sftp_cancel_transfer", { taskId });
+  },
+
+  async sftpPauseTransfer(taskId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return callBackend<boolean>("sftp_pause_transfer", { taskId });
+    }
+    return false;
+  },
+
+  async sftpResumeTransfer(taskId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return callBackend<boolean>("sftp_resume_transfer", { taskId });
+    }
+    return false;
   },
 
   async localListDir(path?: string): Promise<{ path: string; entries: LocalFsEntry[] }> {
@@ -1427,7 +1462,7 @@ export const bridge = {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<AppMeta>("get_app_meta");
     }
-    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.3";
+    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0";
     return {
       version: ver,
       identifier: "cn.fwpt.arcshell",
@@ -1450,7 +1485,7 @@ export const bridge = {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<string>("export_diagnostics_report");
     }
-    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.4.3";
+    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0";
     return [
       "======================================================================",
       "ArcShell 浏览器预览模式诊断报告 / Browser Preview Diagnostics Report",
@@ -1560,6 +1595,23 @@ export const bridge = {
     }
     if (isOhosRuntime()) {
       return subscribeOhosEvent("sessions-updated", () => cb());
+    }
+    return () => {};
+  },
+
+  async subscribeLicenseUpdated(cb: (status: LicenseStatus) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<LicenseStatus>("license-updated", (e) => cb(e.payload));
+    }
+    if (isOhosRuntime()) {
+      return subscribeOhosEvent<LicenseStatus>("license-updated", (payload) => cb(payload));
+    }
+    return () => {};
+  },
+
+  async subscribeVaultLockChanged(cb: (locked: boolean) => void): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<boolean>("vault-lock-changed", (e) => cb(Boolean(e.payload)));
     }
     return () => {};
   },
@@ -1921,6 +1973,31 @@ export const bridge = {
     return bridge.saveSettings(next);
   },
 
+  async aiChatStream(
+    req: AiChatRequest,
+    onChunk: (delta: string) => void
+  ): Promise<AiChatResponse> {
+    if (isTauriRuntime()) {
+      const streamId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const unlisten = await listen<{ streamId: string; delta: string }>(
+        "ai-stream-chunk",
+        (e) => {
+          if (e.payload?.streamId === streamId && e.payload.delta) {
+            onChunk(e.payload.delta);
+          }
+        }
+      );
+      try {
+        return await callBackend<AiChatResponse>("ai_chat_stream", { req, streamId });
+      } finally {
+        unlisten();
+      }
+    }
+    const res = await bridge.aiChat(req);
+    if (res.reply) onChunk(res.reply);
+    return res;
+  },
+
   async aiChat(req: AiChatRequest): Promise<AiChatResponse> {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<AiChatResponse>("ai_chat", { req });
@@ -2188,7 +2265,7 @@ export const bridge = {
       },
     ];
     return demoMatches.filter(
-      (m) => m.path.toLowerCase().includes(q) || m.preview.toLowerCase().includes(q) || true
+      (m) => !q || m.path.toLowerCase().includes(q) || m.preview.toLowerCase().includes(q)
     );
   },
 
@@ -2324,17 +2401,17 @@ export const bridge = {
   },
 
   async getFwptAccount(): Promise<FwptAccountView> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<FwptAccountView>("get_fwpt_account");
     }
     return { loggedIn: false, sub: "", name: "", email: "", role: "" };
   },
 
   async loginFwptAccount(account: string, password: string): Promise<FwptAccountView> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<FwptAccountView>("login_fwpt_account", { account, password });
     }
-    throw new Error("请在桌面客户端或官网 https://fwpt.cn 登录 FWPT 通行证账号");
+    throw new Error("请在桌面客户端或鸿蒙客户端登录 FWPT 通行证账号");
   },
 
   async registerFwptAccount(
@@ -2342,41 +2419,41 @@ export const bridge = {
     password: string,
     email: string
   ): Promise<FwptAccountView> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<FwptAccountView>("register_fwpt_account", { username, password, email });
     }
-    throw new Error("请在桌面客户端或官网 https://fwpt.cn 注册 FWPT 通行证账号");
+    throw new Error("请在桌面客户端或鸿蒙客户端注册 FWPT 通行证账号");
   },
 
   async logoutFwptAccount(): Promise<void> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       await callBackend<void>("logout_fwpt_account");
     }
   },
 
   async deleteFwptAccount(password: string): Promise<string> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<string>("delete_fwpt_account", { password });
     }
     throw new Error("请在桌面客户端或官网个人中心执行注销账号");
   },
 
   async submitAppFeedback(input: FeedbackSubmitInput): Promise<{ data?: { ticket_no?: string } }> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<{ data?: { ticket_no?: string } }>("submit_app_feedback", { input });
     }
     throw new Error("请先登录 FWPT 账号后再提交意见反馈");
   },
 
   async listMyFeedbacks(): Promise<FeedbackMineResponse> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<FeedbackMineResponse>("list_my_feedbacks");
     }
     return { items: [], unread_count: 0 };
   },
 
   async markFeedbackRead(feedbackId: number | null, all = false): Promise<void> {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() || isOhosRuntime()) {
       await callBackend<void>("mark_feedback_read", { feedbackId, all });
     }
   },

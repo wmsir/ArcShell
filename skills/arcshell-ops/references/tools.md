@@ -16,10 +16,10 @@
 | `sftp_read_file` | `low` | `true` | `false` | `session_id`, `remote_path` | Read a remote text file |
 | `sftp_write_file` | `high` | `false` | `true` | `session_id`, `remote_path`, `content` | Write or overwrite a remote text file |
 | `sftp_upload` | `medium` | `false` | `true` | `session_id`, `local_paths`, `remote_dir` | Upload local files or folders via SFTP |
-| `sftp_download` | `low` | `false` | `false` | `session_id`, `remote_path`, `local_dir` | Download remote files or folders via SFTP |
+| `sftp_download` | `medium` | `false` | `true` | `session_id`, `remote_path`, `local_dir` | Download remote files or folders via SFTP |
 | `sftp_manage` | `high` | `false` | `true` | `session_id`, `action`, `path` | Manage remote files (mkdir/rename/chmod/delete) |
 | `sftp_rollback` | `medium` | `false` | `true` | `session_id`, `backup_path`, `target_path` | Rollback a remote file from automatic MCP backup |
-| `server_telemetry` | `low` | `true` | `false` | `session_id` | Collect live Linux server telemetry |
+| `server_telemetry` | `low` | `true` | `false` | `session_id` | Collect live server telemetry (Linux / macOS / FreeBSD) |
 | `diagnose_host` | `low` | `true` | `false` | — | Run one-shot structured host health diagnosis |
 | `docker_inspect` | `low` | `true` | `false` | — | Inspect Docker containers and resource usage |
 | `systemd_list` | `low` | `true` | `false` | — | List systemd services and failed units |
@@ -127,7 +127,7 @@ Upload one or more local files or directories to remote_dir over SFTP and wait f
 
 ### `sftp_download`
 
-Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Does not modify the remote server.
+Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Writes to the local filesystem and may overwrite local files, so user approval is required; never target sensitive paths (~/.ssh, shell profiles, startup folders).
 
 - `session_id` (required): Active SSH session ID returned by ssh_connect or list_sessions.
 - `remote_path` (required): Remote file or directory path to download.
@@ -155,7 +155,7 @@ Restore a remote file from a backup_path created automatically before sftp_write
 
 ### `server_telemetry`
 
-Collect structured real-time Linux server metrics in ONE read-only call: CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux host.
+Collect structured real-time server metrics in ONE read-only call (supports Linux, macOS Darwin, and FreeBSD): CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux, macOS, or FreeBSD host.
 
 - `session_id` (required): Active SSH session ID returned by ssh_connect or list_sessions.
 

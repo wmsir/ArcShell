@@ -5,6 +5,7 @@ import {
   Cable,
   Code2,
   FolderTree,
+  Film,
   KeyRound,
   Layers,
   MessageSquarePlus,
@@ -43,6 +44,8 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
     openSftpTab,
     keyManagerOpen,
     setKeyManagerOpen,
+    replayModalOpen,
+    setReplayModalOpen,
     feedbackModalOpen,
     setFeedbackModalOpen,
     feedbackUnreadCount,
@@ -160,6 +163,13 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
           t("rail.snippets"),
           <Code2 className="w-[18px] h-[18px]" />,
           toggleSnippets
+        )}
+        {navBtn(
+          replayModalOpen,
+          "会话录像与审计回放 (Asciicast v2)",
+          <Film className="w-[18px] h-[18px]" />,
+          () => setReplayModalOpen(true),
+          "var(--sig-violet)"
         )}
         <button
           type="button"

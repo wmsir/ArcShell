@@ -7,7 +7,10 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 #[cfg(not(target_env = "ohos"))]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex as StdMutex,
+};
 #[cfg(not(target_env = "ohos"))]
 use std::time::Duration;
 #[cfg(not(target_env = "ohos"))]
@@ -54,10 +57,54 @@ pub fn list_serial_ports() -> Result<Vec<SerialPortInfo>> {
 }
 
 #[cfg(not(target_env = "ohos"))]
+#[derive(Clone)]
+struct SerialLineConfig {
+    baud_rate: u32,
+    data_bits: u8,
+    parity: String,
+    stop_bits: u8,
+    flow_control: String,
+}
+
+#[cfg(not(target_env = "ohos"))]
+fn open_configured_serial(path: &str, cfg: &SerialLineConfig) -> std::io::Result<serial2::SerialPort> {
+    let baud = cfg.baud_rate;
+    let char_size = match cfg.data_bits {
+        5 => serial2::CharSize::Bits5,
+        6 => serial2::CharSize::Bits6,
+        7 => serial2::CharSize::Bits7,
+        _ => serial2::CharSize::Bits8,
+    };
+    let parity = match cfg.parity.trim().to_ascii_lowercase().as_str() {
+        "odd" | "o" => serial2::Parity::Odd,
+        "even" | "e" => serial2::Parity::Even,
+        _ => serial2::Parity::None,
+    };
+    let stop_bits = match cfg.stop_bits {
+        2 => serial2::StopBits::Two,
+        _ => serial2::StopBits::One,
+    };
+    let flow_control = match cfg.flow_control.trim().to_ascii_lowercase().as_str() {
+        "hardware" | "rtscts" | "rts/cts" => serial2::FlowControl::RtsCts,
+        "software" | "xonxoff" | "xon/xoff" => serial2::FlowControl::XonXoff,
+        _ => serial2::FlowControl::None,
+    };
+    serial2::SerialPort::open(path, move |mut settings: serial2::Settings| {
+        settings.set_raw();
+        settings.set_baud_rate(baud)?;
+        settings.set_char_size(char_size);
+        settings.set_parity(parity);
+        settings.set_stop_bits(stop_bits);
+        settings.set_flow_control(flow_control);
+        Ok(settings)
+    })
+}
+
+#[cfg(not(target_env = "ohos"))]
 struct SerialSessionState {
     session_id: String,
     port_path: String,
-    baud_rate: u32,
+    line_cfg: SerialLineConfig,
     startup_command: Option<String>,
     startup_sent: AtomicBool,
     port: Mutex<Option<serial2::SerialPort>>,
@@ -67,7 +114,7 @@ struct SerialSessionState {
 struct SerialPaneHandle {
     instance_id: Uuid,
     session_id: String,
-    writer: Arc<serial2::SerialPort>,
+    writer: Arc<StdMutex<serial2::SerialPort>>,
     stop_flag: Arc<AtomicBool>,
 }
 
@@ -122,9 +169,23 @@ impl SerialManager {
                 return Err(anyhow!("serial port device path is required (e.g. COM3 or /dev/ttyUSB0)"));
             }
             let baud_rate = host.serial_baud.unwrap_or(115_200).max(300);
+            let line_cfg = SerialLineConfig {
+                baud_rate,
+                data_bits: host.serial_data_bits.unwrap_or(8),
+                parity: host
+                    .serial_parity
+                    .clone()
+                    .unwrap_or_else(|| "none".to_string()),
+                stop_bits: host.serial_stop_bits.unwrap_or(1),
+                flow_control: host
+                    .serial_flow_control
+                    .clone()
+                    .unwrap_or_else(|| "none".to_string()),
+            };
             let open_path = port_path.clone();
+            let open_cfg = line_cfg.clone();
             let mut port = tokio::task::spawn_blocking(move || {
-                serial2::SerialPort::open(&open_path, baud_rate)
+                open_configured_serial(&open_path, &open_cfg)
             })
             .await
             .map_err(|e| anyhow!("serial open task failed: {e}"))?
@@ -148,7 +209,7 @@ impl SerialManager {
             let state = Arc::new(SerialSessionState {
                 session_id: session_id.clone(),
                 port_path: port_path.clone(),
-                baud_rate,
+                line_cfg,
                 startup_command,
                 startup_sent: AtomicBool::new(false),
                 port: Mutex::new(Some(port)),
@@ -192,9 +253,9 @@ impl SerialManager {
                     existing
                 } else {
                     let path = session.port_path.clone();
-                    let baud = session.baud_rate;
+                    let cfg = session.line_cfg.clone();
                     let mut reopened = tokio::task::spawn_blocking(move || {
-                        serial2::SerialPort::open(&path, baud)
+                        open_configured_serial(&path, &cfg)
                     })
                     .await
                     .map_err(|e| anyhow!("serial reopen task failed: {e}"))?
@@ -207,7 +268,7 @@ impl SerialManager {
             let reader = port
                 .try_clone()
                 .map_err(|e| anyhow!("failed cloning serial port reader handle: {e}"))?;
-            let writer = Arc::new(port);
+            let writer = Arc::new(StdMutex::new(port));
             let stop_flag = Arc::new(AtomicBool::new(false));
             let instance_id = Uuid::new_v4();
 
@@ -239,7 +300,9 @@ impl SerialManager {
                         format!("{cmd}\r\n")
                     };
                     let _ = tokio::task::spawn_blocking(move || {
-                        let _ = startup_writer.write_all(payload.as_bytes());
+                        if let Ok(w) = startup_writer.lock() {
+                            let _ = w.write_all(payload.as_bytes());
+                        }
                     })
                     .await;
                 });
@@ -345,10 +408,15 @@ impl SerialManager {
                     .ok_or_else(|| anyhow!("serial pane not found: {pane_id}"))?
             };
             let payload = data.to_vec();
-            tokio::task::spawn_blocking(move || writer.write_all(&payload))
-                .await
-                .map_err(|e| anyhow!("serial write task failed: {e}"))?
-                .map_err(|e| anyhow!("serial write failed: {e}"))?;
+            tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                let w = writer
+                    .lock()
+                    .map_err(|_| std::io::Error::other("serial writer lock poisoned"))?;
+                w.write_all(&payload)
+            })
+            .await
+            .map_err(|e| anyhow!("serial write task failed: {e}"))?
+            .map_err(|e| anyhow!("serial write failed: {e}"))?;
             Ok(())
         }
     }
@@ -362,6 +430,17 @@ impl SerialManager {
         #[cfg(target_env = "ohos")]
         let _ = removed;
         Ok(())
+    }
+
+    pub async fn active_session_count(&self) -> usize {
+        self.sessions.read().await.len()
+    }
+
+    pub async fn disconnect_all(&self) {
+        let ids: Vec<String> = self.sessions.read().await.keys().cloned().collect();
+        for sid in ids {
+            let _ = self.disconnect_session(&sid).await;
+        }
     }
 
     pub async fn disconnect_session(&self, session_id: &str) -> Result<()> {

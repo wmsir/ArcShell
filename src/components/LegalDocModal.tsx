@@ -127,7 +127,7 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
                 onClick={() => setActiveTab("privacy")}
                 className={`h-7 px-3 rounded-[5px] text-[12px] font-medium transition-colors cursor-pointer ${
                   activeTab === "privacy"
-                    ? "bg-[var(--accent)] text-white"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -140,7 +140,7 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
                 onClick={() => setActiveTab("terms")}
                 className={`h-7 px-3 rounded-[5px] text-[12px] font-medium transition-colors cursor-pointer ${
                   activeTab === "terms"
-                    ? "bg-[var(--accent)] text-white"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -277,7 +277,7 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
             type="button"
             aria-label="关闭法律文档窗口"
             onClick={onClose}
-            className="h-7 px-4 rounded-[6px] bg-[var(--accent)] text-white hover:brightness-110 text-[12px] font-medium cursor-pointer"
+            className="h-7 px-4 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 text-[12px] font-medium cursor-pointer"
           >
             我知道了
           </button>

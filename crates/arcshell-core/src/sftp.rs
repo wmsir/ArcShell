@@ -32,19 +32,33 @@ struct SftpTransferTuning {
 struct CancelHandle {
     tx: Arc<watch::Sender<bool>>,
     rx: watch::Receiver<bool>,
+    pause_tx: Arc<watch::Sender<bool>>,
+    pause_rx: watch::Receiver<bool>,
 }
 
 impl CancelHandle {
     fn new() -> Self {
         let (tx, rx) = watch::channel(false);
+        let (pause_tx, pause_rx) = watch::channel(false);
         Self {
             tx: Arc::new(tx),
             rx,
+            pause_tx: Arc::new(pause_tx),
+            pause_rx,
         }
     }
 
     fn cancel(&self) {
+        let _ = self.pause_tx.send(false);
         let _ = self.tx.send(true);
+    }
+
+    fn set_paused(&self, paused: bool) {
+        let _ = self.pause_tx.send(paused);
+    }
+
+    fn is_paused(&self) -> bool {
+        *self.pause_rx.borrow()
     }
 
     fn is_cancelled(&self) -> bool {
@@ -58,6 +72,99 @@ impl CancelHandle {
         let mut rx = self.rx.clone();
         let _ = rx.wait_for(|v| *v).await;
     }
+
+    async fn wait_while_paused(&self) -> Result<()> {
+        if !self.is_paused() {
+            return Ok(());
+        }
+        let mut prx = self.pause_rx.clone();
+        loop {
+            if self.is_cancelled() {
+                return Err(anyhow!("cancelled"));
+            }
+            if !*prx.borrow() {
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                _ = self.cancelled() => return Err(anyhow!("cancelled")),
+                changed = prx.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Shared token-bucket rate limiter so `speed_limit_bps` caps total throughput
+/// across all concurrent SFTP transfers rather than multiplying per worker.
+struct BandwidthBucket {
+    tokens: f64,
+    last_refill: Instant,
+}
+
+#[derive(Clone)]
+struct GlobalBandwidthLimiter {
+    inner: Arc<Mutex<BandwidthBucket>>,
+}
+
+impl GlobalBandwidthLimiter {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(BandwidthBucket {
+                tokens: 0.0,
+                last_refill: Instant::now(),
+            })),
+        }
+    }
+
+    async fn acquire(
+        &self,
+        bytes: usize,
+        speed_limit_bps: u64,
+        cancel_handle: &CancelHandle,
+    ) -> Result<()> {
+        if speed_limit_bps == 0 || bytes == 0 {
+            return Ok(());
+        }
+        let rate = speed_limit_bps as f64;
+        let max_burst = (rate * 0.5).max(bytes as f64);
+        let mut remaining = bytes as f64;
+
+        while remaining > 0.0 {
+            if cancel_handle.is_cancelled() {
+                return Err(anyhow!("cancelled"));
+            }
+            let wait_secs = {
+                let mut bucket = self.inner.lock().await;
+                let now = Instant::now();
+                let elapsed = now.duration_since(bucket.last_refill).as_secs_f64();
+                bucket.last_refill = now;
+                bucket.tokens = (bucket.tokens + elapsed * rate).min(max_burst);
+                if bucket.tokens >= remaining {
+                    bucket.tokens -= remaining;
+                    remaining = 0.0;
+                    0.0
+                } else {
+                    if bucket.tokens > 0.0 {
+                        remaining -= bucket.tokens;
+                        bucket.tokens = 0.0;
+                    }
+                    (remaining / rate).min(0.5)
+                }
+            };
+            if wait_secs > 0.002 {
+                tokio::select! {
+                    biased;
+                    _ = cancel_handle.cancelled() => return Err(anyhow!("cancelled")),
+                    _ = tokio::time::sleep(Duration::from_secs_f64(wait_secs)) => {}
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 pub struct SftpManager {
@@ -65,6 +172,7 @@ pub struct SftpManager {
     storage: Arc<StorageManager>,
     cancels: Arc<Mutex<HashMap<String, (String, CancelHandle)>>>,
     semaphore: Arc<Mutex<(usize, Arc<Semaphore>)>>,
+    limiter: GlobalBandwidthLimiter,
 }
 
 impl SftpManager {
@@ -77,6 +185,7 @@ impl SftpManager {
                 DEFAULT_MAX_CONCURRENT_TRANSFERS,
                 Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT_TRANSFERS)),
             ))),
+            limiter: GlobalBandwidthLimiter::new(),
         }
     }
 
@@ -150,6 +259,32 @@ impl SftpManager {
         };
         if let Some(h) = handle {
             h.cancel();
+        }
+    }
+
+    pub async fn pause_transfer(&self, task_id: &str) -> bool {
+        let handle = {
+            let guard = self.cancels.lock().await;
+            guard.get(task_id).map(|(_, h)| h.clone())
+        };
+        if let Some(h) = handle {
+            h.set_paused(true);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub async fn resume_transfer(&self, task_id: &str) -> bool {
+        let handle = {
+            let guard = self.cancels.lock().await;
+            guard.get(task_id).map(|(_, h)| h.clone())
+        };
+        if let Some(h) = handle {
+            h.set_paused(false);
+            true
+        } else {
+            false
         }
     }
 
@@ -268,6 +403,11 @@ impl SftpManager {
             };
             let is_symlink = file_type.is_symlink();
             let full_path = join_posix(&resolved, &name);
+            let link_target = if is_symlink {
+                sftp.read_link(&full_path).await.ok()
+            } else {
+                None
+            };
             let is_dir = if is_symlink {
                 sftp.metadata(&full_path)
                     .await
@@ -292,6 +432,7 @@ impl SftpManager {
                 path: full_path,
                 is_dir,
                 is_symlink,
+                link_target,
                 size: meta.size.unwrap_or(0),
                 permissions_octal: perms_octal,
                 permissions_str: perms_str,
@@ -382,35 +523,90 @@ impl SftpManager {
     }
 
     pub async fn chmod(&self, session_id: &str, path: &str, mode_octal: &str) -> Result<()> {
+        self.chmod_with_options(session_id, path, mode_octal, false)
+            .await
+    }
+
+    pub async fn chmod_with_options(
+        &self,
+        session_id: &str,
+        path: &str,
+        mode_octal: &str,
+        recursive: bool,
+    ) -> Result<()> {
         let clean = sanitize_remote_path(path)?;
         let mode = parse_chmod_mode(mode_octal)?;
         let sftp = self.get_sftp(session_id).await?;
-        let attrs = FileAttributes {
-            permissions: Some(mode),
-            ..Default::default()
-        };
-        match sftp.set_metadata(&clean, attrs).await {
+        let res = Self::chmod_once(&sftp, &clean, mode, mode_octal, recursive).await;
+        match res {
             Ok(()) => Ok(()),
-            Err(err) => {
-                let aerr: anyhow::Error =
-                    anyhow::Error::from(err).context(format!("failed chmod {mode_octal} on '{clean}'"));
-                if is_recoverable_sftp_err(&aerr) {
-                    self.invalidate_sftp_if_same(session_id, &sftp).await;
-                    let fresh = self.get_sftp(session_id).await?;
-                    let attrs2 = FileAttributes {
-                        permissions: Some(mode),
-                        ..Default::default()
-                    };
-                    fresh
-                        .set_metadata(&clean, attrs2)
-                        .await
-                        .with_context(|| format!("failed chmod {mode_octal} on '{clean}'"))?;
-                    Ok(())
-                } else {
-                    Err(aerr)
+            Err(err) if is_recoverable_sftp_err(&err) => {
+                self.invalidate_sftp_if_same(session_id, &sftp).await;
+                let fresh = self.get_sftp(session_id).await?;
+                Self::chmod_once(&fresh, &clean, mode, mode_octal, recursive).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn chmod_once(
+        sftp: &SftpSession,
+        clean: &str,
+        mode: u32,
+        mode_octal: &str,
+        recursive: bool,
+    ) -> Result<()> {
+        let apply = |target: &str| {
+            let attrs = FileAttributes {
+                permissions: Some(mode),
+                ..Default::default()
+            };
+            let t = target.to_string();
+            let mo = mode_octal.to_string();
+            async move {
+                sftp.set_metadata(&t, attrs)
+                    .await
+                    .with_context(|| format!("failed chmod {mo} on '{t}'"))
+            }
+        };
+        apply(clean).await?;
+        if !recursive {
+            return Ok(());
+        }
+        let meta = sftp.symlink_metadata(clean).await?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Ok(());
+        }
+        let mut stack: Vec<(String, usize)> = vec![(clean.to_string(), 0)];
+        let mut visited: HashSet<String> = HashSet::new();
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > MAX_RECURSION_DEPTH {
+                return Err(anyhow!(
+                    "maximum SFTP chmod recursion depth ({MAX_RECURSION_DEPTH}) exceeded at '{dir}'"
+                ));
+            }
+            let canon = sftp.canonicalize(&dir).await.unwrap_or_else(|_| dir.clone());
+            if !visited.insert(canon) {
+                continue;
+            }
+            let entries = sftp.read_dir(&dir).await?;
+            for entry in entries {
+                let name = entry.file_name();
+                if name == "." || name == ".." {
+                    continue;
+                }
+                let valid = validate_remote_entry_name(&name)?;
+                let child = join_posix(&dir, &valid);
+                if entry.file_type().is_symlink() {
+                    continue;
+                }
+                apply(&child).await?;
+                if entry.file_type().is_dir() {
+                    stack.push((child, depth + 1));
                 }
             }
         }
+        Ok(())
     }
 
     pub async fn delete_entry(&self, session_id: &str, path: &str, is_dir: bool) -> Result<()> {
@@ -445,18 +641,28 @@ impl SftpManager {
 
     pub async fn read_text_file(&self, session_id: &str, path: &str) -> Result<String> {
         let sftp = self.get_sftp(session_id).await?;
-        match self.read_text_file_once(&sftp, path).await {
+        let encoding = self.ssh.get_session_encoding(session_id).await;
+        match self
+            .read_text_file_once(&sftp, path, encoding.as_deref())
+            .await
+        {
             Ok(res) => Ok(res),
             Err(err) if is_recoverable_sftp_err(&err) => {
                 self.invalidate_sftp_if_same(session_id, &sftp).await;
                 let fresh = self.get_sftp(session_id).await?;
-                self.read_text_file_once(&fresh, path).await
+                self.read_text_file_once(&fresh, path, encoding.as_deref())
+                    .await
             }
             Err(err) => Err(err),
         }
     }
 
-    async fn read_text_file_once(&self, sftp: &SftpSession, path: &str) -> Result<String> {
+    async fn read_text_file_once(
+        &self,
+        sftp: &SftpSession,
+        path: &str,
+        encoding: Option<&str>,
+    ) -> Result<String> {
         let clean = sanitize_remote_path(path)?;
         let meta = sftp.metadata(&clean).await?;
         if let Some(sz) = meta.size {
@@ -478,7 +684,7 @@ impl SftpManager {
         if bytes.len() > MAX_EDITABLE_BYTES {
             return Err(anyhow!("file exceeds 2 MB inline editor limit"));
         }
-        Ok(crate::encoding::decode_remote_text(&bytes, None))
+        Ok(crate::encoding::decode_remote_text(&bytes, encoding))
     }
 
     pub async fn write_text_file(&self, session_id: &str, path: &str, content: &str) -> Result<()> {
@@ -622,6 +828,7 @@ impl SftpManager {
             let sftp_cloned = sftp.clone();
             let sem = sem_shared.clone();
             let cancels_map = self.cancels.clone();
+            let limiter = self.limiter.clone();
             let cb = on_progress.clone();
             let sid = session_id.to_string();
             let tid = task_id.clone();
@@ -631,6 +838,7 @@ impl SftpManager {
                     sftp_cloned,
                     sem,
                     cancels_map,
+                    limiter,
                     cancel_handle,
                     tid,
                     sid,
@@ -756,6 +964,7 @@ impl SftpManager {
             let sftp_cloned = sftp.clone();
             let sem = sem_shared.clone();
             let cancels_map = self.cancels.clone();
+            let limiter = self.limiter.clone();
             let cb = on_progress.clone();
             let sid = session_id.to_string();
             let tid = task_id.clone();
@@ -765,6 +974,7 @@ impl SftpManager {
                     sftp_cloned,
                     sem,
                     cancels_map,
+                    limiter,
                     cancel_handle,
                     tid,
                     sid,
@@ -786,33 +996,12 @@ impl SftpManager {
     }
 }
 
-async fn pace_bandwidth(
-    session_bytes: u64,
-    started: Instant,
-    speed_limit_bps: u64,
-    cancel_handle: &CancelHandle,
-) -> Result<()> {
-    if speed_limit_bps == 0 || session_bytes == 0 {
-        return Ok(());
-    }
-    let expected_secs = session_bytes as f64 / speed_limit_bps as f64;
-    let actual_secs = started.elapsed().as_secs_f64();
-    if expected_secs > actual_secs + 0.005 {
-        let wait = Duration::from_secs_f64((expected_secs - actual_secs).min(2.0));
-        tokio::select! {
-            biased;
-            _ = cancel_handle.cancelled() => return Err(anyhow!("cancelled")),
-            _ = tokio::time::sleep(wait) => {}
-        }
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn run_upload_task(
     sftp: Arc<SftpSession>,
     semaphore: Arc<Semaphore>,
     cancels: Arc<Mutex<HashMap<String, (String, CancelHandle)>>>,
+    limiter: GlobalBandwidthLimiter,
     cancel_handle: CancelHandle,
     task_id: String,
     session_id: String,
@@ -884,11 +1073,40 @@ async fn run_upload_task(
         error: None,
     });
 
+    // Deterministic sibling `.arcshell.part` remote staging file enables byte-offset upload resume
+    // and atomic replacement on completion.
+    let remote_part_path = format!("{remote_path}.arcshell.part");
+
     let result: Result<u64> = async {
         let mut local_file = tokio::fs::File::open(&local_path).await?;
-        let mut remote_file = sftp.create(&remote_path).await?;
+        let existing_remote_len = sftp
+            .metadata(&remote_part_path)
+            .await
+            .ok()
+            .filter(|m| m.is_regular())
+            .and_then(|m| m.size)
+            .unwrap_or(0);
+
+        let (mut remote_file, resume_offset) =
+            if existing_remote_len > 0 && total_bytes > 0 && existing_remote_len < total_bytes {
+                local_file.seek(SeekFrom::Start(existing_remote_len)).await?;
+                let f = sftp
+                    .open_with_flags(&remote_part_path, OpenFlags::WRITE | OpenFlags::APPEND)
+                    .await?;
+                log::info!(
+                    "Resuming SFTP upload '{}' from offset {} / {}",
+                    file_name,
+                    existing_remote_len,
+                    total_bytes
+                );
+                (f, existing_remote_len)
+            } else {
+                (sftp.create(&remote_part_path).await?, 0u64)
+            };
+
         let mut buf = vec![0u8; tuning.chunk_size_bytes];
-        let mut transferred = 0u64;
+        let mut transferred = resume_offset;
+        let mut session_bytes = 0u64;
         let started = Instant::now();
         let mut last_emit = Instant::now();
 
@@ -896,6 +1114,25 @@ async fn run_upload_task(
             if cancel_handle.is_cancelled() {
                 let _ = remote_file.shutdown().await;
                 return Err(anyhow!("cancelled"));
+            }
+            if cancel_handle.is_paused() {
+                on_progress(TransferProgressEvent {
+                    task_id: task_id.clone(),
+                    session_id: session_id.clone(),
+                    direction: TransferDirection::Upload,
+                    local_path: local_str.clone(),
+                    remote_path: remote_path.clone(),
+                    file_name: file_name.clone(),
+                    bytes_transferred: transferred,
+                    total_bytes: total_bytes.max(transferred),
+                    speed_bps: 0,
+                    status: TransferStatus::Paused,
+                    error: None,
+                });
+                if let Err(e) = cancel_handle.wait_while_paused().await {
+                    let _ = remote_file.shutdown().await;
+                    return Err(e);
+                }
             }
 
             let read_res = tokio::select! {
@@ -920,14 +1157,18 @@ async fn run_upload_task(
             }
 
             transferred += read_res as u64;
-            if let Err(e) = pace_bandwidth(transferred, started, tuning.speed_limit_bps, &cancel_handle).await {
+            session_bytes += read_res as u64;
+            if let Err(e) = limiter
+                .acquire(read_res, tuning.speed_limit_bps, &cancel_handle)
+                .await
+            {
                 let _ = remote_file.shutdown().await;
                 return Err(e);
             }
 
             if last_emit.elapsed().as_millis() >= 80 {
                 let elapsed = started.elapsed().as_secs_f64().max(0.05);
-                let speed_bps = (transferred as f64 / elapsed) as u64;
+                let speed_bps = (session_bytes as f64 / elapsed) as u64;
                 on_progress(TransferProgressEvent {
                     task_id: task_id.clone(),
                     session_id: session_id.clone(),
@@ -946,6 +1187,15 @@ async fn run_upload_task(
         }
         remote_file.flush().await?;
         remote_file.shutdown().await?;
+        // SFTP v3 rename fails if destination already exists; remove old target first if needed.
+        if sftp.rename(&remote_part_path, &remote_path).await.is_err() {
+            let _ = sftp.remove_file(&remote_path).await;
+            sftp.rename(&remote_part_path, &remote_path)
+                .await
+                .with_context(|| {
+                    format!("failed committing uploaded file '{remote_part_path}' -> '{remote_path}'")
+                })?;
+        }
         Ok(transferred)
     }
     .await;
@@ -997,6 +1247,7 @@ async fn run_download_task(
     sftp: Arc<SftpSession>,
     semaphore: Arc<Semaphore>,
     cancels: Arc<Mutex<HashMap<String, (String, CancelHandle)>>>,
+    limiter: GlobalBandwidthLimiter,
     cancel_handle: CancelHandle,
     task_id: String,
     session_id: String,
@@ -1133,6 +1384,22 @@ async fn run_download_task(
             if cancel_handle.is_cancelled() {
                 return Err(anyhow!("cancelled"));
             }
+            if cancel_handle.is_paused() {
+                on_progress(TransferProgressEvent {
+                    task_id: task_id.clone(),
+                    session_id: session_id.clone(),
+                    direction: TransferDirection::Download,
+                    local_path: local_str.clone(),
+                    remote_path: remote_path.clone(),
+                    file_name: file_name.clone(),
+                    bytes_transferred: transferred,
+                    total_bytes: total_bytes.max(transferred),
+                    speed_bps: 0,
+                    status: TransferStatus::Paused,
+                    error: None,
+                });
+                cancel_handle.wait_while_paused().await?;
+            }
             let n = tokio::select! {
                 biased;
                 _ = cancel_handle.cancelled() => {
@@ -1146,7 +1413,9 @@ async fn run_download_task(
             local_file.write_all(&buf[..n]).await?;
             transferred += n as u64;
             session_bytes += n as u64;
-            pace_bandwidth(session_bytes, started, tuning.speed_limit_bps, &cancel_handle).await?;
+            limiter
+                .acquire(n, tuning.speed_limit_bps, &cancel_handle)
+                .await?;
 
             if last_emit.elapsed().as_millis() >= 80 {
                 let elapsed = started.elapsed().as_secs_f64().max(0.05);
@@ -1426,7 +1695,7 @@ async fn delete_remote_dir_recursive(sftp: &SftpSession, root: &str) -> Result<(
             if name == "." || name == ".." {
                 continue;
             }
-            let clean_name = sanitize_entry_name(&name)?;
+            let clean_name = validate_remote_entry_name(&name)?;
             let child = join_posix(&dir, &clean_name);
             if entry.file_type().is_symlink() {
                 sftp.remove_file(&child)
@@ -1442,6 +1711,18 @@ async fn delete_remote_dir_recursive(sftp: &SftpSession, root: &str) -> Result<(
         }
     }
     Ok(())
+}
+
+fn validate_remote_entry_name(name: &str) -> Result<String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\0')
+    {
+        return Err(anyhow!("unsafe remote entry name '{name}'"));
+    }
+    Ok(name.to_string())
 }
 
 fn parse_chmod_mode(mode_octal: &str) -> Result<u32> {

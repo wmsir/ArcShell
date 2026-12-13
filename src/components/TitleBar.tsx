@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   Bell,
+  ChevronDown,
   CopyPlus,
   Cpu,
   Edit3,
@@ -27,6 +28,7 @@ import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
+import type { LocalShellOption } from "../types";
 
 interface TitleBarProps {
   compactLayout?: boolean;
@@ -67,6 +69,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   } = useAppStore();
 
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
+  const [shellMenuOpen, setShellMenuOpen] = useState(false);
+  const [localShells, setLocalShells] = useState<LocalShellOption[]>([]);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const { t } = useI18n();
@@ -81,18 +85,34 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
   useEffect(() => {
-    void bridge
-      .getLicenseStatus()
-      .then((st) => {
-        if (st.state === "active" && st.commercialAllowed) {
-          const tag =
-            st.edition === "enterprise" ? "ENT" : st.edition === "team" ? "TEAM" : "PRO";
-          setLicenseBadge({ label: tag, paid: true });
-        } else {
-          setLicenseBadge({ label: "非商业版", paid: false });
-        }
-      })
-      .catch(() => {});
+    const applyStatus = (st: { state: string; commercialAllowed: boolean; edition: string }) => {
+      if (st.state === "active" && st.commercialAllowed) {
+        const tag =
+          st.edition === "enterprise" ? "ENT" : st.edition === "team" ? "TEAM" : "PRO";
+        setLicenseBadge({ label: tag, paid: true });
+      } else {
+        setLicenseBadge({ label: "非商业版", paid: false });
+      }
+    };
+    void bridge.getLicenseStatus().then(applyStatus).catch(() => {});
+    let disposed = false;
+    let unsub: (() => void) | undefined;
+    void bridge.subscribeLicenseUpdated(applyStatus).then((fn) => {
+      if (disposed) fn();
+      else unsub = fn;
+    });
+    if (isTauriRuntime()) {
+      void bridge
+        .listAvailableLocalShells()
+        .then((opts) => {
+          if (!disposed) setLocalShells(opts.filter((o) => o.available));
+        })
+        .catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -118,11 +138,21 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, [hosts.length, licenseBadge.paid, setAboutOpen]);
 
   useEffect(() => {
-    if (!tabMenu) return;
-    const close = () => setTabMenu(null);
+    if (!tabMenu && !shellMenuOpen) return;
+    const close = () => {
+      setTabMenu(null);
+      setShellMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, [tabMenu]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [tabMenu, shellMenuOpen]);
 
   const menuTab = tabMenu ? tabs.find((t) => t.id === tabMenu.tabId) : undefined;
   const menuTabIndex = tabMenu ? tabs.findIndex((t) => t.id === tabMenu.tabId) : -1;
@@ -217,7 +247,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       >
         <Search className="w-3 h-3 text-[var(--accent)]" />
         <span className="hidden sm:inline">{t("title.quickSearch")}</span>
-        <kbd className="ml-1 px-1 py-0.2 rounded text-[10px] font-mono-code bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-hairline)]">
+        <kbd className="ml-1 px-1 py-0.5 rounded text-[10px] font-mono-code bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-hairline)]">
           {isMac ? "⌘K" : "Ctrl+K"}
         </kbd>
       </button>
@@ -296,6 +326,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   TEL
                 </span>
               )}
+              {tab.viewMode !== "sftp" && tab.protocol === "serial" && (
+                <span className="px-1 rounded text-[9px] font-mono-code bg-[var(--sig-violet)]/15 text-[var(--sig-violet)]">
+                  SER
+                </span>
+              )}
               {tab.hasBell && !active && (
                 <span
                   className="text-[var(--sig-amber)] animate-bounce shrink-0"
@@ -340,15 +375,51 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             <span className="hidden xl:inline">新建主机</span>
           </button>
           {!isOhosRuntime() && (
-            <button
-              type="button"
-              onClick={openLocalSession}
-              className="h-[24px] px-2 rounded-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="打开本地终端 (PowerShell / Bash)"
-            >
-              <Terminal className="w-3 h-3 shrink-0" />
-              <span className="hidden xl:inline">本地终端</span>
-            </button>
+            <div className="relative flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => openLocalSession()}
+                className="h-[24px] pl-2 pr-1.5 rounded-l-[5px] text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                title="打开默认本地终端 (PowerShell / Bash)"
+              >
+                <Terminal className="w-3 h-3 shrink-0" />
+                <span className="hidden xl:inline">{t("nav.localTerminal")}</span>
+              </button>
+              {localShells.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShellMenuOpen((o) => !o);
+                  }}
+                  className="h-[24px] px-1 rounded-r-[5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                  title="选择本地终端 Shell 配置 (PowerShell / CMD / WSL / Git Bash)"
+                >
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              )}
+              {shellMenuOpen && localShells.length > 0 && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="fixed top-[40px] z-50 w-[210px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-[var(--shadow-popover)] text-[11.5px]"
+                >
+                  {localShells.map((sh) => (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      onClick={() => {
+                        setShellMenuOpen(false);
+                        openLocalSession(sh.id, sh.label);
+                      }}
+                      className="w-full px-3 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
+                    >
+                      <Terminal className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">{sh.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
           <button
             type="button"
@@ -448,7 +519,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           }}
           className="fixed z-50 w-[205px] py-1 rounded-[7px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] shadow-[var(--shadow-popover)] text-[12px]"
         >
-          {menuTab.viewMode !== "sftp" && menuTab.kind !== "local" && menuTab.protocol !== "telnet" && (
+          {menuTab.viewMode !== "sftp" &&
+            menuTab.kind !== "local" &&
+            menuTab.protocol !== "telnet" &&
+            menuTab.protocol !== "serial" && (
             <>
               <button
                 type="button"

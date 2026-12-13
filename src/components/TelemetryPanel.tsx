@@ -133,7 +133,10 @@ export const TelemetryPanel: React.FC = () => {
   const kind = activeSession?.kind ?? "ssh";
   const isConnected = activeSession?.status !== "disconnected";
   const isRemote = Boolean(
-    activeSession && (kind === "ssh" || kind === "demo") && activeSession.protocol !== "telnet"
+    activeSession &&
+      (kind === "ssh" || kind === "demo") &&
+      activeSession.protocol !== "telnet" &&
+      activeSession.protocol !== "serial"
   );
 
   const [procFilter, setProcFilter] = useState("");
@@ -205,6 +208,16 @@ export const TelemetryPanel: React.FC = () => {
       setServicesLoading(false);
     }
   }, [kind, sessionId, isConnected]);
+
+  useEffect(() => {
+    setContainers([]);
+    setDockerError(null);
+    setServices([]);
+    setServicesError(null);
+    setCronJobs([]);
+    setCronAdding(false);
+    setConfirmKillPid(null);
+  }, [sessionId]);
 
   useEffect(() => {
     if (!telemetryExpanded || !isRemote || !sessionId || !isConnected) return;
@@ -360,7 +373,7 @@ export const TelemetryPanel: React.FC = () => {
           </div>
 
           {hasAnyAlert && (
-            <span className="px-1.5 py-0.2 rounded bg-[var(--sig-crimson)]/15 border border-[var(--sig-crimson)]/45 text-[var(--sig-crimson)] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+            <span className="px-1.5 py-0.5 rounded bg-[var(--sig-crimson)]/15 border border-[var(--sig-crimson)]/45 text-[var(--sig-crimson)] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
               <AlertTriangle className="w-2.5 h-2.5" />
               <span>
                 {[cpuAlert ? "CPU高" : "", memAlert ? "内存高" : "", diskAlert ? "磁盘满" : ""]
@@ -385,7 +398,7 @@ export const TelemetryPanel: React.FC = () => {
             <span className="font-mono-code text-[var(--text-secondary)]">
               {metrics ? metrics.loadAvg.map((v) => v.toFixed(2)).join(" ") : "--"}
             </span>
-            <span className="px-1.5 py-0.2 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[10.5px] text-[var(--sig-emerald)]">
+            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[10.5px] text-[var(--sig-emerald)]">
               {metrics ? `${metrics.rttMs} ms` : "--"}
             </span>
           </div>
@@ -580,7 +593,7 @@ export const TelemetryPanel: React.FC = () => {
                   onClick={() => setRightTab("docker")}
                   className={`px-1.5 py-0.5 rounded-[3px] flex items-center gap-0.5 cursor-pointer ${
                     rightTab === "docker"
-                      ? "bg-[var(--sig-violet)] text-white font-semibold"
+                      ? "bg-[var(--sig-violet)] text-[var(--accent-fg)] font-semibold"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >

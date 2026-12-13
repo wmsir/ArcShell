@@ -271,7 +271,8 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
   const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
   const sessionId = activeSession?.sessionId ?? "";
   const sessionKind: SessionKind = activeSession?.kind ?? "ssh";
-  const isTelnetSession = activeSession?.protocol === "telnet";
+  const isTelnetSession =
+    activeSession?.protocol === "telnet" || activeSession?.protocol === "serial";
   const canSftp = Boolean(
     activeSession && (sessionKind === "ssh" || sessionKind === "demo") && !isTelnetSession
   );

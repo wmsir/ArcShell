@@ -7,9 +7,13 @@ import { useAppStore } from "../store/useAppStore";
 export const ChmodModal: React.FC = () => {
   const { chmodState, setChmodState, bumpSftpRefresh } = useAppStore();
   const [octal, setOctal] = useState("644");
+  const [recursive, setRecursive] = useState(false);
 
   useEffect(() => {
-    if (chmodState) setOctal(chmodState.octal || "644");
+    if (chmodState) {
+      setOctal(chmodState.octal || "644");
+      setRecursive(false);
+    }
   }, [chmodState]);
 
   useEffect(() => {
@@ -36,8 +40,8 @@ export const ChmodModal: React.FC = () => {
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await bridge.sftpChmod(chmodState.kind, chmodState.sessionId, chmodState.path, octal);
-      toast.success(`权限已更新为 ${octal}`);
+      await bridge.sftpChmod(chmodState.kind, chmodState.sessionId, chmodState.path, octal, recursive);
+      toast.success(recursive ? `权限已递归更新为 ${octal}` : `权限已更新为 ${octal}`);
       bumpSftpRefresh();
       setChmodState(null);
     } catch (err) {
@@ -116,6 +120,15 @@ export const ChmodModal: React.FC = () => {
               className="w-20 h-8 px-2 text-center rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[13px] text-[var(--accent)] outline-none"
             />
           </div>
+          <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={recursive}
+              onChange={(e) => setRecursive(e.target.checked)}
+              className="accent-[var(--accent)]"
+            />
+            <span>若是目录，递归应用到所有子目录与文件 (chmod -R)</span>
+          </label>
         </div>
 
         <div className="px-4 py-2.5 border-t border-[var(--border-hairline)] flex justify-end gap-2 bg-[var(--bg-elevated)]/50">

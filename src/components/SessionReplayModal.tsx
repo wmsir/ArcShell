@@ -62,6 +62,7 @@ export const SessionReplayModal: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 4 | 8>(2);
+  const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -128,6 +129,15 @@ export const SessionReplayModal: React.FC = () => {
     }
     termRef.current = term;
     fitRef.current = fit;
+    // Re-render playback buffer up to the current frame when font/theme rebuilds xterm
+    if (frames.length > 0 && frameIdxRef.current > 0) {
+      let batch = "";
+      const limit = Math.min(frameIdxRef.current, frames.length);
+      for (let i = 0; i < limit; i++) {
+        batch += frames[i].data;
+      }
+      if (batch) term.write(batch);
+    }
 
     const ro = new ResizeObserver(() => {
       try {
@@ -292,6 +302,11 @@ export const SessionReplayModal: React.FC = () => {
                         type="button"
                         onClick={async (e) => {
                           e.stopPropagation();
+                          if (confirmDeleteName !== item.fileName) {
+                            setConfirmDeleteName(item.fileName);
+                            return;
+                          }
+                          setConfirmDeleteName(null);
                           await bridge.deleteSessionRecording(item.fileName);
                           if (selected?.fileName === item.fileName) {
                             stopTimer();
@@ -303,10 +318,14 @@ export const SessionReplayModal: React.FC = () => {
                           toast.success("已删除录像");
                           void loadList();
                         }}
-                        className="p-1 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
-                        title="删除此录像"
+                        className={`px-1 py-0.5 rounded text-[10px] cursor-pointer ${
+                          confirmDeleteName === item.fileName
+                            ? "bg-[var(--sig-crimson)] text-white font-semibold"
+                            : "hover:bg-[var(--sig-crimson)]/15 text-[var(--text-muted)] hover:text-[var(--sig-crimson)]"
+                        }`}
+                        title={confirmDeleteName === item.fileName ? "再次点击确认删除" : "删除此录像"}
                       >
-                        <Trash2 className="w-3 h-3" />
+                        {confirmDeleteName === item.fileName ? "确认删除" : <Trash2 className="w-3 h-3" />}
                       </button>
                     </div>
                     <div className="mt-0.5 text-[10px] font-mono-code text-[var(--text-muted)] flex items-center justify-between">

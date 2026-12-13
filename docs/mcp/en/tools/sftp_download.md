@@ -9,14 +9,14 @@
 | Field | Value |
 |---|---|
 | Tool Name | `sftp_download` |
-| Risk Level | `low` |
-| Behavior | Session / local operation (non-destructive on remote host) |
-| MCP Annotations | `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=true` |
+| Risk Level | `medium` |
+| Behavior | Potentially mutating / destructive (subject to policy & approval) |
+| MCP Annotations | `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=true`, `openWorldHint=true` |
 | Approval Template | `AI ({client}) requested to download from {host}: {summary}` |
 
 ## Agent Instructions
 
-Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Does not modify the remote server.
+Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Writes to the local filesystem and may overwrite local files, so user approval is required; never target sensitive paths (~/.ssh, shell profiles, startup folders).
 
 ## Parameters
 

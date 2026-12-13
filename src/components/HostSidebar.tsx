@@ -145,7 +145,7 @@ export const HostSidebar: React.FC = () => {
       map.set(g, arr);
     }
     return Array.from(map.entries());
-  }, [hosts, query, recentOnly]);
+  }, [hosts, query, recentOnly, activeTag]);
 
   const handleQuickConnect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -518,7 +518,7 @@ export const HostSidebar: React.FC = () => {
             />
             <button
               type="submit"
-              className="h-6 px-2 rounded bg-[var(--sig-violet)] text-white text-[10px] font-semibold cursor-pointer shrink-0"
+              className="h-6 px-2 rounded bg-[var(--sig-violet)] text-[var(--accent-fg)] text-[10px] font-semibold cursor-pointer shrink-0"
             >
               保存
             </button>
@@ -811,9 +811,14 @@ export const HostSidebar: React.FC = () => {
             <button
               type="button"
               disabled={bulkSelectedIds.length === 0}
-              onClick={() =>
+              onClick={() => {
                 void exportSshConfig({ hostIds: bulkSelectedIds, includeNotes: true })
-              }
+                  .then((cfg) => bridge.copyText(cfg))
+                  .then(() =>
+                    toast.success(`已复制 ${bulkSelectedIds.length} 台主机的 OpenSSH 配置到剪贴板`)
+                  )
+                  .catch((err) => toast.error(`导出配置失败: ${String(err)}`));
+              }}
               className="h-6 rounded-[4px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[var(--text-primary)] disabled:opacity-40 text-[10.5px] flex items-center justify-center gap-1 cursor-pointer"
             >
               <FileDown className="w-3 h-3" />
@@ -845,7 +850,7 @@ export const HostSidebar: React.FC = () => {
         ) : (
           <button
             type="button"
-            onClick={openLocalSession}
+            onClick={() => void openLocalSession()}
             className="h-7 px-2 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
           >
             <Terminal className="w-3 h-3" />

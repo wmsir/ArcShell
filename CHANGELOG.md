@@ -9,6 +9,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.9.0] - 2026-12-13
+
+### Security
+- **MCP 策略引擎与传输安全全面加固（P0）**：
+  - 彻底封堵 Shell 词法拆解与审批绕过：支持拆解单 `&` 后台符、命令替换 `$(...)` / 反引号与进程替换 `<(...)` / `>(...)`；展开 `python/perl/ruby/node/php/pwsh/xargs/find -exec/awk system` 等间接解释器载荷；收紧「记住同类」前缀匹配禁止隐式元字符。
+  - 将 `sftp_download` 升级为受审批管控的本地写盘工具（`risk: medium` / `destructiveHint: true`），自动拦截写入 `~/.ssh`、Shell 启动脚本与 Windows Startup 等敏感本地路径；`ssh_exec_script` 在读取本地脚本前前置策略校验；远端自动备份目录由共享 `/tmp` 迁移至私密 `$HOME/.arcshell-mcp-backups`（`0700`/`0600`）。
+  - MCP HTTP 服务实现锁屏硬阻断（HTTP `423 Locked` + JSON-RPC `-32001`）、`Transfer-Encoding: chunked` 解码、按 `Mcp-Session-Id` 隔离客户端上下文及 RAII `PendingApprovalGuard` 防止取消调用泄漏待审状态；防篡改审计链将 `error` 纳入哈希计算（兼容 v1 历史日志）并按保留天数安全裁切重链。
+- **凭据隔离、系统钥匙串与后端真实锁屏**：
+  - Windows DPAPI 切换为零外部进程依赖的原生 Win32 FFI（`crypt32::CryptProtectData`），彻底消除 PowerShell 子进程弹窗与启动开销；macOS Keychain 改由 `security -i` 标准输入写入密码，杜绝 `ps` 命令行泄漏。
+  - 实现 Rust 后端真实密库锁定与闲置自动锁屏校验（锁定后拦截所有敏感命令）；FWPT OneID 登录令牌改由主密库加密落盘并强制校验 OAuth `state`；脱敏导出彻底清除 `totp_secret` 与登录触发器口令；`set_app_lock_pin` / `regenerate_mcp_token` 不再向前端回传敏感明文。
+  - 修复离线授权时钟回拨校验（24 小时防篡改窗口）、Windows 注册表查询隐藏控制台窗，以及 Windows 下 `local_delete` 对盘符相对路径（`C:`）与 `.`/`..` 的前置根目录保护校验。
+- **隐私合规门禁与真实披露**：
+  - 匿名装机统计（`fleet_telemetry`）严格受 `privacy_consent_accepted && anonymous_analytics` 双开关门控，不再采集明文计算机名（`COMPUTERNAME`/`HOSTNAME`）；更新应用内《隐私政策与信息清单 v2.2.0》与《用户协议 v1.3》完整透明披露各项可选联网能力。
+
+### Added & Improved
+- **SFTP 传输、ZMODEM、串口与 AI 运维引擎升级**：
+  - SFTP 新增真正跨并发共享的 **全局令牌桶限速**、传输任务 **暂停 / 恢复**、**上传端 `.arcshell.part` 断点续传与原子重命名**、**符号链接真实目标解析** 与 **递归 `chmod`**；修复目录递归删除路径边界与非 UTF-8 远端文本编码读取。
+  - 串口 Console 支持自定义 **数据位（5/6/7/8）、校验位（None/Even/Odd）、停止位（1/2）与流控（None/Software/Hardware）**；Windows 本地终端自动枚举 **已安装的 WSL 发行版（`wsl:<distro>`）**。
+  - 内置 AI 运维助手新增 **原生 Anthropic Claude Messages 与 Google Gemini API 适配** 及 **实时 SSE 流式打字输出**，收紧代码块命令提取仅识别显式 Shell 标记。
+  - 会话录制器（Asciicast v2）同步记录终端输入（`i`）与窗口尺寸变更（`r`），修复多字节 UTF-8 跨分片截断并对齐 64 MiB 读取上限；ZMODEM 补齐 `ZRPOS` 偏移续传与 4 GiB 溢出保护；Crontab 备份改用私密 `mktemp` 并兼容 macOS/BSD `base64 -D`；SSH 连接自动拉起已启用的持久化隧道并支持优雅退出清理。
+- **工作台前端稳定性、暗色对比度与多端体验**：
+  - 全面修复 25 处无效 `py-0.2` 类名与 22 处暗色模式对比度缺陷，统一输入框/按钮/徽章/滚动条视觉层次；补齐主机标签编辑、`__CLEAR__` 清除已存密码/私钥、克隆主机保留 Agent 转发/触发器/串口配置、多协议分屏/SFTP/广播保护、IME 输入法防误触与右键抽屉互斥。
+  - 鸿蒙（HarmonyOS NEXT）端完整打通 **FWPT OneID 账号登录与工单反馈**，并仅在存在活跃远程会话时申请 `DATA_TRANSFER` 后台长时保活以符合华为 AGC 合规要求。
+  - 版本同步脚本扩展至全仓 **9 份清单**；修复 MCP 生成器动态工具计数（20 工具）与 `.mcpb` 去除重复 10 MB 二进制；完善 Windows/macOS 签名流水线、官网商业报价统一（Pro ¥199/年 · Team ¥499/席位/年）及国内镜像多架构 `.msi` / AI 插件包同步。
+
+---
+
 ## [0.8.0] - 2026-12-12
 
 ### Added

@@ -2,14 +2,16 @@
 """
 Single-source version synchronization tool for ArcShell.
 
-Keeps all 7 version files in lockstep:
-  1. Cargo.toml                           ([workspace.package] version)
-  2. src-tauri/tauri.conf.json            (version)
-  3. src-tauri/tauri.ohos.conf.json       (version)
-  4. package.json                         (version)
-  5. package-lock.json                    (version & packages[""].version)
-  6. harmonyos/AppScope/app.json5         (versionName & versionCode)
-  7. harmonyos/entry/oh-package.json5     (version)
+Keeps all 9 version files in lockstep:
+  1. Cargo.toml                                                      ([workspace.package] version)
+  2. crates/arcshell-ohos/Cargo.toml                                 ([package] version — excluded from workspace)
+  3. src-tauri/tauri.conf.json                                       (version)
+  4. src-tauri/tauri.ohos.conf.json                                  (version)
+  5. package.json                                                    (version)
+  6. package-lock.json                                               (version & packages[""].version)
+  7. harmonyos/AppScope/app.json5                                    (versionName & versionCode)
+  8. harmonyos/entry/oh-package.json5                                (version)
+  9. harmonyos/entry/src/main/cpp/types/libarcshell_ohos/oh-package.json5 (version)
 
 Usage:
   python scripts/bump_version.py --check
@@ -47,6 +49,10 @@ def read_versions() -> dict[str, str]:
     m = re.search(r'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"', cargo_text)
     versions["Cargo.toml"] = m.group(1) if m else "<missing>"
 
+    ohos_cargo_text = (ROOT / "crates" / "arcshell-ohos" / "Cargo.toml").read_text(encoding="utf-8")
+    m_ohos = re.search(r'(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"', ohos_cargo_text)
+    versions["crates/arcshell-ohos/Cargo.toml"] = m_ohos.group(1) if m_ohos else "<missing>"
+
     tauri_json = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
     versions["src-tauri/tauri.conf.json"] = str(tauri_json.get("version", "<missing>"))
 
@@ -73,6 +79,21 @@ def read_versions() -> dict[str, str]:
     entry_oh = (ROOT / "harmonyos" / "entry" / "oh-package.json5").read_text(encoding="utf-8")
     ev = re.search(r'"version"\s*:\s*"([^"]+)"', entry_oh)
     versions["harmonyos/entry/oh-package.json5"] = ev.group(1) if ev else "<missing>"
+
+    napi_oh_path = (
+        ROOT
+        / "harmonyos"
+        / "entry"
+        / "src"
+        / "main"
+        / "cpp"
+        / "types"
+        / "libarcshell_ohos"
+        / "oh-package.json5"
+    )
+    napi_oh = napi_oh_path.read_text(encoding="utf-8")
+    nv = re.search(r'"version"\s*:\s*"([^"]+)"', napi_oh)
+    versions["harmonyos/.../libarcshell_ohos/oh-package.json5"] = nv.group(1) if nv else "<missing>"
 
     return versions
 
@@ -115,6 +136,19 @@ def write_versions(new_version: str) -> int:
     if n != 1:
         raise RuntimeError("Failed to update [workspace.package].version in Cargo.toml")
     cargo_path.write_text(updated_cargo, encoding="utf-8", newline="\n")
+
+    # 2. crates/arcshell-ohos/Cargo.toml (excluded from Cargo workspace)
+    ohos_cargo_path = ROOT / "crates" / "arcshell-ohos" / "Cargo.toml"
+    ohos_cargo_text = ohos_cargo_path.read_text(encoding="utf-8")
+    updated_ohos_cargo, n = re.subn(
+        r'(?ms)(^\[package\].*?^version\s*=\s*")([^"]+)(")',
+        rf"\g<1>{new_version}\g<3>",
+        ohos_cargo_text,
+        count=1,
+    )
+    if n != 1:
+        raise RuntimeError("Failed to update [package].version in crates/arcshell-ohos/Cargo.toml")
+    ohos_cargo_path.write_text(updated_ohos_cargo, encoding="utf-8", newline="\n")
 
     # 2 & 3. src-tauri/tauri.conf.json & tauri.ohos.conf.json
     for rel in ("src-tauri/tauri.conf.json", "src-tauri/tauri.ohos.conf.json"):
@@ -174,7 +208,7 @@ def write_versions(new_version: str) -> int:
         raise RuntimeError("Failed to update versionName/versionCode in harmonyos/AppScope/app.json5")
     app_path.write_text(app_text, encoding="utf-8", newline="\n")
 
-    # 7. harmonyos/entry/oh-package.json5
+    # 8. harmonyos/entry/oh-package.json5
     entry_path = ROOT / "harmonyos" / "entry" / "oh-package.json5"
     entry_text = entry_path.read_text(encoding="utf-8")
     entry_text, n = re.subn(
@@ -187,7 +221,30 @@ def write_versions(new_version: str) -> int:
         raise RuntimeError("Failed to update version in harmonyos/entry/oh-package.json5")
     entry_path.write_text(entry_text, encoding="utf-8", newline="\n")
 
-    print(f"Updated all 7 version files to v{new_version} (HarmonyOS versionCode={new_code}).")
+    # 9. harmonyos/entry/src/main/cpp/types/libarcshell_ohos/oh-package.json5
+    napi_oh_path = (
+        ROOT
+        / "harmonyos"
+        / "entry"
+        / "src"
+        / "main"
+        / "cpp"
+        / "types"
+        / "libarcshell_ohos"
+        / "oh-package.json5"
+    )
+    napi_oh_text = napi_oh_path.read_text(encoding="utf-8")
+    napi_oh_text, n = re.subn(
+        r'("version"\s*:\s*")([^"]+)(")',
+        rf"\g<1>{new_version}\g<3>",
+        napi_oh_text,
+        count=1,
+    )
+    if n != 1:
+        raise RuntimeError("Failed to update version in libarcshell_ohos/oh-package.json5")
+    napi_oh_path.write_text(napi_oh_text, encoding="utf-8", newline="\n")
+
+    print(f"Updated all 9 version files to v{new_version} (HarmonyOS versionCode={new_code}).")
     return check_versions()
 
 

@@ -1,7 +1,7 @@
-mod account;
 mod local_shell;
 mod updater;
 
+use arcshell_core::account;
 use arcshell_core::batch::BatchProgressCallback;
 use arcshell_core::diagnostics::{
     self, build_diagnostics_report, logs_dir_for, DiagnosticsSummary,
@@ -91,22 +91,18 @@ async fn check_for_update(
 async fn get_fwpt_account(
     state: State<'_, AppState>,
 ) -> Result<account::AccountPublicView, String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    tokio::task::spawn_blocking(move || account::get_account_public(&dir))
-        .await
-        .map_err(|e| format!("读取账号状态失败：{e}"))
+    Ok(account::get_account_public(&state.core.storage))
 }
 
 #[tauri::command]
 async fn login_fwpt_account(
     state: State<'_, AppState>,
-    account: String,
+    account_name: Option<String>,
+    account: Option<String>,
     password: String,
 ) -> Result<account::AccountPublicView, String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    tokio::task::spawn_blocking(move || account::login_direct(&dir, account, password))
-        .await
-        .map_err(|e| format!("登录线程异常：{e}"))?
+    let acct = account.or(account_name).unwrap_or_default();
+    account::login_direct(&state.core.storage, acct, password).await
 }
 
 #[tauri::command]
@@ -116,18 +112,13 @@ async fn register_fwpt_account(
     password: String,
     email: String,
 ) -> Result<account::AccountPublicView, String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    tokio::task::spawn_blocking(move || account::register_direct(&dir, username, password, email))
-        .await
-        .map_err(|e| format!("注册线程异常：{e}"))?
+    account::register_direct(&state.core.storage, username, password, email).await
 }
 
 #[tauri::command]
 async fn logout_fwpt_account(state: State<'_, AppState>) -> Result<(), String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    tokio::task::spawn_blocking(move || account::logout(&dir))
-        .await
-        .map_err(|e| format!("退出登录失败：{e}"))
+    account::logout(&state.core.storage);
+    Ok(())
 }
 
 #[tauri::command]
@@ -135,10 +126,7 @@ async fn delete_fwpt_account(
     state: State<'_, AppState>,
     password: String,
 ) -> Result<String, String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    tokio::task::spawn_blocking(move || account::delete_account(&dir, password))
-        .await
-        .map_err(|e| format!("注销线程异常：{e}"))?
+    account::delete_account(&state.core.storage, password).await
 }
 
 #[tauri::command]
@@ -146,18 +134,12 @@ async fn submit_app_feedback(
     state: State<'_, AppState>,
     input: account::FeedbackSubmitInput,
 ) -> Result<serde_json::Value, String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    tokio::task::spawn_blocking(move || account::submit_feedback(&dir, input))
-        .await
-        .map_err(|e| format!("提交反馈线程异常：{e}"))?
+    account::submit_feedback(&state.core.storage, input).await
 }
 
 #[tauri::command]
 async fn list_my_feedbacks(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    tokio::task::spawn_blocking(move || account::list_my_feedbacks(&dir))
-        .await
-        .map_err(|e| format!("加载反馈列表异常：{e}"))?
+    account::list_my_feedbacks(&state.core.storage).await
 }
 
 #[tauri::command]
@@ -166,15 +148,12 @@ async fn mark_feedback_read(
     feedback_id: Option<i64>,
     all: Option<bool>,
 ) -> Result<(), String> {
-    let dir = state.core.storage.data_dir().to_path_buf();
-    let mark_all = all.unwrap_or(false);
-    tokio::task::spawn_blocking(move || account::mark_feedback_read(&dir, feedback_id, mark_all))
-        .await
-        .map_err(|e| format!("标记已读异常：{e}"))?
+    account::mark_feedback_read(&state.core.storage, feedback_id, all.unwrap_or(false)).await
 }
 
 #[tauri::command]
 async fn list_hosts(state: State<'_, AppState>) -> Result<Vec<HostPublicView>, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     Ok(state.core.storage.list_hosts().await)
 }
 
@@ -184,6 +163,7 @@ async fn upsert_host(
     state: State<'_, AppState>,
     input: HostInput,
 ) -> Result<HostPublicView, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let out = state
         .core
         .storage
@@ -200,6 +180,7 @@ async fn delete_host(
     state: State<'_, AppState>,
     host_id: String,
 ) -> Result<(), String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     state
         .core
         .storage
@@ -247,6 +228,7 @@ async fn export_hosts_json(
     state: State<'_, AppState>,
     include_secrets: Option<bool>,
 ) -> Result<String, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     state
         .core
         .storage
@@ -262,6 +244,7 @@ async fn import_hosts_json(
     json_str: String,
     merge: Option<bool>,
 ) -> Result<Vec<HostPublicView>, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let out = state
         .core
         .storage
@@ -274,6 +257,7 @@ async fn import_hosts_json(
 
 #[tauri::command]
 async fn list_ssh_keys(state: State<'_, AppState>) -> Result<Vec<SshKeyInfo>, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let core = state.core.clone();
     tokio::task::spawn_blocking(move || core.list_ssh_keys())
         .await
@@ -286,6 +270,7 @@ async fn generate_ssh_key(
     state: State<'_, AppState>,
     req: GenerateKeyRequest,
 ) -> Result<SshKeyInfo, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let core = state.core.clone();
     tokio::task::spawn_blocking(move || core.generate_ssh_key(req))
         .await
@@ -295,6 +280,7 @@ async fn generate_ssh_key(
 
 #[tauri::command]
 async fn delete_ssh_key(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let core = state.core.clone();
     tokio::task::spawn_blocking(move || core.delete_ssh_key(&path))
         .await
@@ -308,6 +294,7 @@ async fn deploy_ssh_key(
     session_id: String,
     public_key: String,
 ) -> Result<(), String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     state
         .core
         .deploy_ssh_key(&session_id, &public_key)
@@ -459,13 +446,35 @@ async fn set_app_lock_pin(
         .set_app_lock_pin(new_pin.as_deref(), current_pin.as_deref())
         .await
         .map_err(map_err)?;
+    state.core.force_unlock_if_no_pin();
     let _ = app.emit("settings-updated", ());
     Ok(saved)
 }
 
 #[tauri::command]
-async fn verify_app_lock_pin(state: State<'_, AppState>, pin: String) -> Result<bool, String> {
-    Ok(state.core.storage.verify_app_lock_pin(&pin).await)
+async fn verify_app_lock_pin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pin: String,
+) -> Result<bool, String> {
+    let ok = state.core.unlock_vault(&pin).await;
+    if ok {
+        let _ = app.emit("vault-lock-changed", false);
+    }
+    Ok(ok)
+}
+
+#[tauri::command]
+async fn lock_vault(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
+    state.core.lock_vault();
+    let locked = state.core.is_vault_locked().await;
+    let _ = app.emit("vault-lock-changed", locked);
+    Ok(locked)
+}
+
+#[tauri::command]
+async fn get_vault_lock_status(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(state.core.is_vault_locked().await)
 }
 
 fn make_host_key_cb(app: AppHandle) -> HostKeyPromptCallback {
@@ -480,6 +489,7 @@ async fn connect_host(
     state: State<'_, AppState>,
     host_id: String,
 ) -> Result<ConnectResult, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let out = state
         .core
         .connect_saved_host(&host_id, Some(make_host_key_cb(app.clone())))
@@ -495,6 +505,7 @@ async fn quick_connect(
     state: State<'_, AppState>,
     req: QuickConnectRequest,
 ) -> Result<ConnectResult, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let cfg = req.into_host_config();
     let out = state
         .core
@@ -692,6 +703,20 @@ async fn zmodem_abort(state: State<'_, AppState>, pane_id: String) -> Result<(),
 async fn zmodem_send_zrinit(state: State<'_, AppState>, pane_id: String) -> Result<(), String> {
     let hdr =
         arcshell_core::zmodem::build_zhex_header(arcshell_core::zmodem::ZRINIT, [0, 0, 0, 0x23]);
+    state
+        .core
+        .write_shell(&pane_id, &hdr)
+        .await
+        .map_err(map_err)
+}
+
+#[tauri::command]
+async fn zmodem_send_zrpos(
+    state: State<'_, AppState>,
+    pane_id: String,
+    offset: Option<u32>,
+) -> Result<(), String> {
+    let hdr = arcshell_core::zmodem::build_zrpos_header(offset.unwrap_or(0));
     state
         .core
         .write_shell(&pane_id, &hdr)
@@ -950,11 +975,13 @@ async fn sftp_chmod(
     session_id: String,
     path: String,
     mode: String,
+    recursive: Option<bool>,
 ) -> Result<(), String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     state
         .core
         .sftp
-        .chmod(&session_id, &path, &mode)
+        .chmod_with_options(&session_id, &path, &mode, recursive.unwrap_or(false))
         .await
         .map_err(map_err)
 }
@@ -1049,6 +1076,16 @@ async fn sftp_cancel_transfer(state: State<'_, AppState>, task_id: String) -> Re
 }
 
 #[tauri::command]
+async fn sftp_pause_transfer(state: State<'_, AppState>, task_id: String) -> Result<bool, String> {
+    Ok(state.core.sftp.pause_transfer(&task_id).await)
+}
+
+#[tauri::command]
+async fn sftp_resume_transfer(state: State<'_, AppState>, task_id: String) -> Result<bool, String> {
+    Ok(state.core.sftp.resume_transfer(&task_id).await)
+}
+
+#[tauri::command]
 async fn local_list_dir(path: Option<String>) -> Result<LocalDirPayload, String> {
     let (resolved, entries) = list_local_dir(path.as_deref()).map_err(map_err)?;
     Ok(LocalDirPayload {
@@ -1096,6 +1133,7 @@ async fn mcp_regenerate_token(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<McpServerStatus, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let saved = state
         .core
         .storage
@@ -1242,19 +1280,25 @@ async fn get_license_status(
 
 #[tauri::command]
 async fn activate_license(
+    app: AppHandle,
     state: State<'_, AppState>,
     license_key: String,
 ) -> Result<arcshell_core::license::LicenseStatus, String> {
-    arcshell_core::license::activate_license(state.core.storage.data_dir(), &license_key)
-        .map_err(|e| format!("{e:#}"))
+    let status = arcshell_core::license::activate_license(state.core.storage.data_dir(), &license_key)
+        .map_err(|e| format!("{e:#}"))?;
+    let _ = app.emit("license-updated", &status);
+    Ok(status)
 }
 
 #[tauri::command]
 async fn remove_license(
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<arcshell_core::license::LicenseStatus, String> {
-    arcshell_core::license::remove_license(state.core.storage.data_dir())
-        .map_err(|e| format!("{e:#}"))
+    let status = arcshell_core::license::remove_license(state.core.storage.data_dir())
+        .map_err(|e| format!("{e:#}"))?;
+    let _ = app.emit("license-updated", &status);
+    Ok(status)
 }
 
 #[tauri::command]
@@ -1387,6 +1431,7 @@ async fn export_config_bundle(
     state: State<'_, AppState>,
     options: Option<ConfigBundleExportOptions>,
 ) -> Result<String, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     state
         .core
         .storage
@@ -1403,6 +1448,7 @@ async fn import_config_bundle(
     passphrase: Option<String>,
     merge: Option<bool>,
 ) -> Result<ConfigBundleImportResult, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let res = state
         .core
         .storage
@@ -1457,6 +1503,7 @@ async fn set_ai_api_key(
     state: State<'_, AppState>,
     api_key: Option<String>,
 ) -> Result<AppSettings, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let next = state
         .core
         .storage
@@ -1469,7 +1516,31 @@ async fn set_ai_api_key(
 
 #[tauri::command]
 async fn ai_chat(state: State<'_, AppState>, req: AiChatRequest) -> Result<AiChatResponse, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     state.core.ai_chat(req).await.map_err(map_err)
+}
+
+#[tauri::command]
+async fn ai_chat_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: AiChatRequest,
+    stream_id: String,
+) -> Result<AiChatResponse, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
+    let app_chunk = app.clone();
+    let sid = stream_id.clone();
+    let on_chunk: arcshell_core::ai::AiStreamCallback = Arc::new(move |delta| {
+        let _ = app_chunk.emit(
+            "ai-stream-chunk",
+            serde_json::json!({ "streamId": sid, "delta": delta }),
+        );
+    });
+    state
+        .core
+        .ai_chat_stream(req, Some(on_chunk))
+        .await
+        .map_err(map_err)
 }
 
 #[tauri::command]
@@ -1478,6 +1549,7 @@ async fn batch_exec(
     state: State<'_, AppState>,
     req: BatchExecRequest,
 ) -> Result<BatchExecSummary, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let app_prog = app.clone();
     let progress_cb: BatchProgressCallback = Arc::new(move |evt| {
         let _ = app_prog.emit("batch-exec-progress", evt);
@@ -1625,6 +1697,7 @@ async fn set_cloud_sync_secrets(
     password: Option<String>,
     passphrase: Option<String>,
 ) -> Result<AppSettings, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let next = state
         .core
         .storage
@@ -1637,6 +1710,7 @@ async fn set_cloud_sync_secrets(
 
 #[tauri::command]
 async fn cloud_sync_test(state: State<'_, AppState>) -> Result<CloudSyncResult, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     state.core.cloud_sync_test().await.map_err(map_err)
 }
 
@@ -1645,6 +1719,7 @@ async fn cloud_sync_push(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<CloudSyncResult, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let res = state.core.cloud_sync_push().await.map_err(map_err)?;
     let _ = app.emit("settings-updated", ());
     Ok(res)
@@ -1656,6 +1731,7 @@ async fn cloud_sync_pull(
     state: State<'_, AppState>,
     merge: Option<bool>,
 ) -> Result<CloudSyncResult, String> {
+    state.core.ensure_vault_unlocked().await.map_err(map_err)?;
     let res = state
         .core
         .cloud_sync_pull(merge.unwrap_or(true))
@@ -1670,7 +1746,7 @@ async fn cloud_sync_pull(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -1679,9 +1755,18 @@ pub fn run() {
             let data_dir = resolve_data_dir(app.path().app_data_dir().ok());
             let portable_mode = is_portable_data_dir(&data_dir);
             diagnostics::init(&data_dir, portable_mode);
-            let core = Arc::new(
-                ArcShellCore::new(data_dir).expect("failed initializing ArcShellCore storage"),
-            );
+            let core = match ArcShellCore::new(data_dir) {
+                Ok(c) => Arc::new(c),
+                Err(err) => {
+                    diagnostics::log_event(
+                        "ERROR",
+                        &format!("Fatal ArcShellCore storage initialization error: {err:#}"),
+                    );
+                    return Err(Box::new(std::io::Error::other(format!(
+                        "ArcShell storage initialization failed: {err:#}"
+                    ))));
+                }
+            };
             let app_auth = app.handle().clone();
             let auth_cb: AuthPromptCallback = Arc::new(move |evt| {
                 let _ = app_auth.emit("ssh-auth-prompt", evt);
@@ -1765,6 +1850,8 @@ pub fn run() {
             resolve_auth_prompt,
             set_app_lock_pin,
             verify_app_lock_pin,
+            lock_vault,
+            get_vault_lock_status,
             connect_host,
             quick_connect,
             disconnect_session,
@@ -1778,6 +1865,7 @@ pub fn run() {
             zmodem_send_file,
             zmodem_abort,
             zmodem_send_zrinit,
+            zmodem_send_zrpos,
             zmodem_finish_receive,
             start_pane_recording,
             stop_pane_recording,
@@ -1804,6 +1892,8 @@ pub fn run() {
             sftp_upload,
             sftp_download,
             sftp_cancel_transfer,
+            sftp_pause_transfer,
+            sftp_resume_transfer,
             local_list_dir,
             local_list_roots,
             local_mkdir,
@@ -1844,6 +1934,7 @@ pub fn run() {
             import_config_bundle,
             set_ai_api_key,
             ai_chat,
+            ai_chat_stream,
             batch_exec,
             probe_hosts_tcp,
             import_competitor_hosts,
@@ -1859,6 +1950,21 @@ pub fn run() {
             cloud_sync_push,
             cloud_sync_pull,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ArcShell");
+        .build(tauri::generate_context!())
+        .expect("error while building ArcShell");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                let mcp = state.mcp.clone();
+                let core = state.core.clone();
+                let local_shell = state.local_shell.clone();
+                tauri::async_runtime::block_on(async move {
+                    mcp.stop().await;
+                    local_shell.close_all().await;
+                    core.shutdown_all().await;
+                });
+            }
+        }
+    });
 }

@@ -4,6 +4,15 @@ import { extractTemplateVariables } from "../lib/format";
 import { isOhosRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 
+type PaletteItem = {
+  id: string;
+  kind: string;
+  title: string;
+  subtitle: string;
+  icon: React.ReactNode;
+  run: () => void;
+};
+
 export const CommandPalette: React.FC = () => {
   const {
     commandPaletteOpen,
@@ -47,14 +56,7 @@ export const CommandPalette: React.FC = () => {
 
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list: Array<{
-      id: string;
-      kind: string;
-      title: string;
-      subtitle: string;
-      icon: React.ReactNode;
-      run: () => void;
-    }> = [];
+    const list: PaletteItem[] = [];
 
     list.push({
       id: "act-ai-assistant",
@@ -229,47 +231,61 @@ export const CommandPalette: React.FC = () => {
     list.push({
       id: "act-lock",
       kind: "Security",
-      title: "锁定 / 解锁当前终端窗格输入 (Alt+L)",
+      title: "锁定 / 解锁当前终端窗格输入 (Alt+Shift+L)",
       subtitle: "防止生产环境误敲键盘或误粘贴",
       icon: <Lock className="w-4 h-4 text-[var(--sig-crimson)]" />,
       run: () => togglePaneLock(),
     });
+    list.push({
+      id: "act-replay",
+      kind: "Audit",
+      title: "会话录像与审计回放 (Asciicast v2)",
+      subtitle: "查看或回放已录制的终端操作录像",
+      icon: <Code2 className="w-4 h-4 text-[var(--sig-violet)]" />,
+      run: () => useAppStore.getState().setReplayModalOpen(true),
+    });
 
-    for (const h of hosts) {
-      list.push({
-        id: `host-${h.id}`,
-        kind: "SSH Host",
-        title: h.name,
-        subtitle: `${h.username}@${h.host}:${h.port} (${h.group})`,
-        icon: <Server className="w-4 h-4 text-[var(--accent)]" />,
-        run: () => void connectSavedHost(h),
-      });
+    const hostItems: PaletteItem[] = hosts.map((h) => ({
+      id: `host-${h.id}`,
+      kind: h.protocol === "serial" ? "Serial" : h.protocol === "telnet" ? "Telnet" : "SSH Host",
+      title: h.name,
+      subtitle:
+        h.protocol === "serial"
+          ? `${h.host} @ ${h.serialBaud || 115200} (${h.group})`
+          : `${h.username ? `${h.username}@` : ""}${h.host}:${h.port} (${h.group})`,
+      icon: <Server className="w-4 h-4 text-[var(--accent)]" />,
+      run: () => void connectSavedHost(h),
+    }));
+
+    const snippetItems: PaletteItem[] = snippets.map((s) => ({
+      id: `snp-${s.id}`,
+      kind: "Snippet",
+      title: s.title,
+      subtitle: s.command,
+      icon: <Code2 className="w-4 h-4 text-[var(--sig-amber)]" />,
+      run: () => {
+        const vars = extractTemplateVariables(s.command);
+        if (vars.length > 0) setSnippetVarPrompt({ snippet: s, scope: "pane" });
+        else void sendCommandToActive(s.command, s.autoEnter);
+      },
+    }));
+
+    if (!q) {
+      return [
+        ...hostItems.slice(0, 6),
+        ...snippetItems.slice(0, 4),
+        ...list.slice(0, 8),
+      ];
     }
-
-    for (const s of snippets) {
-      list.push({
-        id: `snp-${s.id}`,
-        kind: "Snippet",
-        title: s.title,
-        subtitle: s.command,
-        icon: <Code2 className="w-4 h-4 text-[var(--sig-amber)]" />,
-        run: () => {
-          const vars = extractTemplateVariables(s.command);
-          if (vars.length > 0) setSnippetVarPrompt({ snippet: s, scope: "pane" });
-          else void sendCommandToActive(s.command, s.autoEnter);
-        },
-      });
-    }
-
-    if (!q) return list.slice(0, 14);
-    return list
+    const all = [...hostItems, ...snippetItems, ...list];
+    return all
       .filter(
         (it) =>
           it.title.toLowerCase().includes(q) ||
           it.subtitle.toLowerCase().includes(q) ||
           it.kind.toLowerCase().includes(q)
       )
-      .slice(0, 14);
+      .slice(0, 16);
   }, [
     query,
     hosts,

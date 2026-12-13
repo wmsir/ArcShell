@@ -296,8 +296,9 @@ pub async fn search_remote_files(
         )
     } else {
         let pattern = format!("*{q}*");
+        // POSIX-portable find: works on GNU, BusyBox, Alpine, macOS, and FreeBSD without requiring `-printf`.
         format!(
-            "find {} -maxdepth 6 \\( -name .git -o -name node_modules \\) -prune -o -iname {} -printf '%y\\t%p\\n' 2>/dev/null | sed 's/^d/D/;s/^[^D]/F/' | head -n {}",
+            "find {} -maxdepth 6 \\( -name .git -o -name node_modules \\) -prune -o -iname {} -exec sh -c 'for p; do if [ -d \"$p\" ]; then printf \"D\\t%s\\n\" \"$p\"; else printf \"F\\t%s\\n\" \"$p\"; fi; done' _ {{}} + 2>/dev/null | head -n {}",
             quote_posix(dir),
             quote_posix(&pattern),
             limit
@@ -476,7 +477,7 @@ pub async fn save_crontab_jobs(
     let rendered = render_crontab_file(&existing, jobs)?;
     let b64 = B64.encode(rendered.as_bytes());
     let cmd = format!(
-        "sh -c 'crontab -l > /tmp/.arcshell-crontab.bak 2>/dev/null || true; printf \"%s\" {b64} | base64 -d | crontab -'"
+        "sh -c 'umask 077; bak=$(mktemp /tmp/.arcshell-crontab.XXXXXX 2>/dev/null || printf \"%s/.arcshell-crontab.bak\" \"$HOME\"); crontab -l > \"$bak\" 2>/dev/null || true; (printf \"%s\" {b64} | base64 -d 2>/dev/null || printf \"%s\" {b64} | base64 -D) | crontab -'"
     );
     let res = ssh.exec_command(session_id, &cmd).await?;
     if res.exit_code != 0 {

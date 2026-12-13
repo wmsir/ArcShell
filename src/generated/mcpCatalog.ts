@@ -428,10 +428,10 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
   },
   {
     "name": "sftp_download",
-    "risk": "low",
+    "risk": "medium",
     "annotations": {
       "readOnlyHint": false,
-      "destructiveHint": false,
+      "destructiveHint": true,
       "idempotentHint": true,
       "openWorldHint": true
     },
@@ -543,10 +543,10 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
     },
     "title": {
       "zh": "采集服务器实时健康与负载指标",
-      "en": "Collect live Linux server telemetry"
+      "en": "Collect live server telemetry (Linux / macOS / FreeBSD)"
     },
     "summary": {
-      "zh": "一键只读采集 Linux 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标",
+      "zh": "一键只读采集 Linux / macOS / FreeBSD 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标",
       "en": "Collect structured real-time CPU, memory, disk, network, process, and port metrics"
     },
     "approval": {

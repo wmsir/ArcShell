@@ -65,10 +65,39 @@ pub struct McpEngine {
     policy: Arc<dyn McpPolicyEvaluator>,
     audit_store: Arc<McpAuditStore>,
     client_name: Arc<Mutex<String>>,
+    client_sessions: Arc<Mutex<HashMap<String, (String, bool)>>>,
     client_supports_elicitation: std::sync::atomic::AtomicBool,
     pending_approvals: Arc<Mutex<HashMap<String, oneshot::Sender<McpApprovalScope>>>>,
     session_grants: Arc<Mutex<HashSet<(String, String)>>>,
     host_temp_grants: Arc<Mutex<HashMap<String, i64>>>,
+}
+
+struct PendingApprovalGuard {
+    prompt_id: String,
+    map: Arc<Mutex<HashMap<String, oneshot::Sender<McpApprovalScope>>>>,
+    armed: bool,
+}
+
+impl Drop for PendingApprovalGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let pid = self.prompt_id.clone();
+        match self.map.try_lock() {
+            Ok(mut guard) => {
+                guard.remove(&pid);
+            }
+            Err(_) => {
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let map = self.map.clone();
+                    handle.spawn(async move {
+                        map.lock().await.remove(&pid);
+                    });
+                }
+            }
+        }
+    }
 }
 
 impl McpEngine {
@@ -88,6 +117,7 @@ impl McpEngine {
             policy: default_policy_evaluator(),
             audit_store,
             client_name: Arc::new(Mutex::new("unknown-mcp-client".to_string())),
+            client_sessions: Arc::new(Mutex::new(HashMap::new())),
             client_supports_elicitation: std::sync::atomic::AtomicBool::new(false),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
             session_grants: Arc::new(Mutex::new(HashSet::new())),
@@ -112,6 +142,7 @@ impl McpEngine {
 
     pub async fn get_audit_log(&self) -> Vec<McpAuditEntry> {
         let retention = self.core.storage.get_settings().await.mcp.audit_retention_days;
+        let _ = self.audit_store.prune_expired(retention);
         self.audit_store.recent(retention)
     }
 
@@ -359,6 +390,14 @@ impl McpEngine {
     }
 
     pub async fn handle_jsonrpc(&self, req: Value) -> Option<Value> {
+        self.handle_jsonrpc_with_session(req, None).await
+    }
+
+    pub async fn handle_jsonrpc_with_session(
+        &self,
+        req: Value,
+        mcp_session_id: Option<&str>,
+    ) -> Option<Value> {
         let id = req.get("id").cloned();
         let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
         let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -369,6 +408,7 @@ impl McpEngine {
 
         let response = match method {
             "initialize" => {
+                let mut resolved_client: Option<String> = None;
                 if let Some(ci) = params.get("clientInfo").and_then(|v| v.as_object()) {
                     let cname = ci
                         .get("name")
@@ -385,7 +425,8 @@ impl McpEngine {
                             Some(ver) => format!("{name} {ver}"),
                             None => name.to_string(),
                         };
-                        *self.client_name.lock().await = full;
+                        *self.client_name.lock().await = full.clone();
+                        resolved_client = Some(full);
                     }
                 }
                 let has_elicitation = params
@@ -394,6 +435,17 @@ impl McpEngine {
                     .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
                 self.client_supports_elicitation
                     .store(has_elicitation, std::sync::atomic::Ordering::Relaxed);
+                if let Some(sid) = mcp_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                    let cname = resolved_client
+                        .unwrap_or_else(|| "unknown-mcp-client".to_string());
+                    let mut sessions = self.client_sessions.lock().await;
+                    if sessions.len() >= 128 {
+                        if let Some(k) = sessions.keys().next().cloned() {
+                            sessions.remove(&k);
+                        }
+                    }
+                    sessions.insert(sid.to_string(), (cname, has_elicitation));
+                }
                 let negotiated = Self::negotiate_protocol_version(
                     params.get("protocolVersion").and_then(|v| v.as_str()),
                 );
@@ -456,7 +508,7 @@ impl McpEngine {
                     .unwrap_or_else(|| json!({}));
                 let started = Instant::now();
                 let summary = summarize_tool_args(&name, &args);
-                self.handle_tool_call(id.clone(), &name, args, summary, started)
+                self.handle_tool_call(id.clone(), &name, args, summary, started, mcp_session_id)
                     .await
             }
             "resources/list" => jsonrpc_ok(
@@ -701,6 +753,16 @@ impl McpEngine {
                 );
                 Ok((None, Some("upload".into()), dir, preview))
             }
+            "sftp_download" => {
+                let remote_path = opt_str(args, "remote_path").unwrap_or_default();
+                let local_dir = opt_str(args, "local_dir");
+                let preview = format!(
+                    "sftp_download {} -> {}",
+                    remote_path,
+                    local_dir.as_deref().unwrap_or("")
+                );
+                Ok((None, Some("download".into()), local_dir, preview))
+            }
             "sftp_manage" => {
                 let act = opt_str(args, "action");
                 let path = opt_str(args, "path");
@@ -814,6 +876,11 @@ impl McpEngine {
             .lock()
             .await
             .insert(prompt_id.clone(), tx);
+        let mut guard = PendingApprovalGuard {
+            prompt_id: prompt_id.clone(),
+            map: self.pending_approvals.clone(),
+            armed: true,
+        };
 
         cb(McpApprovalPromptEvent {
             prompt_id: prompt_id.clone(),
@@ -833,7 +900,7 @@ impl McpEngine {
             created_at_ms: Utc::now().timestamp_millis(),
         });
 
-        match tokio::time::timeout(Duration::from_secs(MCP_APPROVAL_TIMEOUT_SECS), rx).await {
+        let result = match tokio::time::timeout(Duration::from_secs(MCP_APPROVAL_TIMEOUT_SECS), rx).await {
             Ok(Ok(McpApprovalScope::Deny)) => Err((
                 format!(
                     "MCP tool '{}' on '{}' was rejected by user",
@@ -842,23 +909,20 @@ impl McpEngine {
                 "denied",
             )),
             Ok(Ok(scope)) => Ok(scope),
-            Ok(Err(_)) => {
-                self.pending_approvals.lock().await.remove(&prompt_id);
-                Err((
-                    format!("MCP approval channel closed for '{}'", ctx.tool),
-                    "denied",
-                ))
-            }
-            Err(_) => {
-                self.pending_approvals.lock().await.remove(&prompt_id);
-                Err((
-                    format!(
-                        "MCP approval timed out after {MCP_APPROVAL_TIMEOUT_SECS}s (auto-denied)"
-                    ),
-                    "ask_timeout",
-                ))
-            }
-        }
+            Ok(Err(_)) => Err((
+                format!("MCP approval channel closed for '{}'", ctx.tool),
+                "denied",
+            )),
+            Err(_) => Err((
+                format!(
+                    "MCP approval timed out after {MCP_APPROVAL_TIMEOUT_SECS}s (auto-denied)"
+                ),
+                "ask_timeout",
+            )),
+        };
+        guard.armed = false;
+        self.pending_approvals.lock().await.remove(&prompt_id);
+        result
     }
 
     async fn handle_tool_call(
@@ -868,10 +932,67 @@ impl McpEngine {
         args: Value,
         summary: String,
         started: Instant,
+        mcp_session_id: Option<&str>,
     ) -> Value {
-        let client_name = self.client_name.lock().await.clone();
+        let client_name = if let Some(sid) = mcp_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let sessions = self.client_sessions.lock().await;
+            if let Some((cname, _)) = sessions.get(sid) {
+                cname.clone()
+            } else {
+                drop(sessions);
+                self.client_name.lock().await.clone()
+            }
+        } else {
+            self.client_name.lock().await.clone()
+        };
         let target = self.resolve_target_for_policy(name, &args).await;
         let settings = self.core.storage.get_settings().await;
+
+        // Pre-check host/capability denial BEFORE reading any local file (e.g. ssh_exec_script local_script_path)
+        if name == "ssh_exec_script" && opt_str(&args, "local_script_path").is_some() {
+            let pre_ctx = PolicyContext {
+                client_name: client_name.clone(),
+                tool: name.to_string(),
+                host_id: target.host_id.clone(),
+                host_label: target.host_label.clone(),
+                host_group: target.host_group.clone(),
+                host_tags: target.host_tags.clone(),
+                is_adhoc_host: target.is_adhoc_host,
+                command_text: None,
+                sftp_action: None,
+                sftp_path: None,
+            };
+            let pre_verdict = self.policy.evaluate(&pre_ctx, &settings.mcp);
+            if pre_verdict.decision == McpPolicyDecision::Deny {
+                let msg = pre_verdict
+                    .deny_message
+                    .unwrap_or_else(|| format!("MCP tool '{name}' denied by security policy"));
+                self.record_audit(
+                    name,
+                    summary,
+                    false,
+                    Some(msg.clone()),
+                    started,
+                    AuditRecordMeta {
+                        client_name,
+                        host_id: target.host_id,
+                        host_label: target.host_label,
+                        risk_level: pre_verdict.risk_level.as_str().to_string(),
+                        decision: "denied".to_string(),
+                        approval_scope: None,
+                    },
+                )
+                .await;
+                let formatted = classify_and_format_tool_error(name, &msg);
+                return jsonrpc_ok(
+                    id,
+                    json!({
+                        "content": [{ "type": "text", "text": formatted }],
+                        "isError": true
+                    }),
+                );
+            }
+        }
 
         let (command_text, sftp_action, sftp_path, command_preview) =
             match self.extract_command_preview(name, &args).await {
@@ -1173,6 +1294,15 @@ impl McpEngine {
             return Err(anyhow!("either session_id, host_id, or host_name must be provided"));
         };
 
+        // Reuse an already active SSH session for this saved host before opening a duplicate one
+        let active = self.core.ssh.list_active_sessions().await;
+        if let Some(existing) = active
+            .iter()
+            .find(|s| s.source_host_id.as_deref() == Some(target_id.as_str()))
+        {
+            return Ok((existing.session_id.clone(), false));
+        }
+
         let settings = self.core.storage.get_settings().await;
         let cb = self.effective_host_key_cb(settings.mcp.auto_trust_known_hosts);
         let res = self.core.connect_saved_host(&target_id, cb).await?;
@@ -1278,6 +1408,10 @@ impl McpEngine {
                     legacy_compat: false,
                     forward_agent: false,
                     serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                     login_triggers: Vec::new(),
                 };
                 let cfg = req.into_host_config();
@@ -1548,11 +1682,24 @@ impl McpEngine {
                 let sid = required_str(&args, "session_id")?;
                 let backup_path = required_str(&args, "backup_path")?;
                 let target_path = required_str(&args, "target_path")?;
-                if !backup_path.starts_with("/tmp/.arcshell-mcp-backups/")
-                    || backup_path.contains("..")
-                {
+                let allowed_home_prefix = match self.core.ssh.get_session(sid).await {
+                    Ok(s) => s
+                        .home_dir
+                        .lock()
+                        .await
+                        .clone()
+                        .map(|h| h.trim_end_matches('/').to_string())
+                        .filter(|h| h.starts_with('/') && h.len() > 1)
+                        .map(|h| format!("{h}/.arcshell-mcp-backups/")),
+                    Err(_) => None,
+                };
+                let valid_prefix = backup_path.starts_with("/tmp/.arcshell-mcp-backups/")
+                    || allowed_home_prefix
+                        .as_deref()
+                        .is_some_and(|p| backup_path.starts_with(p));
+                if !valid_prefix || backup_path.contains("..") {
                     return Err(anyhow!(
-                        "INVALID_BACKUP_PATH: backup_path must start with /tmp/.arcshell-mcp-backups/"
+                        "INVALID_BACKUP_PATH: backup_path must be inside the ArcShell MCP backup directory"
                     ));
                 }
                 let content = self.core.sftp.read_text_file(sid, backup_path).await?;
@@ -1723,7 +1870,20 @@ impl McpEngine {
 
     async fn try_backup_remote_text_file(&self, session_id: &str, remote_path: &str) -> Option<String> {
         let existing = self.core.sftp.read_text_file(session_id, remote_path).await.ok()?;
-        let _ = self.core.sftp.create_dir(session_id, "/tmp/.arcshell-mcp-backups").await;
+        let backup_dir = match self.core.ssh.get_session(session_id).await {
+            Ok(s) => s
+                .home_dir
+                .lock()
+                .await
+                .clone()
+                .map(|h| h.trim_end_matches('/').to_string())
+                .filter(|h| h.starts_with('/') && h.len() > 1)
+                .map(|h| format!("{h}/.arcshell-mcp-backups"))
+                .unwrap_or_else(|| "/tmp/.arcshell-mcp-backups".to_string()),
+            Err(_) => "/tmp/.arcshell-mcp-backups".to_string(),
+        };
+        let _ = self.core.sftp.create_dir(session_id, &backup_dir).await;
+        let _ = self.core.sftp.chmod(session_id, &backup_dir, "0700").await;
         let base = remote_path
             .rsplit('/')
             .find(|s| !s.is_empty())
@@ -1734,12 +1894,13 @@ impl McpEngine {
             .take(48)
             .collect();
         let stamp = Utc::now().format("%Y%m%d-%H%M%S");
-        let backup_path = format!("/tmp/.arcshell-mcp-backups/{stamp}_{clean}");
+        let backup_path = format!("{backup_dir}/{stamp}_{clean}");
         self.core
             .sftp
             .write_text_file(session_id, &backup_path, &existing)
             .await
             .ok()?;
+        let _ = self.core.sftp.chmod(session_id, &backup_path, "0600").await;
         Some(backup_path)
     }
 
@@ -1762,7 +1923,8 @@ impl McpEngine {
         {
             return Ok(existing.session_id.clone());
         }
-        let cb = self.host_key_cb.clone();
+        let settings = self.core.storage.get_settings().await;
+        let cb = self.effective_host_key_cb(settings.mcp.auto_trust_known_hosts);
         let res = self.core.connect_saved_host(&matched.id, cb).await?;
         Ok(res.session_id)
     }
@@ -2175,6 +2337,10 @@ mod tests {
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -2431,6 +2597,10 @@ mod tests {
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await

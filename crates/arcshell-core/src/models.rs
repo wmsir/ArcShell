@@ -133,6 +133,18 @@ pub struct HostConfig {
     /// Baud rate for Serial protocol sessions (default 115200).
     #[serde(default)]
     pub serial_baud: Option<u32>,
+    /// Data bits for Serial protocol sessions (5/6/7/8, default 8).
+    #[serde(default)]
+    pub serial_data_bits: Option<u8>,
+    /// Parity for Serial protocol sessions ("none" | "odd" | "even", default "none").
+    #[serde(default)]
+    pub serial_parity: Option<String>,
+    /// Stop bits for Serial protocol sessions (1 | 2, default 1).
+    #[serde(default)]
+    pub serial_stop_bits: Option<u8>,
+    /// Flow control for Serial protocol sessions ("none" | "hardware" | "software", default "none").
+    #[serde(default)]
+    pub serial_flow_control: Option<String>,
     #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
     /// Post-connect Expect/Send interactive login triggers (e.g., sudo su -, bastion menus, switch paging).
@@ -216,6 +228,14 @@ pub struct HostPublicView {
     pub forward_agent: bool,
     #[serde(default)]
     pub serial_baud: Option<u32>,
+    #[serde(default)]
+    pub serial_data_bits: Option<u8>,
+    #[serde(default)]
+    pub serial_parity: Option<String>,
+    #[serde(default)]
+    pub serial_stop_bits: Option<u8>,
+    #[serde(default)]
+    pub serial_flow_control: Option<String>,
     pub auto_tunnels: Vec<SavedTunnelSpec>,
     #[serde(default)]
     pub login_triggers: Vec<LoginTriggerRule>,
@@ -263,6 +283,10 @@ impl From<&HostConfig> for HostPublicView {
             legacy_compat: h.legacy_compat,
             forward_agent: h.forward_agent,
             serial_baud: h.serial_baud,
+            serial_data_bits: h.serial_data_bits,
+            serial_parity: h.serial_parity.clone(),
+            serial_stop_bits: h.serial_stop_bits,
+            serial_flow_control: h.serial_flow_control.clone(),
             auto_tunnels: h.auto_tunnels.clone(),
             login_triggers: public_triggers,
             created_at: h.created_at,
@@ -308,6 +332,14 @@ pub struct HostInput {
     pub forward_agent: bool,
     #[serde(default)]
     pub serial_baud: Option<u32>,
+    #[serde(default)]
+    pub serial_data_bits: Option<u8>,
+    #[serde(default)]
+    pub serial_parity: Option<String>,
+    #[serde(default)]
+    pub serial_stop_bits: Option<u8>,
+    #[serde(default)]
+    pub serial_flow_control: Option<String>,
     #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
     #[serde(default)]
@@ -361,6 +393,14 @@ pub struct QuickConnectRequest {
     #[serde(default)]
     pub serial_baud: Option<u32>,
     #[serde(default)]
+    pub serial_data_bits: Option<u8>,
+    #[serde(default)]
+    pub serial_parity: Option<String>,
+    #[serde(default)]
+    pub serial_stop_bits: Option<u8>,
+    #[serde(default)]
+    pub serial_flow_control: Option<String>,
+    #[serde(default)]
     pub auto_tunnels: Vec<SavedTunnelSpec>,
     #[serde(default)]
     pub login_triggers: Vec<LoginTriggerRule>,
@@ -400,6 +440,10 @@ impl QuickConnectRequest {
         let legacy_compat = self.legacy_compat;
         let forward_agent = self.forward_agent;
         let serial_baud = self.serial_baud;
+        let serial_data_bits = self.serial_data_bits;
+        let serial_parity = self.serial_parity.take();
+        let serial_stop_bits = self.serial_stop_bits;
+        let serial_flow_control = self.serial_flow_control.take();
         let auto_tunnels = std::mem::take(&mut self.auto_tunnels);
         let login_triggers = std::mem::take(&mut self.login_triggers);
         let default_port = match protocol {
@@ -438,6 +482,10 @@ impl QuickConnectRequest {
             legacy_compat,
             forward_agent,
             serial_baud,
+            serial_data_bits,
+            serial_parity,
+            serial_stop_bits,
+            serial_flow_control,
             auto_tunnels,
             login_triggers,
             created_at: 0,
@@ -480,6 +528,8 @@ pub struct SftpEntry {
     pub path: String,
     pub is_dir: bool,
     pub is_symlink: bool,
+    #[serde(default)]
+    pub link_target: Option<String>,
     pub size: u64,
     pub permissions_octal: String,
     pub permissions_str: String,
@@ -708,6 +758,7 @@ pub enum TransferDirection {
 pub enum TransferStatus {
     Queued,
     Running,
+    Paused,
     Completed,
     Failed,
     Cancelled,

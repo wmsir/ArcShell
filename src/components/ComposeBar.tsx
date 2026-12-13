@@ -171,6 +171,16 @@ export const ComposeBar: React.FC = () => {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (suggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setAcIdx((i) => (i + 1) % suggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setAcIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+        return;
+      }
       if (e.key === "Tab") {
         e.preventDefault();
         const picked = suggestions[acIdx] ?? suggestions[0];
@@ -396,7 +406,7 @@ export const ComposeBar: React.FC = () => {
               </code>
               <span className="flex items-center gap-1.5 shrink-0 text-[10px]">
                 {item.hint && <span className="text-[var(--text-muted)] truncate max-w-[140px]">{item.hint}</span>}
-                <span className="px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] text-[var(--accent)]">
+                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--accent)]">
                   {item.source}
                 </span>
               </span>

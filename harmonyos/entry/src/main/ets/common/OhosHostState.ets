@@ -85,6 +85,25 @@ export function ensureNativeInitialized(
   }
 }
 
+interface ActiveCountResponse {
+  ok?: boolean;
+  data?: number;
+}
+
+export function hasActiveRemoteSessions(): boolean {
+  if (!ohosHostState.initialized) {
+    return false;
+  }
+  try {
+    const raw: string = nativeCore.invokeCommand('active_session_count', '{}');
+    const parsed: ActiveCountResponse = JSON.parse(raw) as ActiveCountResponse;
+    const count: number = typeof parsed.data === 'number' ? parsed.data : 0;
+    return parsed.ok === true && Number.isFinite(count) && count > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function getThemeBgColor(theme: string): string {
   if (theme === 'obsidian') {
     return '#0B0E14';

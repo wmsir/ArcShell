@@ -410,6 +410,10 @@ mod tests {
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 auto_tunnels: Vec::new(),
                 login_triggers: Vec::new(),
             })

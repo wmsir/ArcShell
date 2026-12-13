@@ -99,6 +99,10 @@ export const HostModal: React.FC = () => {
   const [legacyCompat, setLegacyCompat] = useState(false);
   const [forwardAgent, setForwardAgent] = useState(false);
   const [serialBaud, setSerialBaud] = useState(115200);
+  const [serialDataBits, setSerialDataBits] = useState(8);
+  const [serialParity, setSerialParity] = useState("none");
+  const [serialStopBits, setSerialStopBits] = useState(1);
+  const [serialFlowControl, setSerialFlowControl] = useState("none");
   const [serialPorts, setSerialPorts] = useState<SerialPortInfo[]>([]);
   const [autoTunnels, setAutoTunnels] = useState<SavedTunnelSpec[]>([]);
   const [loginTriggers, setLoginTriggers] = useState<LoginTriggerRule[]>([]);
@@ -144,6 +148,10 @@ export const HostModal: React.FC = () => {
       setLegacyCompat(Boolean(editingHost.legacyCompat));
       setForwardAgent(Boolean(editingHost.forwardAgent));
       setSerialBaud(editingHost.serialBaud || 115200);
+      setSerialDataBits(editingHost.serialDataBits || 8);
+      setSerialParity(editingHost.serialParity || "none");
+      setSerialStopBits(editingHost.serialStopBits || 1);
+      setSerialFlowControl(editingHost.serialFlowControl || "none");
       setAutoTunnels(editingHost.autoTunnels ?? []);
       setLoginTriggers(editingHost.loginTriggers ?? []);
       setColorTag(editingHost.colorTag || "#38BDF8");
@@ -174,6 +182,10 @@ export const HostModal: React.FC = () => {
       setLegacyCompat(false);
       setForwardAgent(false);
       setSerialBaud(115200);
+      setSerialDataBits(8);
+      setSerialParity("none");
+      setSerialStopBits(1);
+      setSerialFlowControl("none");
       setAutoTunnels([]);
       setLoginTriggers([]);
       setColorTag("#38BDF8");
@@ -276,6 +288,10 @@ export const HostModal: React.FC = () => {
         legacyCompat,
         forwardAgent: protocol === "ssh" ? forwardAgent : false,
         serialBaud: protocol === "serial" ? Number(serialBaud) || 115200 : undefined,
+        serialDataBits: protocol === "serial" ? serialDataBits : undefined,
+        serialParity: protocol === "serial" ? serialParity : undefined,
+        serialStopBits: protocol === "serial" ? serialStopBits : undefined,
+        serialFlowControl: protocol === "serial" ? serialFlowControl : undefined,
         autoTunnels,
         loginTriggers,
       });
@@ -434,6 +450,55 @@ export const HostModal: React.FC = () => {
                       {b} bps {b === 9600 ? "(常见交换机 Console)" : b === 115200 ? "(默认)" : ""}
                     </option>
                   ))}
+                </select>
+              </div>
+              <div className="col-span-3">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">数据位</label>
+                <select
+                  value={serialDataBits}
+                  onChange={(e) => setSerialDataBits(Number(e.target.value))}
+                  className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
+                >
+                  {[8, 7, 6, 5].map((bits) => (
+                    <option key={bits} value={bits}>
+                      {bits} bits
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-3">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">校验位</label>
+                <select
+                  value={serialParity}
+                  onChange={(e) => setSerialParity(e.target.value)}
+                  className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                >
+                  <option value="none">无 (None)</option>
+                  <option value="even">偶校验 (Even)</option>
+                  <option value="odd">奇校验 (Odd)</option>
+                </select>
+              </div>
+              <div className="col-span-3">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">停止位</label>
+                <select
+                  value={serialStopBits}
+                  onChange={(e) => setSerialStopBits(Number(e.target.value))}
+                  className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                >
+                  <option value={1}>1 bit</option>
+                  <option value={2}>2 bits</option>
+                </select>
+              </div>
+              <div className="col-span-3">
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">流控</label>
+                <select
+                  value={serialFlowControl}
+                  onChange={(e) => setSerialFlowControl(e.target.value)}
+                  className="w-full h-8 px-2 rounded-[6px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                >
+                  <option value="none">无 (None)</option>
+                  <option value="hardware">RTS/CTS</option>
+                  <option value="software">XON/XOFF</option>
                 </select>
               </div>
             </div>
@@ -684,7 +749,8 @@ export const HostModal: React.FC = () => {
                         (h) =>
                           h.id !== editingHost?.id &&
                           !h.id.startsWith("demo-") &&
-                          h.protocol !== "telnet"
+                          h.protocol !== "telnet" &&
+                          h.protocol !== "serial"
                       )
                       .map((h) => (
                         <option key={h.id} value={h.id}>

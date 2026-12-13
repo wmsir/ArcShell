@@ -88,6 +88,8 @@ pub fn embedded_public_key_bytes() -> Result<Vec<u8>> {
 fn read_os_hardware_id() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = Command::new("reg")
             .args([
                 "query",
@@ -95,6 +97,7 @@ fn read_os_hardware_id() -> Option<String> {
                 "/v",
                 "MachineGuid",
             ])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()?;
         if !out.status.success() {
@@ -322,6 +325,12 @@ pub fn verify_license_token_full(
         }
         None => false,
     };
+
+    if payload.issued_at > 0 && now_ts + 86_400 < payload.issued_at {
+        return Err(anyhow!(
+            "系统时间异常：当前设备时间早于授权签发时间超过 24 小时，请校准系统时钟后重试"
+        ));
+    }
 
     let (expired, days_remaining) = match payload.expires_at {
         Some(exp) => {

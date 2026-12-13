@@ -115,7 +115,7 @@ export const SettingsModal: React.FC = () => {
     saveCloudSyncSecrets,
   } = useAppStore();
 
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
   const [newRuleName, setNewRuleName] = useState("");
   const [newRulePattern, setNewRulePattern] = useState("");
@@ -158,6 +158,12 @@ export const SettingsModal: React.FC = () => {
   const [syncSettingsFlag, setSyncSettingsFlag] = useState(true);
   const [syncBusy, setSyncBusy] = useState<"test" | "push" | "pull" | "save" | null>(null);
   const [syncLastMsg, setSyncLastMsg] = useState("");
+  const [downloadDirDraft, setDownloadDirDraft] = useState(settings.defaultDownloadDir);
+  const [verifyingChain, setVerifyingChain] = useState(false);
+
+  useEffect(() => {
+    setDownloadDirDraft(settings.defaultDownloadDir);
+  }, [settings.defaultDownloadDir]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -168,9 +174,14 @@ export const SettingsModal: React.FC = () => {
     setSyncRemoteFile(cs?.remoteFileName || "arcshell-vault-e2ee.json");
     setSyncSecrets(cs?.syncSecrets ?? true);
     setSyncSettingsFlag(cs?.syncSettings ?? true);
-    setSyncPasswordInput("");
-    setSyncPassphraseInput("");
   }, [settingsOpen, settings.cloudSync]);
+
+  useEffect(() => {
+    if (!settingsOpen) {
+      setSyncPasswordInput("");
+      setSyncPassphraseInput("");
+    }
+  }, [settingsOpen]);
 
   const handlePersistCloudSync = async (silent = false) => {
     await updateSettings({
@@ -378,6 +389,25 @@ export const SettingsModal: React.FC = () => {
       next[hostId] = mode;
     }
     await updateMcp({ hostPolicies: next });
+  };
+
+  const handleVerifyAuditChain = async () => {
+    setVerifyingChain(true);
+    try {
+      const res = await bridge.mcpVerifyAuditChain();
+      if (res.valid) {
+        toast.success(`SHA-256 哈希审计链完好无篡改（共校验 ${res.count} 条记录）`);
+      } else {
+        toast.error(
+          `警告：审计链在第 ${(res.brokenIndex ?? 0) + 1} 条记录处检测到异常或篡改（共 ${res.count} 条）`
+        );
+      }
+      await refreshMcpState();
+    } catch (err) {
+      toast.error(`校验审计链失败：${String(err)}`);
+    } finally {
+      setVerifyingChain(false);
+    }
   };
 
   const handleExportAuditCsv = async () => {
@@ -661,8 +691,23 @@ export const SettingsModal: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    value={settings.defaultDownloadDir}
-                    onChange={(e) => void updateSettings({ defaultDownloadDir: e.target.value })}
+                    value={downloadDirDraft}
+                    onChange={(e) => setDownloadDirDraft(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = downloadDirDraft.trim();
+                      if (trimmed !== settings.defaultDownloadDir) {
+                        void updateSettings({ defaultDownloadDir: trimmed });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const trimmed = downloadDirDraft.trim();
+                        if (trimmed !== settings.defaultDownloadDir) {
+                          void updateSettings({ defaultDownloadDir: trimmed });
+                        }
+                        (e.target as HTMLInputElement).blur();
+                      }
+                    }}
                     className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] font-mono-code text-[12px] text-[var(--text-primary)] outline-none"
                   />
                 </div>
@@ -1260,7 +1305,7 @@ export const SettingsModal: React.FC = () => {
                             <span className="font-mono-code font-medium text-[var(--text-primary)] truncate">
                               {kh.host}:{kh.port}
                             </span>
-                            <span className="px-1 py-0.2 rounded bg-[var(--bg-elevated)] text-[10px] font-mono-code text-[var(--accent)] shrink-0">
+                            <span className="px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] font-mono-code text-[var(--accent)] shrink-0">
                               {kh.algorithm}
                             </span>
                           </div>
@@ -1546,7 +1591,7 @@ export const SettingsModal: React.FC = () => {
                       };
                       void run().catch((err) => toast.error(`导出备份失败: ${String(err)}`));
                     }}
-                    className="h-7 px-3 rounded-[5px] bg-[var(--sig-emerald)] text-white font-semibold text-[11.5px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    className="h-7 px-3 rounded-[5px] bg-[var(--sig-emerald)] text-[var(--accent-fg)] font-semibold text-[11.5px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>导出全量配置备份</span>
@@ -2033,7 +2078,7 @@ export const SettingsModal: React.FC = () => {
                           <div className="flex items-center justify-between gap-1">
                             <div className="flex items-center gap-1 min-w-0">
                               <span className="font-semibold text-[var(--text-primary)] truncate">
-                                {item.title.zh}
+                                {locale === "en-US" ? item.title.en : item.title.zh}
                               </span>
                               <code className="font-mono-code text-[9.5px] text-[var(--accent)] shrink-0">
                                 {item.name}
@@ -2069,7 +2114,7 @@ export const SettingsModal: React.FC = () => {
                             </div>
                           </div>
                           <div className="text-[10px] text-[var(--text-muted)] leading-snug">
-                            {item.summary.zh}
+                            {locale === "en-US" ? item.summary.en : item.summary.zh}
                           </div>
                         </div>
                       );
@@ -2084,7 +2129,7 @@ export const SettingsModal: React.FC = () => {
                         防篡改审计 ({mcpAuditLogs.length})
                       </span>
                       <span
-                        className={`px-1 py-0.2 rounded text-[9.5px] font-mono-code shrink-0 ${
+                        className={`px-1 py-0.5 rounded text-[9.5px] font-mono-code shrink-0 ${
                           mcpStatus?.auditChainValid === false
                             ? "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)]"
                             : "bg-[var(--sig-emerald)]/15 text-[var(--sig-emerald)]"
@@ -2095,6 +2140,14 @@ export const SettingsModal: React.FC = () => {
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={verifyingChain}
+                        onClick={() => void handleVerifyAuditChain()}
+                        className="text-[var(--sig-emerald)] hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        {verifyingChain ? "校验中..." : "验证审计链"}
+                      </button>
                       <button
                         type="button"
                         onClick={() => void handleExportAuditCsv()}
@@ -2140,7 +2193,7 @@ export const SettingsModal: React.FC = () => {
                             <div className="flex items-center justify-between gap-1">
                               <div className="flex items-center gap-1 min-w-0">
                                 <span className="font-semibold text-[var(--text-primary)] truncate">
-                                  {toolMeta ? toolMeta.title.zh : a.tool}
+                                  {toolMeta ? (locale === "en-US" ? toolMeta.title.en : toolMeta.title.zh) : a.tool}
                                 </span>
                                 <code className="font-mono-code text-[9.5px] text-[var(--accent)] shrink-0">
                                   {a.tool}

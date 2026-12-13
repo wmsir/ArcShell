@@ -46,7 +46,7 @@
 
 > 提示：无头 Stdio 模式无弹窗界面；若策略为 `ask`，需在桌面端将指定主机策略设为 `allow` 或改用桌面端内嵌 HTTP 模式进行实时审批。
 
-## 二、全部 15 个 MCP 工具总览
+## 二、全部 20 个 MCP 工具总览
 
 | 工具名 | 中文名称 | 风险 | 只读 | 可能破坏 | 说明 | 详细文档 |
 |---|---|---|---|---|---|---|
@@ -62,10 +62,10 @@
 | `sftp_read_file` | 读取远程文本文件 | `low` | ✅ | — | 只读读取远程服务器上的 UTF-8 文本文件（上限 2 MiB，自动脱敏敏感凭据） | [中文](mcp/zh/tools/sftp_read_file.md) / [EN](mcp/en/tools/sftp_read_file.md) |
 | `sftp_write_file` | 写入或覆盖远程文本文件 | `high` | — | ⚠️ | 在远程服务器上新建或覆盖写入文本文件（可能覆盖原有配置，需谨慎审批） | [中文](mcp/zh/tools/sftp_write_file.md) / [EN](mcp/en/tools/sftp_write_file.md) |
 | `sftp_upload` | 上传本地文件或目录到服务器 | `medium` | — | ⚠️ | 将本机文件或文件夹批量上传至远程服务器的指定目录 | [中文](mcp/zh/tools/sftp_upload.md) / [EN](mcp/en/tools/sftp_upload.md) |
-| `sftp_download` | 从服务器下载文件或目录到本地 | `low` | — | — | 将远程服务器上的文件或文件夹下载到本机指定目录（不修改远端） | [中文](mcp/zh/tools/sftp_download.md) / [EN](mcp/en/tools/sftp_download.md) |
+| `sftp_download` | 从服务器下载文件或目录到本地 | `medium` | — | ⚠️ | 将远程服务器上的文件或文件夹下载到本机指定目录（不修改远端） | [中文](mcp/zh/tools/sftp_download.md) / [EN](mcp/en/tools/sftp_download.md) |
 | `sftp_manage` | 管理远程文件（新建目录/重命名/权限/删除） | `high` | — | ⚠️ | 对远程文件或目录执行创建目录、重命名、修改权限（chmod）或删除操作 | [中文](mcp/zh/tools/sftp_manage.md) / [EN](mcp/en/tools/sftp_manage.md) |
 | `sftp_rollback` | 从自动备份回滚远程文件 | `medium` | — | ⚠️ | 将远程文件从 MCP 修改前自动生成的快照备份安全回滚还原 | [中文](mcp/zh/tools/sftp_rollback.md) / [EN](mcp/en/tools/sftp_rollback.md) |
-| `server_telemetry` | 采集服务器实时健康与负载指标 | `low` | ✅ | — | 一键只读采集 Linux 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标 | [中文](mcp/zh/tools/server_telemetry.md) / [EN](mcp/en/tools/server_telemetry.md) |
+| `server_telemetry` | 采集服务器实时健康与负载指标 | `low` | ✅ | — | 一键只读采集 Linux / macOS / FreeBSD 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标 | [中文](mcp/zh/tools/server_telemetry.md) / [EN](mcp/en/tools/server_telemetry.md) |
 | `diagnose_host` | 一键生成服务器健康诊断报告 | `low` | ✅ | — | 一次只读调用完成服务器全面健康诊断（负载、磁盘、内存、失败服务、OOM 日志与监听端口） | [中文](mcp/zh/tools/diagnose_host.md) / [EN](mcp/en/tools/diagnose_host.md) |
 | `docker_inspect` | 查看服务器 Docker 容器列表与资源占用 | `low` | ✅ | — | 只读获取服务器上全部 Docker 容器的状态、端口映射及 CPU/内存实时占用 | [中文](mcp/zh/tools/docker_inspect.md) / [EN](mcp/en/tools/docker_inspect.md) |
 | `systemd_list` | 查看服务器 Systemd 服务运行状态 | `low` | ✅ | — | 只读列出服务器 Systemd 服务运行状态（支持仅筛选 failed 异常服务） | [中文](mcp/zh/tools/systemd_list.md) / [EN](mcp/en/tools/systemd_list.md) |

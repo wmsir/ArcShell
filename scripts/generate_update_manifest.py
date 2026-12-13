@@ -43,6 +43,25 @@ def detect_platform_key(name: str) -> str | None:
     return None
 
 
+def is_distributable_asset(name: str) -> bool:
+    low = name.lower()
+    return low.endswith(
+        (
+            "-setup.exe",
+            "-portable.exe",
+            ".msi",
+            ".dmg",
+            ".deb",
+            ".rpm",
+            ".appimage",
+            ".hap",
+            ".mcpb",
+            ".zip",
+            ".tgz",
+        )
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate ArcShell latest.json update manifest")
     parser.add_argument("--version", required=True, help="Release version (e.g. 0.5.0)")
@@ -67,34 +86,57 @@ def main() -> int:
     )
 
     platforms: dict[str, dict[str, object]] = {}
+    assets: list[dict[str, object]] = []
     if assets_dir.is_dir():
         for f in sorted(assets_dir.iterdir()):
             if not f.is_file():
                 continue
+            digest = sha256_file(f) if (detect_platform_key(f.name) or is_distributable_asset(f.name)) else ""
+            size = f.stat().st_size
+            url = f"{base_url}/{f.name}"
             pkey = detect_platform_key(f.name)
             if pkey and pkey not in platforms:
                 platforms[pkey] = {
                     "file": f.name,
-                    "url": f"{base_url}/{f.name}",
-                    "sha256": sha256_file(f),
-                    "size": f.stat().st_size,
+                    "url": url,
+                    "sha256": digest,
+                    "size": size,
                 }
+            if is_distributable_asset(f.name):
+                assets.append(
+                    {
+                        "name": f.name,
+                        "size": size,
+                        "sha256": digest,
+                        "browser_download_url": url,
+                    }
+                )
 
+    published_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    release_url = f"https://github.com/wmsir/ArcShell/releases/tag/v{version}"
+    notes = args.notes or f"ArcShell v{version} multi-platform release."
     manifest = {
         "version": version,
         "tag": f"v{version}",
+        "tag_name": f"v{version}",
         "channel": args.channel,
         "minSupportedVersion": args.min_supported,
-        "publishedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "releaseUrl": f"https://github.com/wmsir/ArcShell/releases/tag/v{version}",
-        "notes": args.notes or f"ArcShell v{version} multi-platform release.",
+        "publishedAt": published_at,
+        "published_at": published_at,
+        "releaseName": f"ArcShell v{version}",
+        "name": f"ArcShell v{version}",
+        "releaseUrl": release_url,
+        "html_url": release_url,
+        "notes": notes,
+        "body": notes,
         "platforms": platforms,
+        "assets": assets,
     }
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote update manifest to {out_path} ({len(platforms)} platforms)")
+    print(f"Wrote update manifest to {out_path} ({len(platforms)} platforms, {len(assets)} assets)")
     return 0
 
 

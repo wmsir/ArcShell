@@ -189,7 +189,7 @@ export const TerminalStage: React.FC = () => {
             ) : (
               <button
                 type="button"
-                onClick={openLocalSession}
+                onClick={() => void openLocalSession()}
                 className="p-3.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--sig-violet)] text-left space-y-1.5 transition-colors cursor-pointer"
               >
                 <Terminal className="w-4 h-4 text-[var(--sig-violet)]" />

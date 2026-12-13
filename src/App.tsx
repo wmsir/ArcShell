@@ -110,6 +110,7 @@ export const App: React.FC = () => {
     setAboutOpen,
     setFeedbackModalOpen,
     setFeedbackUnreadCount,
+    setReplayModalOpen,
     toggleAi,
     setBatchModalOpen,
     toggleZenMode,
@@ -162,13 +163,12 @@ export const App: React.FC = () => {
   const isStandaloneSftp = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const mode = params.get("mode");
-    return (
-      mode === "sftp" ||
-      mode === "xftp" ||
-      ohosInfo?.launchMode === "sftp" ||
-      ohosInfo?.launchMode === "xftp"
-    );
+    return mode === "sftp" || ohosInfo?.launchMode === "sftp";
   }, [ohosInfo]);
+  const isMac = useMemo(
+    () => typeof navigator !== "undefined" && /Mac|Darwin/i.test(navigator.platform || navigator.userAgent),
+    []
+  );
   const initialStandaloneSession = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get("session") || ohosInfo?.initialSession || "";
@@ -222,6 +222,7 @@ export const App: React.FC = () => {
         aboutOpen ||
         feedbackModalOpen ||
         batchModalOpen ||
+        replayModalOpen ||
         settingsOpen ||
         keyManagerOpen ||
         hostModalOpen ||
@@ -262,6 +263,10 @@ export const App: React.FC = () => {
         setBatchModalOpen(false);
         return true;
       }
+      if (replayModalOpen) {
+        setReplayModalOpen(false);
+        return true;
+      }
       if (settingsOpen) {
         setSettingsOpen(false);
         return true;
@@ -297,6 +302,7 @@ export const App: React.FC = () => {
     aboutOpen,
     feedbackModalOpen,
     batchModalOpen,
+    replayModalOpen,
     settingsOpen,
     keyManagerOpen,
     hostModalOpen,
@@ -311,6 +317,7 @@ export const App: React.FC = () => {
     setAboutOpen,
     setFeedbackModalOpen,
     setBatchModalOpen,
+    setReplayModalOpen,
     setSettingsOpen,
     setKeyManagerOpen,
     closeHostModal,
@@ -319,7 +326,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void bootstrap().then(() => {
-      if (isTauriRuntime()) {
+      if (isTauriRuntime() || isOhosRuntime()) {
         void bridge
           .getFwptAccount()
           .then((acc) => {
@@ -337,6 +344,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!isStandaloneSftp) return;
+    let disposed = false;
     let unsub: (() => void) | undefined;
     void bridge
       .subscribeSftpSelectSession((sid) => {
@@ -344,13 +352,18 @@ export const App: React.FC = () => {
         void syncActiveBackendSessions();
       })
       .then((fn) => {
-        unsub = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unsub = fn;
+        }
       });
     const onFocus = () => {
       void syncActiveBackendSessions();
     };
     window.addEventListener("focus", onFocus);
     return () => {
+      disposed = true;
       unsub?.();
       window.removeEventListener("focus", onFocus);
     };
@@ -620,38 +633,54 @@ export const App: React.FC = () => {
   // Global Workbench & App shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // Ctrl+K / Cmd+K -> Command Palette
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      // Never intercept IME composition (Chinese/Japanese/Korean input methods)
+      if (e.isComposing || e.keyCode === 229) return;
+
+      const targetEl = e.target as HTMLElement | null;
+      const inTerminal = Boolean(targetEl?.classList?.contains("xterm-helper-textarea"));
+      const k = e.key.toLowerCase();
+
+      // Ctrl+Shift+P / Ctrl+Shift+K (always) or Ctrl+K / Cmd+K (outside terminal so bash kill-to-EOL works!)
+      if (
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (k === "p" || k === "k")) ||
+        ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "k" && !inTerminal)
+      ) {
         e.preventDefault();
         setCommandPaletteOpen(true);
         return;
       }
 
-      // Ctrl+I / Cmd+I -> In-App AI Assistant Drawer
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "i") {
+      // Ctrl+Shift+I (always) or Ctrl+I (outside terminal so Tab/vim jump-forward works!) -> In-App AI Assistant
+      if (
+        ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && k === "i") ||
+        ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === "i" && !inTerminal)
+      ) {
         e.preventDefault();
         toggleAi();
         return;
       }
 
       // Ctrl+Shift+B / Cmd+Shift+B -> Multi-Host Batch Execution Workbench
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === "b") {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && k === "b") {
         e.preventDefault();
         setBatchModalOpen(true);
         return;
       }
 
-      // Ctrl+/ / Cmd+/ -> Shortcuts Cheatsheet
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "/") {
+      // Ctrl+Shift+/ or Ctrl+/ (outside terminal so emacs/bash undo Ctrl+_ works!) -> Shortcuts Cheatsheet
+      if (
+        ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && (e.key === "?" || e.key === "/")) ||
+        ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "/" && !inTerminal)
+      ) {
         e.preventDefault();
         setShortcutsOpen(!useAppStore.getState().shortcutsOpen);
         return;
       }
 
-      // Ctrl+Shift+T or Alt+N -> New Host Modal
+      // Ctrl+Shift+T or Alt+Shift+N (or Alt+N outside terminal) -> New Host Modal
       if (
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "t") ||
-        (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "n")
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && k === "t") ||
+        (e.altKey && !e.ctrlKey && !e.metaKey && k === "n" && (e.shiftKey || !inTerminal))
       ) {
         e.preventDefault();
         openHostModal(null);
@@ -682,41 +711,35 @@ export const App: React.FC = () => {
         return;
       }
 
-      // Alt+C -> Compose Bar toggle
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") {
-        e.preventDefault();
-        const cur = useAppStore.getState().settings.composeBarOpen;
-        void updateSettings({ composeBarOpen: !cur });
-        return;
-      }
-
-      // Alt+Q -> Quick Command Bar toggle
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "q") {
-        e.preventDefault();
-        const cur = useAppStore.getState().settings.quickCommandBarOpen;
-        void updateSettings({ quickCommandBarOpen: !cur });
-        return;
-      }
-
-      // Alt+L -> Lock Input toggle on active pane
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "l") {
-        e.preventDefault();
-        togglePaneLock();
-        return;
-      }
-
-      // Alt+F -> Open SFTP full-workspace transfer tab
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        openSftpTab();
-        return;
-      }
-
-      // Alt+Z -> Toggle Zen Focus Mode
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        toggleZenMode();
-        return;
+      // Alt+Shift+C/Q/L/F/Z (always) or Alt+C/Q/L/F/Z (outside terminal so bash/readline Alt+F/C/L still work!)
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.shiftKey || !inTerminal)) {
+        if (k === "c") {
+          e.preventDefault();
+          const cur = useAppStore.getState().settings.composeBarOpen;
+          void updateSettings({ composeBarOpen: !cur });
+          return;
+        }
+        if (k === "q") {
+          e.preventDefault();
+          const cur = useAppStore.getState().settings.quickCommandBarOpen;
+          void updateSettings({ quickCommandBarOpen: !cur });
+          return;
+        }
+        if (k === "l") {
+          e.preventDefault();
+          togglePaneLock();
+          return;
+        }
+        if (k === "f") {
+          e.preventDefault();
+          openSftpTab();
+          return;
+        }
+        if (k === "z") {
+          e.preventDefault();
+          toggleZenMode();
+          return;
+        }
       }
 
       // Font Zoom (Ctrl+=/Ctrl+-/Ctrl+0)
@@ -792,7 +815,9 @@ export const App: React.FC = () => {
       >
         <header
           data-tauri-drag-region
-          className="h-[38px] shrink-0 flex items-center justify-between bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)]"
+          className={`h-[38px] shrink-0 flex items-center justify-between bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] shadow-[var(--shadow-xs)] ${
+            isTauriRuntime() && isMac ? "pl-[76px]" : ""
+          }`}
         >
           <div data-tauri-drag-region className="flex items-center gap-2 px-3 min-w-0">
             <HardDrive className="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -820,9 +845,8 @@ export const App: React.FC = () => {
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
-            {isTauriRuntime() && (
+            {isTauriRuntime() && !isMac && (
               <div
-                data-tauri-drag-region
                 data-testid="tauri-window-controls"
                 className="flex items-center h-full border-l border-[var(--border-hairline)]"
               >
@@ -873,7 +897,9 @@ export const App: React.FC = () => {
           {editorState && <FileEditorModal />}
           {chmodState && <ChmodModal />}
           {hostKeyPrompt && <HostKeyModal />}
+          {authPrompt && <AuthPromptModal />}
           {mcpApprovalPrompt && <McpApprovalModal />}
+          {appLocked && <LockScreenModal />}
         </Suspense>
         <Toaster
           position="bottom-right"
@@ -1058,7 +1084,7 @@ export const App: React.FC = () => {
                 const targetUrl = updateNotice.assetUrl || updateNotice.releaseUrl;
                 void bridge.openUrl(targetUrl);
               }}
-              className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-white hover:brightness-110 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+              className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
             >
               <Download className="w-3 h-3" />
               <span>

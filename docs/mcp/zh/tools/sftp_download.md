@@ -10,9 +10,9 @@
 |---|---|
 | 工具标识 | `sftp_download` |
 | 英文标题 | Download remote files or folders via SFTP |
-| 风险等级 | 低风险 (`low`) |
-| 行为类型 | 会话/本地状态操作（不破坏远端数据） |
-| MCP 行为标注 | `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=true` |
+| 风险等级 | 中风险 (`medium`) |
+| 行为类型 | 可能修改/破坏状态（需策略或人工审批） |
+| MCP 行为标注 | `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=true`, `openWorldHint=true` |
 | 审批提示文案 | `AI（{client}）请求从 {host} 下载文件：{summary}` |
 
 ## 参数说明
@@ -39,7 +39,7 @@
 
 ## Agent 行为指令（发送给大模型）
 
-> Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Does not modify the remote server.
+> Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Writes to the local filesystem and may overwrite local files, so user approval is required; never target sensitive paths (~/.ssh, shell profiles, startup folders).
 
 ## 常见错误码与下一步建议
 

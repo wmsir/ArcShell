@@ -91,7 +91,7 @@ Audit exposed listening ports on host "{{host_name}}":
 3. Present findings in a concise table with security recommendations.
 ```
 
-## All 15 Tools
+## All 20 Tools
 
 ### `list_hosts` — List saved SSH hosts (列出已保存主机)
 
@@ -273,9 +273,9 @@ Errors:
 
 ### `sftp_download` — Download remote files or folders via SFTP (从服务器下载文件或目录到本地)
 
-- Risk: `low` | `readOnlyHint=false` | `destructiveHint=false` | `idempotentHint=true` | `openWorldHint=true`
+- Risk: `medium` | `readOnlyHint=false` | `destructiveHint=true` | `idempotentHint=true` | `openWorldHint=true`
 
-Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Does not modify the remote server.
+Download a remote file or directory over SFTP into local_dir and wait for completion (timeout 600s); returns completed/failed counts and task summaries. Use for large logs, backups, or binary files that exceed sftp_read_file's 2 MiB text limit. Writes to the local filesystem and may overwrite local files, so user approval is required; never target sensitive paths (~/.ssh, shell profiles, startup folders).
 
 Parameters:
 - `session_id` (`string`, required): Active SSH session ID returned by ssh_connect or list_sessions.
@@ -321,18 +321,18 @@ Errors:
 - `SFTP_WRITE_DISABLED`: SFTP writes are disabled in ArcShell settings. Ask the user to enable allowSftpWrite.
 - `POLICY_DENIED`: Rollback was blocked by ArcShell policy. Explain the backup_path to the user so they can restore manually.
 
-### `server_telemetry` — Collect live Linux server telemetry (采集服务器实时健康与负载指标)
+### `server_telemetry` — Collect live server telemetry (Linux / macOS / FreeBSD) (采集服务器实时健康与负载指标)
 
 - Risk: `low` | `readOnlyHint=true` | `destructiveHint=false` | `idempotentHint=true` | `openWorldHint=true`
 
-Collect structured real-time Linux server metrics in ONE read-only call: CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux host.
+Collect structured real-time server metrics in ONE read-only call (supports Linux, macOS Darwin, and FreeBSD): CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux, macOS, or FreeBSD host.
 
 Parameters:
 - `session_id` (`string`, required): Active SSH session ID returned by ssh_connect or list_sessions.
 
 Errors:
 - `SESSION_NOT_FOUND`: Session not found. Call ssh_connect(host_name=...) first.
-- `NON_LINUX_HOST`: Telemetry probe reads Linux /proc. For non-Linux hosts, use read-only ssh_exec commands instead.
+- `NON_LINUX_HOST`: Telemetry probe supports Linux, macOS, and FreeBSD. For unsupported OS or network devices, use read-only ssh_exec commands instead.
 
 ### `diagnose_host` — Run one-shot structured host health diagnosis (一键生成服务器健康诊断报告)
 

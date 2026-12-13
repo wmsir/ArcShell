@@ -50,9 +50,13 @@ def build_mcpb(
     if win_bin:
         staged.append((win_bin, "server/arcshell-mcp.exe", True))
     if darwin_bin:
-        staged.append((darwin_bin, "server/arcshell-mcp-darwin", True))
+        # Directly occupy the default POSIX entry_point (`server/arcshell-mcp`) used by darwin override
+        # so the universal macOS binary is stored once instead of duplicated (~10 MB saved).
+        staged.append((darwin_bin, "server/arcshell-mcp", True))
     if linux_bin:
         staged.append((linux_bin, "server/arcshell-mcp-linux", True))
+        if not darwin_bin:
+            staged.append((linux_bin, "server/arcshell-mcp", True))
 
     if not staged:
         raise ValueError("Provide at least one binary via --win, --darwin, or --linux")
@@ -72,10 +76,6 @@ def build_mcpb(
             _add_file(zf, COMMERCIAL_LICENSE_PATH, "COMMERCIAL-LICENSE.md", executable=False)
         for src, arcname, is_exec in staged:
             _add_file(zf, src, arcname, executable=is_exec)
-        # Provide default POSIX fallback path `server/arcshell-mcp` matching entry_point
-        fallback = darwin_bin or linux_bin
-        if fallback:
-            _add_file(zf, fallback, "server/arcshell-mcp", executable=True)
 
     return output_path
 

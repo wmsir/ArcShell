@@ -84,8 +84,54 @@ fn find_git_bash() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "windows")]
+fn list_wsl_distros() -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if find_in_path("wsl.exe").is_none() {
+        return Vec::new();
+    }
+    let Ok(out) = std::process::Command::new("wsl.exe")
+        .args(["-l", "-q"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() || out.stdout.is_empty() {
+        return Vec::new();
+    }
+    // `wsl -l -q` outputs UTF-16LE on Windows; decode cleanly with UTF-8 fallback.
+    let decoded = if out.stdout.len() >= 2 && out.stdout.iter().skip(1).step_by(2).take(16).filter(|&&b| b == 0).count() >= 4 {
+        let u16s: Vec<u16> = out
+            .stdout
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    decoded
+        .lines()
+        .map(|l| l.trim().trim_matches('\u{feff}').trim_matches('\0').trim())
+        .filter(|l| !l.is_empty() && l.len() <= 64 && !l.contains(' '))
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[cfg(target_os = "windows")]
 fn build_windows_shell_command(preferred: &str) -> CommandBuilder {
-    let pref = preferred.trim().to_ascii_lowercase();
+    let raw_pref = preferred.trim();
+    if let Some(distro) = raw_pref.strip_prefix("wsl:").map(str::trim).filter(|s| !s.is_empty()) {
+        let mut c = CommandBuilder::new("wsl.exe");
+        c.arg("-d");
+        c.arg(distro);
+        c.env("TERM", "xterm-256color");
+        return c;
+    }
+    let pref = raw_pref.to_ascii_lowercase();
     let mut c = match pref.as_str() {
         "cmd" => CommandBuilder::new("cmd.exe"),
         "wsl" => CommandBuilder::new("wsl.exe"),
@@ -138,6 +184,9 @@ fn build_unix_shell_command(preferred: &str) -> CommandBuilder {
         "bash" if std::path::Path::new("/bin/bash").is_file() => "/bin/bash".to_string(),
         "zsh" if std::path::Path::new("/bin/zsh").is_file() => "/bin/zsh".to_string(),
         "fish" if std::path::Path::new("/usr/bin/fish").is_file() => "/usr/bin/fish".to_string(),
+        "fish" if std::path::Path::new("/usr/local/bin/fish").is_file() => {
+            "/usr/local/bin/fish".to_string()
+        }
         "fish" if std::path::Path::new("/opt/homebrew/bin/fish").is_file() => {
             "/opt/homebrew/bin/fish".to_string()
         }
@@ -152,7 +201,7 @@ fn build_unix_shell_command(preferred: &str) -> CommandBuilder {
 pub fn list_available_local_shells() -> Vec<LocalShellOption> {
     #[cfg(target_os = "windows")]
     {
-        vec![
+        let mut opts = vec![
             LocalShellOption {
                 id: "auto".into(),
                 label: "自动检测 (优先 PowerShell 7)".into(),
@@ -175,7 +224,7 @@ pub fn list_available_local_shells() -> Vec<LocalShellOption> {
             },
             LocalShellOption {
                 id: "wsl".into(),
-                label: "WSL (Linux 子系统)".into(),
+                label: "WSL (默认 Linux 发行版)".into(),
                 available: find_in_path("wsl.exe").is_some(),
             },
             LocalShellOption {
@@ -183,7 +232,15 @@ pub fn list_available_local_shells() -> Vec<LocalShellOption> {
                 label: "Git Bash".into(),
                 available: find_git_bash().is_some(),
             },
-        ]
+        ];
+        for distro in list_wsl_distros() {
+            opts.push(LocalShellOption {
+                id: format!("wsl:{distro}"),
+                label: format!("WSL: {distro}"),
+                available: true,
+            });
+        }
+        opts
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -207,6 +264,7 @@ pub fn list_available_local_shells() -> Vec<LocalShellOption> {
                 id: "fish".into(),
                 label: "Fish".into(),
                 available: std::path::Path::new("/usr/bin/fish").is_file()
+                    || std::path::Path::new("/usr/local/bin/fish").is_file()
                     || std::path::Path::new("/opt/homebrew/bin/fish").is_file(),
             },
             LocalShellOption {
@@ -414,5 +472,22 @@ impl LocalShellManager {
             .await;
         }
         Ok(())
+    }
+
+    pub async fn close_all(&self) {
+        let handles: Vec<Arc<LocalPaneHandle>> = {
+            let mut guard = self.panes.lock().await;
+            guard.drain().map(|(_, h)| h).collect()
+        };
+        if !handles.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                for h in handles {
+                    if let Ok(mut k) = h.killer.lock() {
+                        let _ = k.kill();
+                    }
+                }
+            })
+            .await;
+        }
     }
 }

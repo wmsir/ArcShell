@@ -1005,7 +1005,7 @@ def build_mcp_reference_md(server_spec: dict[str, Any], tools: list[dict[str, An
         "",
         "> 提示：无头 Stdio 模式无弹窗界面；若策略为 `ask`，需在桌面端将指定主机策略设为 `allow` 或改用桌面端内嵌 HTTP 模式进行实时审批。",
         "",
-        "## 二、全部 15 个 MCP 工具总览",
+        f"## 二、全部 {len(tools)} 个 MCP 工具总览",
         "",
         "| 工具名 | 中文名称 | 风险 | 只读 | 可能破坏 | 说明 | 详细文档 |",
         "|---|---|---|---|---|---|---|",
@@ -1149,7 +1149,7 @@ def build_mcp_readme_md(tools: list[dict[str, Any]]) -> str:
         "",
         "本目录维护 ArcShell MCP 协议的**单一数据源（Single Source of Truth）**，同时服务于大模型 Agent 与人类运维用户：",
         "",
-        "- 数据源：`server.yaml` + `tools/*.yaml`（15 个工具）",
+        f"- 数据源：`server.yaml` + `tools/*.yaml`（{len(tools)} 个工具）",
         "- 生成器与 CI 校验：`python scripts/generate_mcp_catalog.py --check`",
         "- 核心文档：",
         "  - [MCP 使用手册与工具参考](../mcp-reference.md)",
@@ -1183,9 +1183,9 @@ def build_llms_txt(server_spec: dict[str, Any], tools: list[dict[str, Any]]) -> 
         "",
         "## Overview & Setup",
         "",
-        f"- [MCP Reference & Quickstart]({base}/mcp-reference.md): Streamable HTTP & Stdio setup, 15 tools overview, built-in prompts, and error codes.",
+        f"- [MCP Reference & Quickstart]({base}/mcp-reference.md): Streamable HTTP & Stdio setup, {len(tools)} tools overview, built-in prompts, and error codes.",
         f"- [MCP Security Model]({base}/mcp/security-model.md): Credential isolation, risk engine, approval scopes, output redaction, and hash-chained audit.",
-        f"- [Full Single-File Reference for LLMs]({base}/llms-full.txt): Complete self-contained Markdown reference of server instructions, security rules, all 15 tools, and 4 runbook prompts.",
+        f"- [Full Single-File Reference for LLMs]({base}/llms-full.txt): Complete self-contained Markdown reference of server instructions, security rules, all {len(tools)} tools, and {len(server_spec['prompts'])} runbook prompts.",
         f"- [Agent Skill Package (arcshell-ops)]({repo_base}/skills/arcshell-ops/SKILL.md): Drop-in Agent Skill for Claude Code, Cursor, Codex, Trae, and Antigravity.",
         "",
         "## Tool References (English)",
@@ -1247,7 +1247,7 @@ def build_llms_full_txt(server_spec: dict[str, Any], tools: list[dict[str, Any]]
         lines.append("```")
         lines.append("")
 
-    lines.extend(["## All 15 Tools", ""])
+    lines.extend([f"## All {len(tools)} Tools", ""])
     for tool in tools:
         ann = tool["annotations"]
         lines.append(f"### `{tool['name']}` — {tool['title']['en']} ({tool['title']['zh']})")
@@ -1402,7 +1402,7 @@ def build_plugins_readme_md(version: str, server_spec: dict[str, Any], tools: li
             "",
             "## 架构原则",
             "",
-            "- **只做打包层，不重复实现 MCP**：全部 15 个工具与 4 套排障剧本共用同一套 `arcshell-core::mcp` 内核。",
+            f"- **只做打包层，不重复实现 MCP**：全部 {len(tools)} 个工具与 {len(server_spec['prompts'])} 套排障剧本共用同一套 `arcshell-core::mcp` 内核。",
             "- **零凭据留存**：插件包内绝不保存 SSH 密码、私钥或 MCP Bearer Token；所有敏感凭据只留在 ArcShell 本地密库。",
             "- **零插件内付费墙**：插件包完全开源可审计；商业/团队能力均在 ArcShell 本体与云服务侧提供。",
             "- **SSH 无侵入**：不在目标服务器安装任何常驻 Agent。",
@@ -1562,7 +1562,7 @@ def build_dsh_market_index_json(version: str, server_spec: dict[str, Any]) -> st
                     "zh": "将 DeepSeek Harness 安全接入 ArcShell 已保存主机：凭据永不交给大模型，高危命令与 prod 生产主机弹出桌面审批，全量记录 SHA-256 哈希链审计日志。",
                 },
                 "author": {
-                    "name": "ArcShell Team",
+                    "name": "ArcShell Team (FWPT.CN)",
                     "url": srv["homepage"],
                 },
                 "homepage": srv["homepage"],
@@ -1705,7 +1705,7 @@ def build_workbuddy_permissions_json(tools: list[dict[str, Any]]) -> str:
 
 def build_workbuddy_readme_md(version: str, server_spec: dict[str, Any], tools: list[dict[str, Any]]) -> str:
     srv = server_spec["server"]
-    readonly_cnt = sum(1 for t in tools if t["annotations"]["readOnlyHint"])
+    allow_cnt = sum(1 for t in tools if not t["annotations"]["destructiveHint"])
     mutating_cnt = sum(1 for t in tools if t["annotations"]["destructiveHint"])
     return "\n".join(
         [
@@ -1719,7 +1719,7 @@ def build_workbuddy_readme_md(version: str, server_spec: dict[str, Any], tools: 
             "",
             "- [`mcp.stdio.json`](mcp.stdio.json)：WorkBuddy 本地 Stdio 连接器配置（推荐，无需配置 Token，自动桥接正在运行的 ArcShell 桌面端审批弹窗）。",
             "- [`mcp.http.json`](mcp.http.json)：WorkBuddy Streamable HTTP 连接器配置（Token 通过 `${ARCSHELL_MCP_TOKEN}` 环境变量注入，绝不硬编码）。",
-            f"- [`permissions.recommended.json`](permissions.recommended.json)：基于工具行为标注自动生成的 WorkBuddy 权限矩阵（{readonly_cnt} 个只读/低危工具自动放行，{mutating_cnt} 个写/执行工具默认 `ask`）。",
+            f"- [`permissions.recommended.json`](permissions.recommended.json)：基于工具行为标注自动生成的 WorkBuddy 权限矩阵（{allow_cnt} 个只读/低危工具自动放行，{mutating_cnt} 个写/执行工具默认 `ask`）。",
             "- [`skills/arcshell-ops/SKILL.md`](skills/arcshell-ops/SKILL.md)：WorkBuddy 标准 Skill 技能包，可直接导入 `~/.workbuddy/skills/arcshell-ops/`。",
             "- [`install.mjs`](install.mjs)：零依赖跨平台一键安装/卸载脚本。",
             "",
@@ -1762,7 +1762,7 @@ def build_claude_plugin_json(version: str, server_spec: dict[str, Any]) -> str:
         "version": version,
         "description": "Local-first SSH/SFTP operations via ArcShell MCP — credentials stay in ArcShell's vault, mutating commands require desktop approval, and every action is recorded in a SHA-256 audit log.",
         "author": {
-            "name": "ArcShell Team",
+            "name": "ArcShell Team (FWPT.CN)",
             "url": srv["homepage"],
         },
         "homepage": srv["homepage"],
@@ -1874,12 +1874,12 @@ def build_mcpb_manifest_json(version: str, server_spec: dict[str, Any], tools: l
         "version": version,
         "description": "Local-first SSH/SFTP MCP bridge to ArcShell desktop with vault-isolated credentials, risk-graded approval popups, and SHA-256 audit logging.",
         "long_description": (
-            "ArcShell exposes 15 safety-annotated SSH/SFTP/telemetry MCP tools and 4 read-only diagnostic prompts. "
+            f"ArcShell exposes {len(tools)} safety-annotated SSH/SFTP/telemetry MCP tools and {len(server_spec['prompts'])} read-only diagnostic prompts. "
             "Credentials remain inside ArcShell's encrypted local vault and are never shown to the AI model. "
             "Mutating commands and production hosts trigger live desktop approval prompts in ArcShell."
         ),
         "author": {
-            "name": "ArcShell Team",
+            "name": "ArcShell Team (FWPT.CN)",
             "url": srv["homepage"],
         },
         "homepage": srv["homepage"],
@@ -1900,7 +1900,7 @@ def build_mcpb_manifest_json(version: str, server_spec: dict[str, Any], tools: l
                         "command": "${__dirname}/server/arcshell-mcp.exe",
                     },
                     "darwin": {
-                        "command": "${__dirname}/server/arcshell-mcp-darwin",
+                        "command": "${__dirname}/server/arcshell-mcp",
                     },
                     "linux": {
                         "command": "${__dirname}/server/arcshell-mcp-linux",

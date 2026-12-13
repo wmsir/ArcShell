@@ -6,7 +6,8 @@ import { termRegistry } from "../lib/terminalRegistry";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 
 export const PasteConfirmModal: React.FC = () => {
-  const { pendingMultilinePaste, setPendingMultilinePaste, tabs, lockedPanes } = useAppStore();
+  const { pendingMultilinePaste, setPendingMultilinePaste, tabs, sessions, lockedPanes } =
+    useAppStore();
 
   useEffect(() => {
     if (!pendingMultilinePaste) return;
@@ -37,7 +38,8 @@ export const PasteConfirmModal: React.FC = () => {
       const normalized = payload.replace(/\r?\n/g, "\r");
       for (const leaf of collectLeafPanes(tab.root)) {
         if (!lockedPanes[leaf.paneId]) {
-          await bridge.writeShellPane(leaf.kind, leaf.paneId, normalized);
+          const enc = sessions[leaf.sessionId]?.encoding;
+          await bridge.writeShellPane(leaf.kind, leaf.paneId, normalized, enc);
         }
       }
     } else if (rec) {
@@ -46,7 +48,8 @@ export const PasteConfirmModal: React.FC = () => {
     } else {
       const leaf = tab ? collectLeafPanes(tab.root).find((p) => p.paneId === paneId) : undefined;
       if (leaf) {
-        await bridge.writeShellPane(leaf.kind, leaf.paneId, payload.replace(/\r?\n/g, "\r"));
+        const enc = sessions[leaf.sessionId]?.encoding;
+        await bridge.writeShellPane(leaf.kind, leaf.paneId, payload.replace(/\r?\n/g, "\r"), enc);
       }
     }
     setPendingMultilinePaste(null);

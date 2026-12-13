@@ -17,7 +17,7 @@ import {
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { getPaneRecentText } from "../lib/terminalRegistry";
-import { useAppStore } from "../store/useAppStore";
+import { collectLeafPanes, useAppStore } from "../store/useAppStore";
 import type { AiChatMessage, AiSuggestedCommand, McpRiskLevel } from "../types";
 
 interface ProviderPreset {
@@ -62,6 +62,20 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
+    needsKey: true,
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic Claude (原生)",
+    baseUrl: "https://api.anthropic.com/v1",
+    model: "claude-sonnet-4-20250514",
+    needsKey: true,
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini (原生)",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-2.5-flash",
     needsKey: true,
   },
   {
@@ -178,7 +192,15 @@ export const AiAssistantPanel: React.FC = () => {
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activePaneId = activeTab?.activePaneId ?? "";
-  const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;
+  const focusedLeaf =
+    activeTab && activeTab.viewMode !== "sftp"
+      ? collectLeafPanes(activeTab.root).find((p) => p.paneId === activePaneId)
+      : undefined;
+  const activeSession = focusedLeaf
+    ? sessions[focusedLeaf.sessionId] ?? (activeTab ? sessions[activeTab.primarySessionId] : undefined)
+    : activeTab
+    ? sessions[activeTab.primarySessionId]
+    : undefined;
   const activeMetrics = activeSession ? latestTelemetry[activeSession.sessionId] : undefined;
 
   if (!aiOpen) return null;
@@ -244,31 +266,42 @@ export const AiAssistantPanel: React.FC = () => {
     setLoading(true);
     setConfirmCmd(null);
 
+    const streamMsgId = `a-${Date.now()}`;
+    setMessages([...nextMessages, { id: streamMsgId, role: "assistant", content: "" }]);
     try {
       const history: AiChatMessage[] = messages.slice(-6).map((m) => ({
         role: m.role,
         content: m.content,
       }));
-      const resp = await bridge.aiChat({
-        mode,
-        prompt: q,
-        terminalContext: attachedContext || null,
-        hostLabel: activeSession?.hostLabel || null,
-        osHint: activeMetrics ? `${activeMetrics.osName} (${activeMetrics.arch})` : null,
-        history,
-      });
-      setMessages((prev) => [
-        ...prev,
+      const resp = await bridge.aiChatStream(
         {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          content: resp.reply,
-          commands: resp.commands,
-          model: resp.model,
-          durationMs: resp.durationMs,
-          redactedCount: resp.redactedSecretCount,
+          mode,
+          prompt: q,
+          terminalContext: attachedContext || null,
+          hostLabel: activeSession?.hostLabel || null,
+          osHint: activeMetrics ? `${activeMetrics.osName} (${activeMetrics.arch})` : null,
+          history,
         },
-      ]);
+        (delta) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === streamMsgId ? { ...m, content: m.content + delta } : m))
+          );
+        }
+      );
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === streamMsgId
+            ? {
+                ...m,
+                content: resp.reply,
+                commands: resp.commands,
+                model: resp.model,
+                durationMs: resp.durationMs,
+                redactedCount: resp.redactedSecretCount,
+              }
+            : m
+        )
+      );
       setAttachedContext("");
     } catch (err) {
       const msg = String(err);
@@ -276,14 +309,9 @@ export const AiAssistantPanel: React.FC = () => {
       if (msg.includes("API Key")) {
         setConfigOpen(true);
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e-${Date.now()}`,
-          role: "assistant",
-          content: `请求失败：${msg}`,
-        },
-      ]);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === streamMsgId ? { ...m, content: `请求失败：${msg}` } : m))
+      );
     } finally {
       setLoading(false);
     }
@@ -310,7 +338,7 @@ export const AiAssistantPanel: React.FC = () => {
           <span className="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
             AI 运维助手
           </span>
-          <span className="px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[10px] font-mono-code text-[var(--text-secondary)] truncate max-w-[110px]">
+          <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[10px] font-mono-code text-[var(--text-secondary)] truncate max-w-[110px]">
             {aiCfg.model}
           </span>
         </div>
@@ -535,7 +563,7 @@ export const AiAssistantPanel: React.FC = () => {
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <span
-                            className={`px-1.5 py-0.2 rounded border text-[9.5px] font-semibold inline-flex items-center gap-1 ${riskMeta.cls}`}
+                            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold inline-flex items-center gap-1 ${riskMeta.cls}`}
                           >
                             {(cmdItem.riskLevel === "high" || cmdItem.riskLevel === "critical") && (
                               <AlertTriangle className="w-2.5 h-2.5" />
@@ -676,7 +704,7 @@ export const AiAssistantPanel: React.FC = () => {
             type="button"
             disabled={loading || !prompt.trim()}
             onClick={() => void handleSend()}
-            className="h-7 px-3 rounded-[5px] bg-[var(--sig-violet)] text-white text-[11.5px] font-semibold flex items-center gap-1 disabled:opacity-45 cursor-pointer hover:brightness-110"
+            className="h-7 px-3 rounded-[5px] bg-[var(--sig-violet)] text-[var(--accent-fg)] text-[11.5px] font-semibold flex items-center gap-1 disabled:opacity-45 cursor-pointer hover:brightness-110"
           >
             <Send className="w-3 h-3" />
             <span>发送</span>

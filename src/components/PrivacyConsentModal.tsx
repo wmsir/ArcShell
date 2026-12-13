@@ -138,7 +138,7 @@ export const PrivacyConsentModal: React.FC = () => {
             type="button"
             disabled={submitting}
             onClick={() => void handleAccept()}
-            className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-white hover:brightness-110 disabled:opacity-50 text-[12px] font-medium cursor-pointer"
+            className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 disabled:opacity-50 text-[12px] font-medium cursor-pointer"
           >
             {submitting ? "保存中..." : "同意并继续使用"}
           </button>

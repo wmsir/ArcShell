@@ -4,6 +4,7 @@ import { window } from '@kit.ArkUI';
 import {
   applyWindowTheme,
   ensureNativeInitialized,
+  hasActiveRemoteSessions,
   ohosHostState
 } from '../common/OhosHostState';
 
@@ -32,7 +33,11 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
-    void this.startSshBackgroundKeepalive();
+    // Huawei AGC compliance: only request DATA_TRANSFER continuous background task
+    // when at least one live SSH / Telnet session is active.
+    if (hasActiveRemoteSessions()) {
+      void this.startSshBackgroundKeepalive();
+    }
   }
 
   onForeground(): void {

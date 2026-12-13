@@ -522,6 +522,17 @@ impl TelnetManager {
         Ok(())
     }
 
+    pub async fn active_session_count(&self) -> usize {
+        self.sessions.read().await.len()
+    }
+
+    pub async fn disconnect_all(&self) {
+        let ids: Vec<String> = self.sessions.read().await.keys().cloned().collect();
+        for sid in ids {
+            let _ = self.disconnect_session(&sid).await;
+        }
+    }
+
     pub async fn disconnect_session(&self, session_id: &str) -> Result<()> {
         let pane_ids: Vec<String> = {
             let guard = self.panes.read().await;

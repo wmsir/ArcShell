@@ -319,6 +319,21 @@ impl StorageManager {
         &self.data_dir
     }
 
+    pub fn encrypt_secret(&self, plain: &str) -> Result<String> {
+        self.vault.encrypt(plain)
+    }
+
+    pub fn decrypt_secret(&self, cipher: &str) -> Result<String> {
+        self.vault.decrypt(cipher)
+    }
+
+    pub fn has_app_lock_pin_sync(&self) -> bool {
+        self.settings
+            .try_read()
+            .ok()
+            .is_some_and(|s| s.app_lock_pin_hash.is_some())
+    }
+
     fn to_public_view(&self, h: &HostConfig) -> HostPublicView {
         let mut view = HostPublicView::from(h);
         if let Some(p) = &view.proxy_url {
@@ -447,7 +462,9 @@ impl StorageManager {
             prev.username = input.username.trim().to_string();
             prev.auth_type = input.auth_type.clone();
             if let Some(mut pw) = input.password.take() {
-                if !pw.is_empty() {
+                if pw.trim() == "__CLEAR__" {
+                    prev.password = None;
+                } else if !pw.is_empty() {
                     prev.password = Some(self.vault.encrypt(&pw)?);
                 }
                 pw.zeroize();
@@ -456,13 +473,17 @@ impl StorageManager {
                 prev.private_key_path = if kp.trim().is_empty() { None } else { Some(kp) };
             }
             if let Some(mut pem) = input.private_key_pem.take() {
-                if !pem.is_empty() {
+                if pem.trim() == "__CLEAR__" {
+                    prev.private_key_pem = None;
+                } else if !pem.is_empty() {
                     prev.private_key_pem = Some(self.vault.encrypt(&pem)?);
                 }
                 pem.zeroize();
             }
             if let Some(mut pp) = input.passphrase.take() {
-                if !pp.is_empty() {
+                if pp.trim() == "__CLEAR__" {
+                    prev.passphrase = None;
+                } else if !pp.is_empty() {
                     prev.passphrase = Some(self.vault.encrypt(&pp)?);
                 }
                 pp.zeroize();
@@ -524,6 +545,18 @@ impl StorageManager {
             prev.legacy_compat = input.legacy_compat;
             prev.forward_agent = input.forward_agent;
             prev.serial_baud = input.serial_baud;
+            prev.serial_data_bits = input.serial_data_bits;
+            prev.serial_parity = input
+                .serial_parity
+                .take()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            prev.serial_stop_bits = input.serial_stop_bits;
+            prev.serial_flow_control = input
+                .serial_flow_control
+                .take()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             prev.auto_tunnels = std::mem::take(&mut input.auto_tunnels);
             let incoming_triggers = std::mem::take(&mut input.login_triggers);
             prev.login_triggers =
@@ -624,6 +657,18 @@ impl StorageManager {
                 legacy_compat: input.legacy_compat,
                 forward_agent: input.forward_agent,
                 serial_baud: input.serial_baud,
+                serial_data_bits: input.serial_data_bits,
+                serial_parity: input
+                    .serial_parity
+                    .take()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                serial_stop_bits: input.serial_stop_bits,
+                serial_flow_control: input
+                    .serial_flow_control
+                    .take()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
                 auto_tunnels: std::mem::take(&mut input.auto_tunnels),
                 login_triggers: self
                     .normalize_and_encrypt_triggers(std::mem::take(&mut input.login_triggers), &[])?,
@@ -879,7 +924,7 @@ impl StorageManager {
         };
         let next = guard.clone();
         save_json(&self.data_dir.join("settings.json"), &next)?;
-        Ok(next)
+        Ok(Self::sanitize_settings_for_public(next))
     }
 
     pub async fn verify_app_lock_pin(&self, pin: &str) -> bool {
@@ -895,7 +940,7 @@ impl StorageManager {
         guard.mcp.auth_token = generate_mcp_token();
         let next = guard.clone();
         save_json(&self.data_dir.join("settings.json"), &next)?;
-        Ok(next)
+        Ok(Self::sanitize_settings_for_public(next))
     }
 
     pub async fn list_known_hosts(&self) -> Vec<KnownHostRecord> {
@@ -1009,6 +1054,12 @@ impl StorageManager {
                 sanitized.password = None;
                 sanitized.private_key_pem = None;
                 sanitized.passphrase = None;
+                sanitized.totp_secret = None;
+                for trig in &mut sanitized.login_triggers {
+                    if trig.mask_secret {
+                        trig.send.clear();
+                    }
+                }
                 if let Some(proxy) = &sanitized.proxy_url {
                     if let Ok(dec) = self.vault.decrypt(proxy) {
                         sanitized.proxy_url = redact_proxy_credentials(&dec);
@@ -1130,6 +1181,22 @@ impl StorageManager {
                     }
                 }
                 proxy.zeroize();
+            }
+            for trig in &mut item.login_triggers {
+                if trig.mask_secret && !trig.send.is_empty() {
+                    if VaultCrypto::is_encrypted(&trig.send) {
+                        let dec = Zeroizing::new(self.vault.decrypt(&trig.send).map_err(|_| {
+                            anyhow!(
+                                "cannot import encrypted login trigger secret from another vault; export an encrypted .arcshell.json backup bundle instead"
+                            )
+                        })?);
+                        trig.send = self.vault.encrypt(&dec)?;
+                    } else {
+                        let enc = self.vault.encrypt(&trig.send)?;
+                        trig.send.zeroize();
+                        trig.send = enc;
+                    }
+                }
             }
             normalized.push(item);
         }
@@ -1354,6 +1421,11 @@ impl StorageManager {
                     sanitized.private_key_pem = None;
                     sanitized.passphrase = None;
                     sanitized.totp_secret = None;
+                    for trig in &mut sanitized.login_triggers {
+                        if trig.mask_secret {
+                            trig.send.clear();
+                        }
+                    }
                     if let Some(proxy) = &sanitized.proxy_url {
                         if let Ok(dec) = self.vault.decrypt(proxy) {
                             sanitized.proxy_url = redact_proxy_credentials(&dec);
@@ -1872,6 +1944,10 @@ pub fn parse_xshell_xsh(bytes: &[u8], file_stem: &str) -> Result<HostInput> {
         legacy_compat: false,
         forward_agent: false,
         serial_baud: None,
+        serial_data_bits: None,
+        serial_parity: None,
+        serial_stop_bits: None,
+        serial_flow_control: None,
         login_triggers: Vec::new(),
     })
 }
@@ -1997,6 +2073,10 @@ pub fn parse_mobaxterm_sessions(content: &str) -> Vec<HostInput> {
             legacy_compat: false,
             forward_agent: false,
             serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
             auto_tunnels: Vec::new(),
             login_triggers: Vec::new(),
         });
@@ -2108,6 +2188,10 @@ pub fn parse_finalshell_json(content: &str) -> Result<Vec<HostInput>> {
             legacy_compat: false,
             forward_agent: false,
             serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
             auto_tunnels: Vec::new(),
             login_triggers: Vec::new(),
         });
@@ -2265,6 +2349,10 @@ pub fn parse_csv_hosts(content: &str) -> Vec<HostInput> {
             legacy_compat: false,
             forward_agent: false,
             serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
             auto_tunnels: Vec::new(),
             login_triggers: Vec::new(),
         });
@@ -2377,6 +2465,10 @@ pub fn parse_ssh_config(content: &str) -> Vec<HostInput> {
                 legacy_compat: false,
                 forward_agent: b.forward_agent,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             }
         })
@@ -2574,6 +2666,17 @@ fn normalize_lexically(path: &Path) -> PathBuf {
 }
 
 fn is_protected_local_root(path: &Path) -> bool {
+    let raw = strip_win_verbatim(&path.to_string_lossy());
+    let raw_norm = raw.trim().trim_end_matches(['/', '\\']);
+    if raw_norm.is_empty()
+        || raw_norm == "."
+        || raw_norm == ".."
+        || (raw_norm.len() == 2
+            && raw_norm.as_bytes()[0].is_ascii_alphabetic()
+            && raw_norm.as_bytes()[1] == b':')
+    {
+        return true;
+    }
     let resolved = fs::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path));
     if resolved.parent().is_none() {
         return true;
@@ -2930,6 +3033,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3094,6 +3201,10 @@ Host *
         legacy_compat: false,
         forward_agent: false,
         serial_baud: None,
+        serial_data_bits: None,
+        serial_parity: None,
+        serial_stop_bits: None,
+        serial_flow_control: None,
         login_triggers: Vec::new(),
         })
         .await
@@ -3157,6 +3268,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3191,6 +3306,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3231,6 +3350,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3244,11 +3367,16 @@ Host *
 
     #[test]
     fn local_fs_helpers_create_rename_delete_and_guard_roots() {
-        assert!(local_delete("/", true).is_err());
-        assert!(local_delete("C:\\", true).is_err());
-        assert!(local_delete("C:", true).is_err());
+        for blocked in ["/", "C:\\", "C:", ".", ".."] {
+            let err = local_delete(blocked, true).unwrap_err();
+            assert!(
+                err.to_string().contains("refusing to delete protected"),
+                "expected protected-root error for {blocked:?}, got: {err}"
+            );
+        }
         if let Some(home) = dirs::home_dir() {
-            assert!(local_delete(&home.to_string_lossy(), true).is_err());
+            let err = local_delete(&home.to_string_lossy(), true).unwrap_err();
+            assert!(err.to_string().contains("refusing to delete protected"));
         }
 
         let roots = list_local_roots();
@@ -3313,6 +3441,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3375,6 +3507,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3417,6 +3553,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3472,6 +3612,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3549,6 +3693,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3592,6 +3740,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 login_triggers: Vec::new(),
             })
             .await
@@ -3714,6 +3866,10 @@ Host *
                 legacy_compat: false,
                 forward_agent: true,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 auto_tunnels: Vec::new(),
                 login_triggers: vec![crate::models::LoginTriggerRule {
                     id: "trig-1".into(),

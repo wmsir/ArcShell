@@ -24,6 +24,8 @@ import {
   HardDrive,
   Link2,
   PackageOpen,
+  Pause,
+  Play,
   RefreshCw,
   Repeat,
   RotateCw,
@@ -154,6 +156,8 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
     loadLocalRoots,
     transfers,
     cancelTransfer,
+    pauseTransfer,
+    resumeTransfer,
     clearCompletedTransfers,
     sftpLogs,
     pushSftpLog,
@@ -167,20 +171,27 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
   const remoteSessions = useMemo(
     () =>
       Object.values(sessions).filter(
-        (s) => (s.kind === "ssh" || s.kind === "demo") && s.protocol !== "telnet"
+        (s) =>
+          (s.kind === "ssh" || s.kind === "demo") &&
+          s.protocol !== "telnet" &&
+          s.protocol !== "serial"
       ),
     [sessions]
   );
 
   const activeSession =
-    (tab.primarySessionId && sessions[tab.primarySessionId]?.protocol !== "telnet"
+    (tab.primarySessionId &&
+    sessions[tab.primarySessionId]?.protocol !== "telnet" &&
+    sessions[tab.primarySessionId]?.protocol !== "serial"
       ? sessions[tab.primarySessionId]
       : undefined) || remoteSessions[0];
 
   const sessionId = activeSession?.sessionId ?? "";
   const sessionKind = activeSession?.kind ?? "demo";
   const isTelnetOnly =
-    Boolean(tab.primarySessionId) && sessions[tab.primarySessionId]?.protocol === "telnet";
+    Boolean(tab.primarySessionId) &&
+    (sessions[tab.primarySessionId]?.protocol === "telnet" ||
+      sessions[tab.primarySessionId]?.protocol === "serial");
 
   // Split & Dock geometry
   const stageRef = useRef<HTMLDivElement>(null);
@@ -572,6 +583,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
           downCand.push(r);
         } else if (r.size !== l.size) {
           rMap.set(r.path, "diff-size");
+          downCand.push(r);
         } else {
           rMap.set(r.path, "same");
         }
@@ -926,7 +938,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
     const before = new Set(Object.keys(useAppStore.getState().sessions));
     await connectSavedHost(host);
     const after = Object.values(useAppStore.getState().sessions).find(
-      (s) => !before.has(s.sessionId) && s.protocol !== "telnet"
+      (s) => !before.has(s.sessionId) && s.protocol !== "telnet" && s.protocol !== "serial"
     );
     if (after) {
       if (standalone && onSwitchStandaloneSession) {
@@ -1153,10 +1165,10 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                 ))}
               </optgroup>
             )}
-            {hosts.filter((h) => h.protocol !== "telnet").length > 0 && (
+            {hosts.filter((h) => h.protocol !== "telnet" && h.protocol !== "serial").length > 0 && (
               <optgroup label="快捷连接已保存主机">
                 {hosts
-                  .filter((h) => h.protocol !== "telnet")
+                  .filter((h) => h.protocol !== "telnet" && h.protocol !== "serial")
                   .map((h) => (
                     <option key={h.id} value={`connect:${h.id}`}>
                       + 连接 {h.name} ({h.host})
@@ -2398,7 +2410,8 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                         : tx.status === "completed"
                         ? 100
                         : 0;
-                    const active = tx.status === "running" || tx.status === "queued";
+                    const active =
+                      tx.status === "running" || tx.status === "queued" || tx.status === "paused";
                     const retrySid = tx.sessionId || sessionId;
                     const retryKind = sessions[retrySid]?.kind ?? sessionKind;
                     return (
@@ -2441,6 +2454,8 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                                     ? "bg-[var(--sig-crimson)]"
                                     : tx.status === "completed"
                                     ? "bg-[var(--sig-emerald)]"
+                                    : tx.status === "paused"
+                                    ? "bg-[var(--sig-amber)]"
                                     : "bg-[var(--accent)]"
                                 }`}
                                 style={{ width: `${pct}%` }}
@@ -2459,13 +2474,35 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                         </td>
                         <td className="px-2.5 py-1 text-right">
                           {active ? (
-                            <button
-                              type="button"
-                              onClick={() => void cancelTransfer(tx.taskId)}
-                              className="text-[var(--sig-crimson)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
-                            >
-                              <XCircle className="w-3 h-3" /> 取消
-                            </button>
+                            <div className="inline-flex items-center gap-2">
+                              {isTauriRuntime() && tx.status === "running" && (
+                                <button
+                                  type="button"
+                                  onClick={() => void pauseTransfer(tx.taskId)}
+                                  className="text-[var(--sig-amber)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                  title="暂停传输"
+                                >
+                                  <Pause className="w-3 h-3" /> 暂停
+                                </button>
+                              )}
+                              {isTauriRuntime() && tx.status === "paused" && (
+                                <button
+                                  type="button"
+                                  onClick={() => void resumeTransfer(tx.taskId)}
+                                  className="text-[var(--accent)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                  title="恢复传输"
+                                >
+                                  <Play className="w-3 h-3" /> 恢复
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void cancelTransfer(tx.taskId)}
+                                className="text-[var(--sig-crimson)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                              >
+                                <XCircle className="w-3 h-3" /> 取消
+                              </button>
+                            </div>
                           ) : tx.status === "failed" && retrySid ? (
                             <button
                               type="button"
@@ -2475,13 +2512,14 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                                     .sftpUpload(retryKind, retrySid, [tx.localPath], parentPosix(tx.remotePath))
                                     .catch((err) => toast.error(`重试上传失败: ${String(err)}`));
                                 } else {
+                                  const matchEntry = remoteEntries.find((re) => re.path === tx.remotePath);
                                   void bridge
                                     .sftpDownload(
                                       retryKind,
                                       retrySid,
                                       tx.remotePath,
                                       parentLocalPath(tx.localPath) || localDirPath,
-                                      false
+                                      Boolean(matchEntry?.isDir)
                                     )
                                     .catch((err) => toast.error(`重试下载失败: ${String(err)}`));
                                 }
@@ -2496,10 +2534,18 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                               className={
                                 tx.status === "completed"
                                   ? "text-[var(--sig-emerald)]"
+                                  : tx.status === "cancelled"
+                                  ? "text-[var(--text-muted)]"
                                   : "text-[var(--sig-crimson)]"
                               }
                             >
-                              {tx.status === "completed" ? "完成" : tx.status}
+                              {tx.status === "completed"
+                                ? "完成"
+                                : tx.status === "cancelled"
+                                ? "已取消"
+                                : tx.status === "failed"
+                                ? "失败"
+                                : tx.status}
                             </span>
                           )}
                         </td>

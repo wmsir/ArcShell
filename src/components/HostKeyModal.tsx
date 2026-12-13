@@ -1,16 +1,30 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { AlertTriangle, ShieldAlert } from "lucide-react";
+import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
 
 export const HostKeyModal: React.FC = () => {
   const { hostKeyPrompt, hostKeyQueue, shiftHostKeyPrompt } = useAppStore();
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setSubmitting(false);
+  }, [hostKeyPrompt?.promptId]);
 
   if (!hostKeyPrompt) return null;
 
   const respond = async (trust: boolean) => {
-    await bridge.resolveHostKeyPrompt(hostKeyPrompt.promptId, trust);
-    shiftHostKeyPrompt(hostKeyPrompt.promptId);
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await bridge.resolveHostKeyPrompt(hostKeyPrompt.promptId, trust);
+      shiftHostKeyPrompt(hostKeyPrompt.promptId);
+    } catch (err) {
+      toast.error(`提交指纹确认失败: ${String(err)}`);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -62,15 +76,17 @@ export const HostKeyModal: React.FC = () => {
         <div className="px-4 py-2.5 border-t border-[var(--border-hairline)] flex justify-end gap-2 bg-[var(--bg-elevated)]/50">
           <button
             type="button"
+            disabled={submitting}
             onClick={() => void respond(false)}
-            className="h-7 px-3 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] cursor-pointer"
+            className="h-7 px-3 rounded-[5px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] disabled:opacity-50 cursor-pointer"
           >
             拒绝连接
           </button>
           <button
             type="button"
+            disabled={submitting}
             onClick={() => void respond(true)}
-            className={`h-7 px-3.5 rounded-[5px] text-[12px] font-semibold cursor-pointer ${
+            className={`h-7 px-3.5 rounded-[5px] text-[12px] font-semibold disabled:opacity-50 cursor-pointer ${
               hostKeyPrompt.mismatch
                 ? "bg-[var(--sig-crimson)] text-white"
                 : "bg-[var(--accent)] text-[var(--accent-fg)]"

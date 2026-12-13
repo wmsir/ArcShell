@@ -1048,13 +1048,26 @@ scrape_configs:
     const algoLabel =
       req.algorithm === "ed25519"
         ? "ssh-ed25519"
+        : req.algorithm === "ecdsa-p256"
+        ? "ecdsa-sha2-nistp256"
+        : req.algorithm === "ecdsa-p384"
+        ? "ecdsa-sha2-nistp384"
         : req.algorithm === "rsa2048"
         ? "ssh-rsa (2048)"
         : "ssh-rsa (4096)";
-    const prefix = req.algorithm === "ed25519" ? "ssh-ed25519" : "ssh-rsa";
+    const prefix =
+      req.algorithm === "ed25519"
+        ? "ssh-ed25519"
+        : req.algorithm === "ecdsa-p256"
+        ? "ecdsa-sha2-nistp256"
+        : req.algorithm === "ecdsa-p384"
+        ? "ecdsa-sha2-nistp384"
+        : "ssh-rsa";
     const keyBlob =
       req.algorithm === "ed25519"
         ? `AAAAC3NzaC1lZDI1NTE5AAAAI${randomBase64Token(36)}`
+        : req.algorithm === "ecdsa-p256" || req.algorithm === "ecdsa-p384"
+        ? `AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBB${randomBase64Token(48)}`
         : `AAAAB3NzaC1yc2EAAAADAQABAAABAQ${randomBase64Token(64)}`;
     const comment = (req.comment || "").trim() || "arcshell@user";
 
@@ -1229,8 +1242,8 @@ scrape_configs:
     ],
     "~/Downloads/releases": [
       {
-        name: "arcshell-v0.4.0.tar.gz",
-        path: "~/Downloads/releases/arcshell-v0.4.0.tar.gz",
+        name: "arcshell-v0.9.0.tar.gz",
+        path: "~/Downloads/releases/arcshell-v0.9.0.tar.gz",
         isDir: false,
         size: 9_840_000,
         modifiedTs: Math.floor(Date.now() / 1000) - 1200,

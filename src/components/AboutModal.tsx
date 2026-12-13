@@ -56,7 +56,7 @@ export const AboutModal: React.FC = () => {
   const isOhos = isOhosRuntime();
   const isDesktop = isTauriRuntime();
   const currentVersion =
-    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.8.1");
+    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0");
   const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
   const autoCheck = settings.checkUpdates !== false;
 
@@ -398,7 +398,7 @@ export const AboutModal: React.FC = () => {
                     type="button"
                     disabled={activatingLic}
                     onClick={() => void handleActivateLicense()}
-                    className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-white hover:brightness-110 disabled:opacity-50 text-[11.5px] font-semibold cursor-pointer"
+                    className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 disabled:opacity-50 text-[11.5px] font-semibold cursor-pointer"
                   >
                     {activatingLic ? "验签中..." : "立即离线激活"}
                   </button>
@@ -451,7 +451,7 @@ export const AboutModal: React.FC = () => {
                     type="button"
                     disabled={checking}
                     onClick={() => void handleCheckUpdate()}
-                    className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-white hover:brightness-110 disabled:opacity-50 text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+                    className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 disabled:opacity-50 text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${checking ? "animate-spin" : ""}`} />
                     <span>{checking ? "检查中..." : "检查更新"}</span>
@@ -504,7 +504,7 @@ export const AboutModal: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => void bridge.openUrl(updateResult.assetUrl!)}
-                            className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-white hover:brightness-110 inline-flex items-center gap-1.5 text-[11.5px] font-medium cursor-pointer"
+                            className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 inline-flex items-center gap-1.5 text-[11.5px] font-medium cursor-pointer"
                           >
                             <Download className="w-3 h-3" />
                             <span>

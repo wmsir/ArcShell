@@ -52,7 +52,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
 
-      - name: Verify version synchronization across all 7 targets
+      - name: Verify version synchronization across all 9 targets
         run: python3 scripts/bump_version.py --check
 
       - name: Lint MCP specs & verify generated catalog zero-drift
@@ -199,6 +199,30 @@ jobs:
             fi
           done
 
+      - name: Optional Pre-Bundle Windows Authenticode Sign (MCP Sidecar)
+        if: startsWith(matrix.label, 'windows-')
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CERT_B64)) {
+            Write-Host "No WINDOWS_CERT_PFX_BASE64 secret configured; skipping pre-bundle sidecar signing."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "arcshell-sidecar-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          try {
+            Get-ChildItem src-tauri/binaries -Include *.exe -Recurse | ForEach-Object {
+              Write-Host "Pre-bundle signing $($_.Name)..."
+              & $signtool sign /f $pfxPath /p $env:CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
+            }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
+          }
+
       - name: Build Tauri Bundles (${{ matrix.label }})
         shell: bash
         env:
@@ -235,6 +259,8 @@ jobs:
 
       - name: Collect Desktop Artifacts
         shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           mkdir -p upload-bundle
           for t in ${{ matrix.rust_targets }}; do
@@ -261,6 +287,13 @@ jobs:
               "target/x86_64-apple-darwin/release/arcshell-mcp" \
               -output "upload-bundle/arcshell-mcp-${VERSION}-universal-apple-darwin"
             chmod +x "upload-bundle/arcshell-mcp-${VERSION}-universal-apple-darwin"
+          fi
+          if [ "${{ matrix.label }}" = "macos-universal" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            if security find-identity -v -p codesigning | grep -Fq "$APPLE_SIGNING_IDENTITY"; then
+              for bin in upload-bundle/arcshell-mcp-*; do
+                [ -f "$bin" ] && codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$bin"
+              done
+            fi
           fi
           if [ -d "upload-offline" ]; then
             cp -v upload-offline/* upload-bundle/
@@ -456,6 +489,8 @@ jobs:
           fi
           if [ -f "final-assets/arcshell-mcp-${VERSION}-x86_64-unknown-linux-gnu" ]; then
             MCPB_ARGS+=(--linux "final-assets/arcshell-mcp-${VERSION}-x86_64-unknown-linux-gnu")
+          elif [ -f "final-assets/arcshell-mcp-${VERSION}-aarch64-unknown-linux-gnu" ]; then
+            MCPB_ARGS+=(--linux "final-assets/arcshell-mcp-${VERSION}-aarch64-unknown-linux-gnu")
           fi
           if [ "${#MCPB_ARGS[@]}" -gt 2 ]; then
             python3 scripts/build_mcpb.py "${MCPB_ARGS[@]}"

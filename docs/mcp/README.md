@@ -4,7 +4,7 @@
 
 本目录维护 ArcShell MCP 协议的**单一数据源（Single Source of Truth）**，同时服务于大模型 Agent 与人类运维用户：
 
-- 数据源：`server.yaml` + `tools/*.yaml`（15 个工具）
+- 数据源：`server.yaml` + `tools/*.yaml`（20 个工具）
 - 生成器与 CI 校验：`python scripts/generate_mcp_catalog.py --check`
 - 核心文档：
   - [MCP 使用手册与工具参考](../mcp-reference.md)

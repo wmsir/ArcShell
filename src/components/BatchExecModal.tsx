@@ -70,9 +70,11 @@ export const BatchExecModal: React.FC = () => {
 
   useEffect(() => {
     if (!batchModalOpen) return;
+    let disposed = false;
     let unsub: (() => void) | undefined;
     void bridge
       .subscribeBatchProgress((evt) => {
+        if (disposed) return;
         setLiveResults((prev) => {
           const idx = prev.findIndex((x) => x.hostId === evt.hostId);
           if (idx >= 0) {
@@ -84,12 +86,26 @@ export const BatchExecModal: React.FC = () => {
         });
       })
       .then((fn) => {
-        unsub = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unsub = fn;
+        }
       });
-    return () => {
-      unsub?.();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setBatchModalOpen(false);
+      }
     };
-  }, [batchModalOpen]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      disposed = true;
+      unsub?.();
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [batchModalOpen, setBatchModalOpen]);
 
   const groupedHosts = useMemo(() => {
     const q = hostQuery.trim().toLowerCase();
@@ -578,7 +594,7 @@ export const BatchExecModal: React.FC = () => {
                             {r.hostAddr}
                           </span>
                           {r.reusedSession && (
-                            <span className="px-1.5 py-0.2 rounded bg-[var(--sig-emerald)]/12 text-[var(--sig-emerald)] text-[9.5px]">
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--sig-emerald)]/12 text-[var(--sig-emerald)] text-[9.5px]">
                               复用会话
                             </span>
                           )}

@@ -54,6 +54,10 @@ export interface HostPublicView {
   legacyCompat?: boolean;
   forwardAgent?: boolean;
   serialBaud?: number | null;
+  serialDataBits?: number | null;
+  serialParity?: string | null;
+  serialStopBits?: number | null;
+  serialFlowControl?: string | null;
   autoTunnels?: SavedTunnelSpec[];
   loginTriggers?: LoginTriggerRule[];
 }
@@ -84,6 +88,10 @@ export interface HostInput {
   legacyCompat?: boolean;
   forwardAgent?: boolean;
   serialBaud?: number;
+  serialDataBits?: number;
+  serialParity?: string;
+  serialStopBits?: number;
+  serialFlowControl?: string;
   autoTunnels?: SavedTunnelSpec[];
   loginTriggers?: LoginTriggerRule[];
 }
@@ -108,6 +116,10 @@ export interface QuickConnectRequest {
   legacyCompat?: boolean;
   forwardAgent?: boolean;
   serialBaud?: number;
+  serialDataBits?: number;
+  serialParity?: string;
+  serialStopBits?: number;
+  serialFlowControl?: string;
   loginTriggers?: LoginTriggerRule[];
 }
 
@@ -128,6 +140,7 @@ export interface SftpEntry {
   path: string;
   isDir: boolean;
   isSymlink: boolean;
+  linkTarget?: string | null;
   size: number;
   permissionsOctal: string;
   permissionsStr: string;
@@ -251,7 +264,7 @@ export interface SftpLogEntry {
 }
 
 export type TransferDirection = "upload" | "download";
-export type TransferStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type TransferStatus = "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
 
 export interface TransferProgressEvent {
   taskId: string;
@@ -703,6 +716,7 @@ export interface SessionMeta {
   kind: SessionKind;
   protocol?: HostProtocol;
   encoding?: string;
+  localShell?: string;
   label: string;
   hostLabel: string;
   hostId?: string;

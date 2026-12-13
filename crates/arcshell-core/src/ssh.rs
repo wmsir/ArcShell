@@ -112,6 +112,7 @@ pub struct SshSessionState {
     pub private_key_path: Option<String>,
     pub keepalive_sec: u64,
     pub term_type: String,
+    pub encoding: Option<String>,
     pub startup_command: Option<String>,
     pub startup_sent: AtomicBool,
     pub forward_agent: bool,
@@ -469,6 +470,7 @@ impl SshManager {
             private_key_path,
             keepalive_sec: host.keepalive_sec,
             term_type,
+            encoding: host.encoding.clone(),
             startup_command,
             startup_sent: AtomicBool::new(false),
             forward_agent: host.forward_agent,
@@ -481,8 +483,12 @@ impl SshManager {
 
         self.sessions.write().await.insert(session_id.clone(), state.clone());
 
-        // Resolve initial home directory best-effort
-        let home_dir = match self.exec_command(&session_id, "pwd").await {
+        // Resolve initial home directory best-effort with a short 3s timeout so network
+        // switches or interactive bastions never stall connection startup for 60s.
+        let home_dir = match self
+            .exec_command_with_timeout(&session_id, "pwd", Duration::from_secs(3))
+            .await
+        {
             Ok(out) => {
                 let trimmed = out.stdout.trim().to_string();
                 if trimmed.is_empty() {
@@ -500,6 +506,14 @@ impl SshManager {
             host_label: state.host_label.clone(),
             home_dir,
         })
+    }
+
+    pub async fn get_session_encoding(&self, session_id: &str) -> Option<String> {
+        self.sessions
+            .read()
+            .await
+            .get(session_id)
+            .and_then(|s| s.encoding.clone())
     }
 
     fn connect_recursive<'a>(
@@ -1717,9 +1731,9 @@ async fn try_ssh_agent_auth(
         if let Ok(mut pageant) = russh::keys::agent::client::AgentClient::connect_pageant().await {
             return authenticate_with_agent_client(handle, username, &mut pageant).await;
         }
-        return Err(anyhow!(
+        Err(anyhow!(
             "no running Windows OpenSSH Agent (\\\\.\\pipe\\openssh-ssh-agent), 1Password SSH Agent, or Pageant found"
-        ));
+        ))
     }
 
     #[cfg(not(any(unix, windows)))]

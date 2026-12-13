@@ -11,8 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use uuid::Uuid;
 
-const MAX_READ_CAST_BYTES: usize = 16 * 1024 * 1024;
+const MAX_READ_CAST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECORDING_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const FLUSH_INTERVAL_MS: u128 = 250;
+const FLUSH_PENDING_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,7 +31,46 @@ struct ActiveRecording {
     file_name: String,
     writer: BufWriter<File>,
     started: Instant,
+    last_flush: Instant,
+    unflushed_bytes: usize,
     bytes_written: u64,
+    utf8_pending: Vec<u8>,
+}
+
+/// Decodes valid UTF-8 prefix from `buf`, leaving any incomplete trailing multibyte
+/// sequence (1..3 bytes) inside `buf` until the next chunk arrives.
+fn drain_complete_utf8(buf: &mut Vec<u8>) -> String {
+    let mut out = String::new();
+    let mut offset = 0usize;
+    while offset < buf.len() {
+        match std::str::from_utf8(&buf[offset..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                offset = buf.len();
+                break;
+            }
+            Err(e) => {
+                let valid_len = e.valid_up_to();
+                if valid_len > 0 {
+                    if let Ok(s) = std::str::from_utf8(&buf[offset..offset + valid_len]) {
+                        out.push_str(s);
+                    }
+                    offset += valid_len;
+                }
+                if let Some(err_len) = e.error_len() {
+                    out.push('\u{FFFD}');
+                    offset += err_len;
+                } else {
+                    // Incomplete trailing multibyte UTF-8 sequence — keep in buffer for next chunk.
+                    break;
+                }
+            }
+        }
+    }
+    if offset > 0 {
+        buf.drain(..offset);
+    }
+    out
 }
 
 pub struct SessionRecorderManager {
@@ -110,7 +151,10 @@ impl SessionRecorderManager {
                     file_name: file_name.clone(),
                     writer,
                     started: Instant::now(),
+                    last_flush: Instant::now(),
+                    unflushed_bytes: 0,
                     bytes_written: header_line.len() as u64,
+                    utf8_pending: Vec::with_capacity(8),
                 },
             );
         }
@@ -130,19 +174,101 @@ impl SessionRecorderManager {
         if rec.bytes_written >= MAX_RECORDING_FILE_BYTES {
             return;
         }
+        rec.utf8_pending.extend_from_slice(raw_bytes);
+        let text = drain_complete_utf8(&mut rec.utf8_pending);
+        if text.is_empty() {
+            return;
+        }
         let elapsed = (rec.started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
-        let text = String::from_utf8_lossy(raw_bytes);
         let redacted = redact_mcp_output_text(&text);
         let line = format!("{}\n", json!([elapsed, "o", redacted]));
         if rec.writer.write_all(line.as_bytes()).is_ok() {
-            let _ = rec.writer.flush();
             rec.bytes_written += line.len() as u64;
+            rec.unflushed_bytes += line.len();
+            if rec.unflushed_bytes >= FLUSH_PENDING_BYTES
+                || rec.last_flush.elapsed().as_millis() >= FLUSH_INTERVAL_MS
+            {
+                let _ = rec.writer.flush();
+                rec.unflushed_bytes = 0;
+                rec.last_flush = Instant::now();
+            }
+        }
+    }
+
+    pub fn record_input(&self, pane_id: &str, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let Ok(mut guard) = self.active.lock() else {
+            return;
+        };
+        let Some(rec) = guard.get_mut(pane_id) else {
+            return;
+        };
+        if rec.bytes_written >= MAX_RECORDING_FILE_BYTES {
+            return;
+        }
+        let elapsed = (rec.started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+        let redacted = redact_mcp_output_text(text);
+        let line = format!("{}\n", json!([elapsed, "i", redacted]));
+        if rec.writer.write_all(line.as_bytes()).is_ok() {
+            rec.bytes_written += line.len() as u64;
+            rec.unflushed_bytes += line.len();
+            if rec.unflushed_bytes >= FLUSH_PENDING_BYTES
+                || rec.last_flush.elapsed().as_millis() >= FLUSH_INTERVAL_MS
+            {
+                let _ = rec.writer.flush();
+                rec.unflushed_bytes = 0;
+                rec.last_flush = Instant::now();
+            }
+        }
+    }
+
+    pub fn record_resize(&self, pane_id: &str, cols: u32, rows: u32) {
+        let Ok(mut guard) = self.active.lock() else {
+            return;
+        };
+        let Some(rec) = guard.get_mut(pane_id) else {
+            return;
+        };
+        if rec.bytes_written >= MAX_RECORDING_FILE_BYTES {
+            return;
+        }
+        let elapsed = (rec.started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+        let dim = format!("{}x{}", cols.max(20), rows.max(5));
+        let line = format!("{}\n", json!([elapsed, "r", dim]));
+        if rec.writer.write_all(line.as_bytes()).is_ok() {
+            rec.bytes_written += line.len() as u64;
+            rec.unflushed_bytes += line.len();
+        }
+    }
+
+    pub fn flush_all(&self) {
+        if let Ok(mut guard) = self.active.lock() {
+            for rec in guard.values_mut() {
+                if !rec.utf8_pending.is_empty() {
+                    let rem = String::from_utf8_lossy(&rec.utf8_pending).into_owned();
+                    rec.utf8_pending.clear();
+                    let elapsed = (rec.started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+                    let line = format!("{}\n", json!([elapsed, "o", redact_mcp_output_text(&rem)]));
+                    let _ = rec.writer.write_all(line.as_bytes());
+                }
+                let _ = rec.writer.flush();
+                rec.unflushed_bytes = 0;
+            }
         }
     }
 
     pub fn stop_recording(&self, pane_id: &str) -> Option<String> {
         let mut guard = self.active.lock().ok()?;
         let mut rec = guard.remove(pane_id)?;
+        if !rec.utf8_pending.is_empty() {
+            let rem = String::from_utf8_lossy(&rec.utf8_pending).into_owned();
+            rec.utf8_pending.clear();
+            let elapsed = (rec.started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+            let line = format!("{}\n", json!([elapsed, "o", redact_mcp_output_text(&rem)]));
+            let _ = rec.writer.write_all(line.as_bytes());
+        }
         let _ = rec.writer.flush();
         Some(rec.file_name)
     }
@@ -233,7 +359,7 @@ impl SessionRecorderManager {
         let meta = fs::metadata(&path)
             .with_context(|| format!("recording not found: {file_name}"))?;
         if meta.len() as usize > MAX_READ_CAST_BYTES {
-            return Err(anyhow!("recording exceeds 16 MiB inline replay limit"));
+            return Err(anyhow!("recording exceeds 64 MiB inline replay limit"));
         }
         fs::read_to_string(&path).with_context(|| format!("failed reading recording {file_name}"))
     }
@@ -280,5 +406,21 @@ mod tests {
         mgr.delete_recording(&fname).unwrap();
         assert!(mgr.list_recordings().unwrap().is_empty());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn utf8_multibyte_chunks_are_not_corrupted_across_splits() {
+        let mut pending = Vec::new();
+        let text = "中文终端输出测试";
+        let bytes = text.as_bytes();
+        // Split right in the middle of a 3-byte Chinese UTF-8 character
+        pending.extend_from_slice(&bytes[..4]);
+        let p1 = drain_complete_utf8(&mut pending);
+        assert_eq!(p1, "中");
+        assert_eq!(pending.len(), 1);
+        pending.extend_from_slice(&bytes[4..]);
+        let p2 = drain_complete_utf8(&mut pending);
+        assert_eq!(format!("{p1}{p2}"), text);
+        assert!(pending.is_empty());
     }
 }

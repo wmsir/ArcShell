@@ -69,7 +69,6 @@ pub fn is_read_only_tool(tool: &str) -> bool {
             | "list_snippets"
             | "sftp_list_dir"
             | "sftp_read_file"
-            | "sftp_download"
             | "server_telemetry"
             | "diagnose_host"
             | "docker_inspect"
@@ -77,6 +76,68 @@ pub fn is_read_only_tool(tool: &str) -> bool {
             | "crontab_list"
             | "ssh_disconnect"
     )
+}
+
+pub fn is_local_write_tool(tool: &str) -> bool {
+    tool == "sftp_download"
+}
+
+pub fn is_critical_remote_path(path: &str) -> bool {
+    let norm = path.trim().replace('\\', "/").to_ascii_lowercase();
+    if norm.is_empty() {
+        return false;
+    }
+    const EXACT_OR_PREFIX: &[&str] = &[
+        "/etc/sudoers",
+        "/etc/passwd",
+        "/etc/shadow",
+        "/etc/group",
+        "/etc/gshadow",
+        "/etc/ssh/sshd_config",
+        "/etc/crontab",
+        "/etc/cron.",
+        "/etc/systemd/system/",
+        "/etc/pam.d/",
+        "/etc/ld.so.",
+        "/root/.ssh/",
+    ];
+    if EXACT_OR_PREFIX.iter().any(|p| norm == *p || norm.starts_with(p)) {
+        return true;
+    }
+    norm.ends_with("/authorized_keys")
+        || norm.ends_with("/.bashrc")
+        || norm.ends_with("/.zshrc")
+        || norm.ends_with("/.profile")
+        || norm.ends_with("/.bash_profile")
+}
+
+pub fn is_sensitive_local_path(path: &str) -> bool {
+    let norm = path.trim().replace('\\', "/").to_ascii_lowercase();
+    if norm.is_empty() {
+        return false;
+    }
+    const SENSITIVE_FRAGMENTS: &[&str] = &[
+        "/.ssh",
+        "/authorized_keys",
+        "/.gnupg",
+        "/.aws",
+        "/.kube",
+        "/start menu/programs/startup",
+        "/windows/system32",
+        "/windows/syswow64",
+        "/etc/",
+        "/usr/bin",
+        "/usr/local/bin",
+        "/bin/",
+        "/sbin/",
+        "/launchagents",
+        "/launchdaemons",
+        "/.bashrc",
+        "/.zshrc",
+        "/.profile",
+        "/.vault.key",
+    ];
+    SENSITIVE_FRAGMENTS.iter().any(|frag| norm.contains(frag))
 }
 
 pub fn is_exec_tool(tool: &str) -> bool {
@@ -113,8 +174,8 @@ pub struct CommandRiskReport {
     pub suggested_pattern: Option<String>,
 }
 
-/// Splits a shell command line into segments along `;`, `&&`, `||`, `|`, and newlines
-/// while respecting single and double quotes.
+/// Splits a shell command line into segments along `;`, `&&`, `||`, `|`, background `&`,
+/// and newlines while respecting single and double quotes and fd redirections (`2>&1`, `&>`).
 pub fn split_shell_segments(input: &str) -> Vec<String> {
     let mut segments = Vec::new();
     let mut cur = String::new();
@@ -164,7 +225,7 @@ pub fn split_shell_segments(input: &str) -> Vec<String> {
                 cur.push(c);
                 i += 1;
             }
-            ';' | '\n' => {
+            ';' | '\n' | '\r' => {
                 let s = cur.trim();
                 if !s.is_empty() {
                     segments.push(s.to_string());
@@ -184,13 +245,29 @@ pub fn split_shell_segments(input: &str) -> Vec<String> {
                     i += 1;
                 }
             }
-            '&' if i + 1 < chars.len() && chars[i + 1] == '&' => {
-                let s = cur.trim();
-                if !s.is_empty() {
-                    segments.push(s.to_string());
+            '&' => {
+                let prev = i.checked_sub(1).and_then(|p| chars.get(p)).copied();
+                let next = chars.get(i + 1).copied();
+                if next == Some('&') {
+                    let s = cur.trim();
+                    if !s.is_empty() {
+                        segments.push(s.to_string());
+                    }
+                    cur.clear();
+                    i += 2;
+                } else if matches!(prev, Some('>') | Some('<')) || next == Some('>') {
+                    // File-descriptor redirection (e.g. `2>&1`, `&>/dev/null`)
+                    cur.push(c);
+                    i += 1;
+                } else {
+                    // Background command separator (`cmd1 & cmd2`)
+                    let s = cur.trim();
+                    if !s.is_empty() {
+                        segments.push(s.to_string());
+                    }
+                    cur.clear();
+                    i += 1;
                 }
-                cur.clear();
-                i += 2;
             }
             _ => {
                 cur.push(c);
@@ -203,6 +280,146 @@ pub fn split_shell_segments(input: &str) -> Vec<String> {
         segments.push(tail.to_string());
     }
     segments
+}
+
+/// Extracts inner shell expressions from `$(...)`, `` `...` ``, `<(...)`, and `>(...)`
+/// outside single quotes so command substitution cannot smuggle destructive commands.
+fn extract_shell_substitutions(input: &str) -> Vec<String> {
+    let mut subs = Vec::new();
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+
+    while i < chars.len() {
+        let c = chars[i];
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\\' && i + 1 < chars.len() {
+            i += 2;
+            continue;
+        }
+        if c == '\'' && !in_double {
+            in_single = true;
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_double = !in_double;
+            i += 1;
+            continue;
+        }
+        // $( ... ) or <( ... ) or >( ... )
+        let is_paren_sub = ((c == '$') || (!in_double && (c == '<' || c == '>')))
+            && i + 1 < chars.len()
+            && chars[i + 1] == '(';
+        if is_paren_sub {
+            let start = i + 2;
+            let mut depth = 1usize;
+            let mut j = start;
+            let mut sub_single = false;
+            while j < chars.len() && depth > 0 {
+                let cj = chars[j];
+                if sub_single {
+                    if cj == '\'' {
+                        sub_single = false;
+                    }
+                } else if cj == '\\' && j + 1 < chars.len() {
+                    j += 1;
+                } else if cj == '\'' {
+                    sub_single = true;
+                } else if cj == '(' {
+                    depth += 1;
+                } else if cj == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            let inner: String = chars[start..j].iter().collect();
+            if !inner.trim().is_empty() {
+                subs.push(inner);
+            }
+            i = if j < chars.len() { j + 1 } else { j };
+            continue;
+        }
+        // Backticks `...`
+        if c == '`' {
+            let start = i + 1;
+            let mut j = start;
+            while j < chars.len() {
+                if chars[j] == '\\' && j + 1 < chars.len() {
+                    j += 2;
+                    continue;
+                }
+                if chars[j] == '`' {
+                    break;
+                }
+                j += 1;
+            }
+            let inner: String = chars[start..j].iter().collect();
+            if !inner.trim().is_empty() {
+                subs.push(inner);
+            }
+            i = if j < chars.len() { j + 1 } else { j };
+            continue;
+        }
+        i += 1;
+    }
+    subs
+}
+
+/// Checks whether a command contains shell metacharacters that must disqualify
+/// prefix-based auto-approval patterns (substitution, redirection, heredoc, chaining).
+fn contains_unsafe_pattern_metachars(input: &str) -> bool {
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\\' && i + 1 < chars.len() {
+            i += 2;
+            continue;
+        }
+        if c == '\'' && !in_double {
+            in_single = true;
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_double = !in_double;
+            i += 1;
+            continue;
+        }
+        if c == '`' || (c == '$' && i + 1 < chars.len() && chars[i + 1] == '(') {
+            return true;
+        }
+        if !in_double {
+            if matches!(c, ';' | '|' | '&' | '>' | '\n' | '\r') {
+                return true;
+            }
+            if c == '<' && i + 1 < chars.len() && matches!(chars[i + 1], '(' | '<') {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 fn tokenize_simple(segment: &str) -> Vec<String> {
@@ -302,15 +519,60 @@ fn unwrap_command_tokens(tokens: &[String]) -> (&[String], Option<String>) {
         let base = Path::new(&slice[0])
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or(slice[0].as_str());
-        if matches!(base, "sh" | "bash" | "zsh" | "dash" | "ash")
+            .unwrap_or(slice[0].as_str())
+            .to_ascii_lowercase();
+        if matches!(base.as_str(), "sh" | "bash" | "zsh" | "dash" | "ash")
             && matches!(slice[1].as_str(), "-c" | "-lc" | "-ec" | "-xc")
         {
             return (slice, Some(slice[2..].join(" ")));
         }
+        if matches!(base.as_str(), "pwsh" | "powershell" | "powershell.exe")
+            && matches!(
+                slice[1].to_ascii_lowercase().as_str(),
+                "-c" | "-command" | "-enc" | "-encodedcommand"
+            )
+        {
+            return (slice, Some(slice[2..].join(" ")));
+        }
     }
-    if slice.len() >= 2 && slice[0] == "eval" {
-        return (slice, Some(slice[1..].join(" ")));
+    if slice.len() >= 2 {
+        let base = Path::new(&slice[0])
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(slice[0].as_str())
+            .to_ascii_lowercase();
+        if base == "eval" {
+            return (slice, Some(slice[1..].join(" ")));
+        }
+        if base == "xargs" {
+            let mut j = 1;
+            while j < slice.len() && slice[j].starts_with('-') {
+                let flag = slice[j].as_str();
+                j += 1;
+                if matches!(flag, "-I" | "-L" | "-n" | "-P" | "-d" | "-E" | "-s") && j < slice.len()
+                {
+                    j += 1;
+                }
+            }
+            if j < slice.len() {
+                return (slice, Some(slice[j..].join(" ")));
+            }
+        }
+        if base == "find" {
+            if let Some(pos) = slice
+                .iter()
+                .position(|t| matches!(t.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"))
+            {
+                let inner_tokens: Vec<&str> = slice[pos + 1..]
+                    .iter()
+                    .take_while(|t| !matches!(t.as_str(), ";" | "+" | "\\;"))
+                    .map(String::as_str)
+                    .collect();
+                if !inner_tokens.is_empty() {
+                    return (slice, Some(inner_tokens.join(" ")));
+                }
+            }
+        }
     }
     (slice, None)
 }
@@ -339,6 +601,14 @@ fn inspect_command_recursive(
     if lower_raw.contains(":(){") || lower_raw.contains(":() {") {
         *risk = McpRiskLevel::Critical;
         push_unique(reasons, "检测到 Fork 炸弹特征");
+    }
+
+    // Inspect embedded command substitutions ($(...), `...`, <(...), >(...))
+    let substitutions = extract_shell_substitutions(raw);
+    for sub in substitutions {
+        *risk = (*risk).max(McpRiskLevel::High);
+        push_unique(reasons, "包含命令替换或进程替换 ($(...) / `...` / <(...))");
+        inspect_command_recursive(&sub, depth + 1, risk, reasons, all_segments);
     }
 
     // Cross-pipe obfuscation / remote code execution patterns
@@ -533,6 +803,44 @@ fn inspect_command_recursive(
                 *risk = (*risk).max(McpRiskLevel::High);
                 push_unique(reasons, "检测到清空计划任务 (crontab -r)");
             }
+            "python" | "python2" | "python3" | "perl" | "ruby" | "node" | "php" => {
+                let inline_flag = args_lower
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "-c" | "-e" | "-r" | "--eval"));
+                if inline_flag {
+                    *risk = (*risk).max(McpRiskLevel::High);
+                    push_unique(
+                        reasons,
+                        format!("包含脚本解释器内联代码执行 ({cmd})"),
+                    );
+                    if seg_lower.contains("rmtree")
+                        || seg_lower.contains("os.system")
+                        || seg_lower.contains("subprocess")
+                        || seg_lower.contains("rm -rf")
+                        || seg_lower.contains("exec(")
+                    {
+                        *risk = McpRiskLevel::Critical;
+                        push_unique(
+                            reasons,
+                            format!("脚本解释器内联代码包含系统命令或递归删除 ({cmd})"),
+                        );
+                    }
+                }
+            }
+            "find" if args_lower.iter().any(|a| a == "-delete") => {
+                *risk = (*risk).max(McpRiskLevel::High);
+                push_unique(reasons, "检测到 find -delete 批量删除文件指令");
+                if args_lower
+                    .iter()
+                    .any(|a| matches!(a.trim_end_matches('/'), "" | "/" | "/etc" | "/usr" | "/var"))
+                {
+                    *risk = McpRiskLevel::Critical;
+                }
+            }
+            "awk" | "gawk" | "mawk" if seg_lower.contains("system(") => {
+                *risk = (*risk).max(McpRiskLevel::High);
+                push_unique(reasons, "检测到 awk system() 外部命令调用");
+            }
             _ => {}
         }
     }
@@ -581,8 +889,11 @@ pub fn matches_approved_pattern(
     let Some(cmd) = command_text.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
     };
-    // Only allow pattern auto-approval on single-segment commands (prevents `; rm -rf` smuggling!)
-    if is_exec_tool(tool) && split_shell_segments(cmd).len() != 1 {
+    // Only allow pattern auto-approval on single-segment, metacharacter-free commands
+    // (prevents `; rm -rf`, `& rm`, `$(...)`, backticks, or `> /etc/crontab` smuggling!)
+    if is_exec_tool(tool)
+        && (split_shell_segments(cmd).len() != 1 || contains_unsafe_pattern_metachars(cmd))
+    {
         return false;
     }
     patterns.iter().any(|p| {
@@ -602,6 +913,20 @@ pub fn matches_approved_pattern(
             cmd == pref || cmd.starts_with(pref)
         }
     })
+}
+
+fn effective_mode_for(
+    host_mode: McpHostAccessMode,
+    default_policy: McpDefaultPolicy,
+) -> McpHostAccessMode {
+    match host_mode {
+        McpHostAccessMode::Inherit => match default_policy {
+            McpDefaultPolicy::Ask => McpHostAccessMode::Ask,
+            McpDefaultPolicy::Readonly => McpHostAccessMode::Readonly,
+            McpDefaultPolicy::Allow => McpHostAccessMode::Allow,
+        },
+        other => other,
+    }
 }
 
 impl McpPolicyEvaluator for DefaultMcpPolicyEngine {
@@ -688,6 +1013,41 @@ impl McpPolicyEvaluator for DefaultMcpPolicyEngine {
             };
         }
 
+        // 3b. Local disk write (sftp_download) requires approval and checks sensitive local targets
+        if is_local_write_tool(&ctx.tool) {
+            let local_target = ctx.sftp_path.as_deref().unwrap_or("");
+            let sensitive_local = is_sensitive_local_path(local_target);
+            let risk = if sensitive_local {
+                McpRiskLevel::Critical
+            } else {
+                McpRiskLevel::Medium
+            };
+            let mut reasons = vec!["从远程主机下载文件写入本地磁盘".to_string()];
+            if sensitive_local {
+                push_unique(&mut reasons, "目标本地目录属于系统或凭据敏感路径");
+            }
+            if is_prod {
+                push_unique(&mut reasons, "来源主机属于生产环境 (prod)");
+            }
+            let must_ask = sensitive_local
+                || is_prod
+                || effective_mode_for(host_mode, settings.default_policy) != McpHostAccessMode::Allow;
+            return PolicyVerdict {
+                decision: if must_ask {
+                    McpPolicyDecision::Ask
+                } else {
+                    McpPolicyDecision::Allow
+                },
+                risk_level: risk,
+                reasons,
+                deny_message: None,
+                suggested_pattern: None,
+                allow_remember_pattern: false,
+                allow_host_30m: !sensitive_local && !is_prod,
+                is_prod_host: is_prod,
+            };
+        }
+
         // 4. Global capability switches (backward-compatible error text containing "disabled")
         if is_exec_tool(&ctx.tool) && !settings.allow_exec {
             return PolicyVerdict {
@@ -721,14 +1081,7 @@ impl McpPolicyEvaluator for DefaultMcpPolicyEngine {
         }
 
         // 5. Effective access mode for mutating / exec tools
-        let effective_mode = match host_mode {
-            McpHostAccessMode::Inherit => match settings.default_policy {
-                McpDefaultPolicy::Ask => McpHostAccessMode::Ask,
-                McpDefaultPolicy::Readonly => McpHostAccessMode::Readonly,
-                McpDefaultPolicy::Allow => McpHostAccessMode::Allow,
-            },
-            other => other,
-        };
+        let effective_mode = effective_mode_for(host_mode, settings.default_policy);
 
         if effective_mode == McpHostAccessMode::Readonly {
             return PolicyVerdict {
@@ -762,10 +1115,18 @@ impl McpPolicyEvaluator for DefaultMcpPolicyEngine {
             let suggested = match ctx.tool.as_str() {
                 "sftp_write_file" => {
                     push_unique(&mut rs, "写入/覆盖远程文件");
+                    if ctx.sftp_path.as_deref().is_some_and(is_critical_remote_path) {
+                        r = McpRiskLevel::Critical;
+                        push_unique(&mut rs, "目标远程路径属于系统核心安全配置或认证文件");
+                    }
                     ctx.sftp_path.clone()
                 }
                 "sftp_upload" => {
                     push_unique(&mut rs, "上传本地文件至远程主机");
+                    if ctx.sftp_path.as_deref().is_some_and(is_critical_remote_path) {
+                        r = McpRiskLevel::Critical;
+                        push_unique(&mut rs, "目标远程目录属于系统核心安全配置路径");
+                    }
                     ctx.sftp_path.clone()
                 }
                 "sftp_manage" => {
@@ -776,10 +1137,18 @@ impl McpPolicyEvaluator for DefaultMcpPolicyEngine {
                     } else {
                         push_unique(&mut rs, format!("远程文件目录变更 (sftp_manage {act})"));
                     }
+                    if ctx.sftp_path.as_deref().is_some_and(is_critical_remote_path) {
+                        r = McpRiskLevel::Critical;
+                        push_unique(&mut rs, "目标远程路径属于系统核心安全配置或认证文件");
+                    }
                     ctx.sftp_path.as_ref().map(|p| format!("{act}:{p}"))
                 }
                 "sftp_rollback" => {
                     push_unique(&mut rs, "从自动备份快照回滚远程文件");
+                    if ctx.sftp_path.as_deref().is_some_and(is_critical_remote_path) {
+                        r = McpRiskLevel::Critical;
+                        push_unique(&mut rs, "目标远程路径属于系统核心安全配置或认证文件");
+                    }
                     ctx.sftp_path.clone()
                 }
                 _ => None,
@@ -1087,7 +1456,7 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-pub fn compute_audit_hash(entry: &McpAuditEntry) -> String {
+fn compute_audit_hash_v1(entry: &McpAuditEntry) -> String {
     let mut hasher = Sha256::new();
     let canonical = format!(
         "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
@@ -1104,6 +1473,29 @@ pub fn compute_audit_hash(entry: &McpAuditEntry) -> String {
         entry.summary,
         entry.ok,
         entry.duration_ms
+    );
+    hasher.update(canonical.as_bytes());
+    hex_lower(&hasher.finalize())
+}
+
+pub fn compute_audit_hash(entry: &McpAuditEntry) -> String {
+    let mut hasher = Sha256::new();
+    let canonical = format!(
+        "v2|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        entry.prev_hash,
+        entry.id,
+        entry.timestamp_ms,
+        entry.client_name,
+        entry.host_id.as_deref().unwrap_or(""),
+        entry.host_label,
+        entry.tool,
+        entry.risk_level,
+        entry.decision,
+        entry.approval_scope.as_deref().unwrap_or(""),
+        entry.summary,
+        entry.ok,
+        entry.duration_ms,
+        entry.error.as_deref().unwrap_or("")
     );
     hasher.update(canonical.as_bytes());
     hex_lower(&hasher.finalize())
@@ -1201,6 +1593,59 @@ impl McpAuditStore {
             .collect()
     }
 
+    pub fn prune_expired(&self, retention_days: u32) -> usize {
+        if retention_days == 0 {
+            return 0;
+        }
+        let mut guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        let Ok(raw) = fs::read_to_string(&self.file_path) else {
+            return 0;
+        };
+        let cutoff = Utc::now().timestamp_millis() - i64::from(retention_days) * 86_400_000;
+        let mut kept: Vec<McpAuditEntry> = Vec::new();
+        let mut dropped = 0usize;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(entry) = serde_json::from_str::<McpAuditEntry>(trimmed) {
+                if entry.timestamp_ms >= cutoff {
+                    kept.push(entry);
+                } else {
+                    dropped += 1;
+                }
+            }
+        }
+        if dropped == 0 {
+            return 0;
+        }
+        let mut prev = AUDIT_GENESIS_HASH.to_string();
+        let mut buf = String::new();
+        for entry in &mut kept {
+            entry.prev_hash = prev.clone();
+            entry.entry_hash = compute_audit_hash(entry);
+            prev = entry.entry_hash.clone();
+            if let Ok(line) = serde_json::to_string(entry) {
+                buf.push_str(&line);
+                buf.push('\n');
+            }
+        }
+        if crate::storage::write_atomic_bytes(&self.file_path, buf.as_bytes(), true).is_ok() {
+            guard.last_hash = prev;
+            guard.entries.clear();
+            let start = kept.len().saturating_sub(MAX_CACHED_AUDIT_ENTRIES);
+            for e in kept.into_iter().skip(start) {
+                guard.entries.push_back(e);
+            }
+            return dropped;
+        }
+        0
+    }
+
     pub fn clear(&self) {
         let mut guard = match self.inner.lock() {
             Ok(g) => g,
@@ -1238,7 +1683,9 @@ impl McpAuditStore {
                     broken_index: Some(count),
                 };
             };
-            if entry.prev_hash != expected_prev || compute_audit_hash(&entry) != entry.entry_hash {
+            let hash_matches = compute_audit_hash(&entry) == entry.entry_hash
+                || compute_audit_hash_v1(&entry) == entry.entry_hash;
+            if entry.prev_hash != expected_prev || !hash_matches {
                 return McpAuditChainStatus {
                     valid: false,
                     count,
@@ -1506,5 +1953,52 @@ mod tests {
         assert_eq!(bad.broken_index, Some(0));
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn blocks_command_substitution_backgrounding_and_sftp_download_bypass() {
+        assert!(!is_read_only_tool("sftp_download"));
+        assert!(is_local_write_tool("sftp_download"));
+
+        let patterns = vec![McpApprovedPattern {
+            id: "p1".into(),
+            host_id: Some("h1".into()),
+            tool: "ssh_exec".into(),
+            command_prefix: "df -h".into(),
+            created_at: 0,
+        }];
+        assert!(matches_approved_pattern(&patterns, Some("h1"), "ssh_exec", Some("df -h /")));
+        assert!(!matches_approved_pattern(
+            &patterns,
+            Some("h1"),
+            "ssh_exec",
+            Some("df -h $(rm -rf /)")
+        ));
+        assert!(!matches_approved_pattern(
+            &patterns,
+            Some("h1"),
+            "ssh_exec",
+            Some("df -h & rm -rf /")
+        ));
+        assert!(!matches_approved_pattern(
+            &patterns,
+            Some("h1"),
+            "ssh_exec",
+            Some("df -h `id`")
+        ));
+        assert!(!matches_approved_pattern(
+            &patterns,
+            Some("h1"),
+            "ssh_exec",
+            Some("df -h > /etc/crontab")
+        ));
+
+        let r_sub = analyze_command_risk("echo $(rm -rf /etc)");
+        assert_eq!(r_sub.risk_level, McpRiskLevel::Critical);
+        let r_py = analyze_command_risk("python3 -c 'import shutil; shutil.rmtree(\"/var\")'");
+        assert_eq!(r_py.risk_level, McpRiskLevel::Critical);
+        assert!(is_critical_remote_path("/etc/sudoers"));
+        assert!(is_critical_remote_path("/root/.ssh/authorized_keys"));
+        assert!(is_sensitive_local_path("C:\\Users\\admin\\.ssh"));
     }
 }

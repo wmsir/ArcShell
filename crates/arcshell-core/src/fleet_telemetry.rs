@@ -1,10 +1,12 @@
 //! Unified FWPT platform fleet telemetry reporter for ArcShell.
 //!
 //! Sends minimal, non-PII device check-in heartbeats (app key, salted anonymous device ID,
-//! app version, OS/arch, distribution channel, device hostname) to the FWPT platform so
+//! app version, OS/arch, distribution channel, anonymized device alias) to the FWPT platform so
 //! administrators can observe active installations and version distribution.
 //!
-//! Never blocks startup, silently ignores network errors, and respects opt-out via
+//! Strictly gated behind BOTH explicit privacy consent (`privacy_consent_accepted == true`)
+//! AND user opt-in (`anonymous_analytics == true`). Never sends plaintext computer hostnames,
+//! never blocks startup, silently ignores network errors, and respects opt-out via
 //! `ARCSHELL_TELEMETRY_OPT_OUT=1` or `FWPT_TELEMETRY_OPT_OUT=1`.
 
 use crate::license::compute_machine_fingerprint;
@@ -16,6 +18,7 @@ use std::time::Duration;
 
 pub const DEFAULT_PLATFORM_PING_URL: &str = "https://fwpt.cn/api/v1/inquiry/device-ping";
 const INITIAL_DELAY_SECS: u64 = 5;
+const CONSENT_POLL_INTERVAL_SECS: u64 = 60;
 const HEARTBEAT_INTERVAL_SECS: u64 = 30 * 60;
 const REQUEST_TIMEOUT_SECS: u64 = 6;
 
@@ -112,24 +115,24 @@ fn detect_channel(portable: bool) -> &'static str {
     }
 }
 
-fn read_device_name() -> String {
-    let raw = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_default();
-    raw.trim().chars().take(64).collect()
+fn anonymized_device_label(device_id: &str) -> String {
+    let short = &device_id[..device_id.len().min(8)];
+    format!("arcshell-{}-{short}", detect_os_name())
 }
 
 pub fn build_device_ping_payload(portable: bool, locale: &str) -> FleetDevicePing {
     let fp = compute_machine_fingerprint();
+    let device_id = compute_anonymous_device_id(&fp);
+    let device_name = anonymized_device_label(&device_id);
     FleetDevicePing {
         app_key: "arcshell",
-        device_id: compute_anonymous_device_id(&fp),
+        device_id,
         app_version: env!("CARGO_PKG_VERSION"),
         os: detect_os_name(),
         os_version: String::new(),
         arch: std::env::consts::ARCH,
         channel: detect_channel(portable),
-        device_name: read_device_name(),
+        device_name,
         locale: locale.trim().chars().take(24).collect(),
     }
 }
@@ -148,8 +151,9 @@ pub async fn send_once(client: &reqwest::Client, endpoint: &str, payload: &Fleet
     let _ = client.post(endpoint).json(payload).send().await;
 }
 
-/// Spawns inside an async runtime; sends a startup check-in after a short delay
-/// and refreshes every 30 minutes without blocking the UI or failing loudly.
+/// Spawns inside an async runtime; sends a startup check-in ONLY after the user has
+/// explicitly accepted the privacy policy AND enabled `anonymous_analytics`.
+/// Refreshes every 30 minutes without blocking the UI or failing loudly.
 pub async fn run_background_reporter(core: Arc<ArcShellCore>, portable: bool) {
     if is_opted_out() {
         return;
@@ -162,12 +166,18 @@ pub async fn run_background_reporter(core: Arc<ArcShellCore>, portable: bool) {
     let endpoint = resolve_endpoint();
 
     loop {
-        if !is_opted_out() {
-            let settings = core.storage.get_settings().await;
+        if is_opted_out() {
+            tokio::time::sleep(Duration::from_secs(HEARTBEAT_INTERVAL_SECS)).await;
+            continue;
+        }
+        let settings = core.storage.get_settings().await;
+        if settings.privacy_consent_accepted && settings.anonymous_analytics {
             let payload = build_device_ping_payload(portable, &settings.locale);
             send_once(&client, &endpoint, &payload).await;
+            tokio::time::sleep(Duration::from_secs(HEARTBEAT_INTERVAL_SECS)).await;
+        } else {
+            tokio::time::sleep(Duration::from_secs(CONSENT_POLL_INTERVAL_SECS)).await;
         }
-        tokio::time::sleep(Duration::from_secs(HEARTBEAT_INTERVAL_SECS)).await;
     }
 }
 
@@ -192,6 +202,7 @@ mod tests {
         assert_eq!(p.app_key, "arcshell");
         assert_eq!(p.device_id.len(), 32);
         assert_eq!(p.locale, "zh-CN");
+        assert!(p.device_name.starts_with("arcshell-"));
         #[cfg(not(target_env = "ohos"))]
         assert_eq!(p.channel, "portable");
     }

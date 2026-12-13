@@ -384,7 +384,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         rec.term.cols || 96,
         rec.term.rows || 28,
         sessMeta?.protocol ?? "ssh",
-        sessMeta?.hostLabel
+        sessMeta?.hostLabel,
+        sessMeta?.localShell
       );
     } else if (rec.openedSessionId !== sessionId || rec.reconnectNonce !== reconnectNonce) {
       rec.openedSessionId = sessionId;
@@ -403,7 +404,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         rec.term.cols || 96,
         rec.term.rows || 28,
         sessMeta?.protocol ?? "ssh",
-        sessMeta?.hostLabel
+        sessMeta?.hostLabel,
+        sessMeta?.localShell
       );
     } else {
       try {
@@ -639,7 +641,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                 e.stopPropagation();
                 void reconnectPane(tabId, paneId);
               }}
-              className="ml-1 px-1.5 py-0.2 rounded bg-[var(--sig-amber)]/18 text-[var(--sig-amber)] hover:bg-[var(--sig-amber)]/30 text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
+              className="ml-1 px-1.5 py-0.5 rounded bg-[var(--sig-amber)]/18 text-[var(--sig-amber)] hover:bg-[var(--sig-amber)]/30 text-[10px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
               title="一键重新连接终端"
             >
               <RotateCw className="w-2.5 h-2.5" />

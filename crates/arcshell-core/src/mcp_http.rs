@@ -318,31 +318,61 @@ async fn handle_http_connection(
         }
     }
 
-    let content_len = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
-    if content_len > MAX_HTTP_BODY_BYTES {
-        write_http_json(&mut stream, 413, "Payload Too Large", &json!({ "error": "payload exceeds 8 MiB" })).await?;
-        return Ok(());
-    }
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
 
     let body_start = header_end + 4;
-    let mut body = Vec::with_capacity(content_len);
-    if buf.len() > body_start {
-        let take = (buf.len() - body_start).min(content_len);
-        body.extend_from_slice(&buf[body_start..body_start + take]);
-    }
-    while body.len() < content_len {
-        let need = (content_len - body.len()).min(tmp.len());
-        let n = tokio::time::timeout(Duration::from_secs(30), stream.read(&mut tmp[..need]))
-            .await
-            .map_err(|_| anyhow!("body read timeout"))??;
-        if n == 0 {
-            break;
+    let body = if is_chunked {
+        let mut raw = Vec::new();
+        if buf.len() > body_start {
+            raw.extend_from_slice(&buf[body_start..]);
         }
-        body.extend_from_slice(&tmp[..n]);
-    }
+        match read_chunked_body(&mut stream, raw).await {
+            Ok(decoded) => decoded,
+            Err(e) => {
+                write_http_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &json!({ "error": format!("invalid chunked request body: {e}") }),
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    } else {
+        let content_len = headers
+            .get("content-length")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        if content_len > MAX_HTTP_BODY_BYTES {
+            write_http_json(
+                &mut stream,
+                413,
+                "Payload Too Large",
+                &json!({ "error": "payload exceeds 8 MiB" }),
+            )
+            .await?;
+            return Ok(());
+        }
+        let mut b = Vec::with_capacity(content_len);
+        if buf.len() > body_start {
+            let take = (buf.len() - body_start).min(content_len);
+            b.extend_from_slice(&buf[body_start..body_start + take]);
+        }
+        while b.len() < content_len {
+            let need = (content_len - b.len()).min(tmp.len());
+            let n = tokio::time::timeout(Duration::from_secs(30), stream.read(&mut tmp[..need]))
+                .await
+                .map_err(|_| anyhow!("body read timeout"))??;
+            if n == 0 {
+                break;
+            }
+            b.extend_from_slice(&tmp[..n]);
+        }
+        b
+    };
 
     if method == "OPTIONS" {
         write_cors_preflight(&mut stream).await?;
@@ -421,6 +451,24 @@ async fn handle_http_connection(
         return Ok(());
     }
 
+    if engine.core.is_vault_locked().await {
+        write_http_json(
+            &mut stream,
+            423,
+            "Locked",
+            &json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": {
+                    "code": -32001,
+                    "message": "ArcShell vault is locked; unlock ArcShell desktop with PIN before invoking MCP tools"
+                }
+            }),
+        )
+        .await?;
+        return Ok(());
+    }
+
     let req_val: serde_json::Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
@@ -439,12 +487,77 @@ async fn handle_http_connection(
         }
     };
 
-    if let Some(reply) = engine.handle_jsonrpc(req_val).await {
-        write_http_json(&mut stream, 200, "OK", &reply).await?;
+    let incoming_sid = headers
+        .get("mcp-session-id")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let is_init = req_val.get("method").and_then(|v| v.as_str()) == Some("initialize");
+    let session_id = incoming_sid.or_else(|| {
+        if is_init {
+            Some(uuid::Uuid::new_v4().to_string())
+        } else {
+            None
+        }
+    });
+
+    if let Some(reply) = engine
+        .handle_jsonrpc_with_session(req_val, session_id.as_deref())
+        .await
+    {
+        write_http_json_with_session(&mut stream, 200, "OK", &reply, session_id.as_deref()).await?;
     } else {
         write_empty_status(&mut stream, 202, "Accepted").await?;
     }
     Ok(())
+}
+
+async fn read_chunked_body(stream: &mut TcpStream, mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let mut pos = 0usize;
+
+    loop {
+        while find_crlf(&raw[pos..]).is_none() {
+            if raw.len() > MAX_HTTP_BODY_BYTES + 65536 {
+                return Err(anyhow!("chunked payload exceeds 8 MiB"));
+            }
+            let n = tokio::time::timeout(Duration::from_secs(30), stream.read(&mut tmp))
+                .await
+                .map_err(|_| anyhow!("chunked body read timeout"))??;
+            if n == 0 {
+                return Err(anyhow!("unexpected EOF in chunked body"));
+            }
+            raw.extend_from_slice(&tmp[..n]);
+        }
+        let crlf_rel = find_crlf(&raw[pos..]).unwrap();
+        let size_line = String::from_utf8_lossy(&raw[pos..pos + crlf_rel]);
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| anyhow!("invalid chunk size '{size_hex}'"))?;
+        pos += crlf_rel + 2;
+        if chunk_size == 0 {
+            break;
+        }
+        if out.len().saturating_add(chunk_size) > MAX_HTTP_BODY_BYTES {
+            return Err(anyhow!("chunked payload exceeds 8 MiB"));
+        }
+        while raw.len() < pos + chunk_size + 2 {
+            let n = tokio::time::timeout(Duration::from_secs(30), stream.read(&mut tmp))
+                .await
+                .map_err(|_| anyhow!("chunked body read timeout"))??;
+            if n == 0 {
+                return Err(anyhow!("unexpected EOF inside chunk data"));
+            }
+            raw.extend_from_slice(&tmp[..n]);
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_size]);
+        pos += chunk_size + 2;
+    }
+    Ok(out)
+}
+
+fn find_crlf(buf: &[u8]) -> Option<usize> {
+    buf.windows(2).position(|w| w == b"\r\n")
 }
 
 fn find_double_crlf(buf: &[u8]) -> Option<usize> {
@@ -473,9 +586,22 @@ async fn write_http_json(
     reason: &str,
     payload: &serde_json::Value,
 ) -> Result<()> {
+    write_http_json_with_session(stream, code, reason, payload, None).await
+}
+
+async fn write_http_json_with_session(
+    stream: &mut TcpStream,
+    code: u16,
+    reason: &str,
+    payload: &serde_json::Value,
+    session_id: Option<&str>,
+) -> Result<()> {
     let body = serde_json::to_vec(payload)?;
+    let session_hdr = session_id
+        .map(|s| format!("Mcp-Session-Id: {s}\r\n"))
+        .unwrap_or_default();
     let header = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: http://localhost\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: http://localhost\r\nCache-Control: no-store\r\n{session_hdr}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes()).await?;

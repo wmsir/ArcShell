@@ -178,6 +178,11 @@ pub fn build_zdata_subpacket_crc32(data: &[u8], frame_end: u8) -> Vec<u8> {
     out
 }
 
+/// Builds a ZHEX `ZRPOS` header telling remote `sz` to start/resume transmitting from `offset`.
+pub fn build_zrpos_header(offset: u32) -> Vec<u8> {
+    build_zhex_header(ZRPOS, offset.to_le_bytes())
+}
+
 /// Builds the complete ZMODEM byte stream to transmit a local file to a remote `rz` receiver.
 pub fn build_zmodem_file_stream(local_path: &Path) -> Result<(String, u64, Vec<u8>)> {
     let meta = fs::metadata(local_path)
@@ -186,6 +191,11 @@ pub fn build_zmodem_file_stream(local_path: &Path) -> Result<(String, u64, Vec<u
         return Err(anyhow!("ZMODEM send requires a regular file: {}", local_path.display()));
     }
     let file_size = meta.len();
+    if file_size > u32::MAX as u64 {
+        return Err(anyhow!(
+            "ZMODEM protocol header offsets are limited to 4 GiB; use SFTP for files over 4 GiB ({file_size} bytes)"
+        ));
+    }
     let file_name = local_path
         .file_name()
         .and_then(|s| s.to_str())

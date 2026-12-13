@@ -255,8 +255,8 @@ test("legalDocs: built-in offline privacy/EULA content, zero legacy studio strin
 
   const privacy = legalDocs.ARCSHELL_PRIVACY_DOC;
   const terms = legalDocs.ARCSHELL_TERMS_DOC;
-  assert.equal(privacy.updatedAt, "2026年12月9日");
-  assert.equal(terms.updatedAt, "2026年12月9日");
+  assert.equal(privacy.updatedAt, "2026年12月13日");
+  assert.equal(terms.updatedAt, "2026年12月13日");
   assert.ok(privacy.sections.some((s) => s.title.includes("已收集个人信息清单") && s.table?.rows.length >= 5));
   assert.ok(privacy.sections.some((s) => s.title.includes("第三方") && s.table?.rows.length >= 2));
   assert.ok(JSON.stringify(terms).includes("PolyForm Noncommercial 1.0.0"));

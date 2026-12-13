@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { formatApprovalHeadline, getMcpToolMeta } from "../generated/mcpCatalog";
 import { bridge } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
 import type { McpApprovalScope, McpRiskLevel } from "../types";
 
@@ -47,6 +48,7 @@ const RISK_META: Record<
 export const McpApprovalModal: React.FC = () => {
   const { mcpApprovalPrompt, mcpApprovalQueue, shiftMcpApprovalPrompt, refreshSettingsFromBackend } =
     useAppStore();
+  const { locale } = useI18n();
   const [remainingSec, setRemainingSec] = useState(120);
   const [submitting, setSubmitting] = useState(false);
   const [showRawPreview, setShowRawPreview] = useState(true);
@@ -154,7 +156,7 @@ export const McpApprovalModal: React.FC = () => {
             </div>
             {toolMeta && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                <span>{toolMeta.summary.zh}</span>
+                <span>{locale === "en-US" ? toolMeta.summary.en : toolMeta.summary.zh}</span>
                 <button
                   type="button"
                   onClick={() => void bridge.openUrl(toolMeta.docsUrl)}
@@ -178,7 +180,11 @@ export const McpApprovalModal: React.FC = () => {
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-[var(--text-muted)] shrink-0">调用工具：</span>
               <span className="text-[var(--text-primary)] font-medium truncate">
-                {toolMeta ? toolMeta.title.zh : mcpApprovalPrompt.tool}
+                {toolMeta
+                  ? locale === "en-US"
+                    ? toolMeta.title.en
+                    : toolMeta.title.zh
+                  : mcpApprovalPrompt.tool}
               </span>
               <code className="font-mono-code text-[10.5px] text-[var(--accent)] shrink-0">
                 ({mcpApprovalPrompt.tool})
@@ -191,14 +197,14 @@ export const McpApprovalModal: React.FC = () => {
                 {mcpApprovalPrompt.hostLabel}
               </span>
               {mcpApprovalPrompt.hostGroup && (
-                <span className="px-1.5 py-0.2 rounded bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[10px] text-[var(--text-secondary)]">
+                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[10px] text-[var(--text-secondary)]">
                   {mcpApprovalPrompt.hostGroup}
                 </span>
               )}
               {mcpApprovalPrompt.hostTags.map((tag) => (
                 <span
                   key={tag}
-                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono-code ${
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono-code ${
                     /prod|生产|线上/i.test(tag)
                       ? "bg-[var(--sig-crimson)]/15 text-[var(--sig-crimson)] font-semibold"
                       : "bg-[var(--accent-soft)] text-[var(--accent)]"
@@ -294,7 +300,7 @@ export const McpApprovalModal: React.FC = () => {
               type="button"
               disabled={submitting}
               onClick={() => void respond("once")}
-              className="h-8 px-3.5 rounded-[6px] bg-[var(--accent)] text-white hover:brightness-110 text-[12px] font-semibold flex items-center gap-1 cursor-pointer"
+              className="h-8 px-3.5 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 text-[12px] font-semibold flex items-center gap-1 cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
               <span>仅批准本次</span>

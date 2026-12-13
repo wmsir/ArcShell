@@ -104,7 +104,7 @@ export const FileEditorModal: React.FC = () => {
               {editorState.path}
             </span>
             {isDirty && (
-              <span className="px-1.5 py-0.2 rounded bg-[var(--sig-amber)]/15 text-[var(--sig-amber)] text-[10px] font-medium shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[var(--sig-amber)]/15 text-[var(--sig-amber)] text-[10px] font-medium shrink-0">
                 ● 未保存
               </span>
             )}
@@ -125,7 +125,7 @@ export const FileEditorModal: React.FC = () => {
                 onClick={() => setViewMode("diff")}
                 className={`px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer ${
                   viewMode === "diff"
-                    ? "bg-[var(--sig-violet)] text-white font-semibold"
+                    ? "bg-[var(--sig-violet)] text-[var(--accent-fg)] font-semibold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
                 title="保存前逐行对比修改差异"
@@ -231,7 +231,7 @@ export const FileEditorModal: React.FC = () => {
                   .map((line, idx) => (
                     <div
                       key={idx}
-                      className={`px-3 py-0.2 flex items-start gap-2 whitespace-pre-wrap break-all ${
+                      className={`px-3 py-0.5 flex items-start gap-2 whitespace-pre-wrap break-all ${
                         line.kind === "add"
                           ? "bg-[var(--sig-emerald)]/12 text-[var(--sig-emerald)]"
                           : line.kind === "remove"

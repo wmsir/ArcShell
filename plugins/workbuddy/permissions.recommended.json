@@ -9,7 +9,6 @@
       "mcp__arcshell__list_snippets",
       "mcp__arcshell__sftp_list_dir",
       "mcp__arcshell__sftp_read_file",
-      "mcp__arcshell__sftp_download",
       "mcp__arcshell__server_telemetry",
       "mcp__arcshell__diagnose_host",
       "mcp__arcshell__docker_inspect",
@@ -22,6 +21,7 @@
       "mcp__arcshell__run_snippet",
       "mcp__arcshell__sftp_write_file",
       "mcp__arcshell__sftp_upload",
+      "mcp__arcshell__sftp_download",
       "mcp__arcshell__sftp_manage",
       "mcp__arcshell__sftp_rollback"
     ],

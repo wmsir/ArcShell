@@ -234,71 +234,153 @@ fn keychain_account_for(key_path: &Path) -> String {
 }
 
 #[cfg(target_os = "windows")]
+mod win_dpapi {
+    use anyhow::{anyhow, Result};
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use std::ffi::c_void;
+    use std::ptr;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn protect_b64(plain_b64: &str) -> Result<String> {
+        let mut raw = B64
+            .decode(plain_b64.trim())
+            .map_err(|e| anyhow!("invalid base64 input for Windows DPAPI: {e}"))?;
+        let in_blob = DataBlob {
+            cb_data: u32::try_from(raw.len()).map_err(|_| anyhow!("DPAPI input too large"))?,
+            pb_data: raw.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                ptr::null(),
+                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        raw.fill(0);
+        if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            return Err(anyhow!("Windows CryptProtectData failed"));
+        }
+        let sealed = unsafe {
+            let slice = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize);
+            let encoded = B64.encode(slice);
+            LocalFree(out_blob.pb_data as *mut c_void);
+            encoded
+        };
+        Ok(sealed)
+    }
+
+    pub fn unprotect_b64(sealed_b64: &str) -> Result<String> {
+        let mut enc = B64
+            .decode(sealed_b64.trim())
+            .map_err(|e| anyhow!("invalid base64 DPAPI blob: {e}"))?;
+        let in_blob = DataBlob {
+            cb_data: u32::try_from(enc.len()).map_err(|_| anyhow!("DPAPI blob too large"))?,
+            pb_data: enc.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            return Err(anyhow!(
+                "Windows DPAPI Unprotect failed (vault key belongs to another user/machine)"
+            ));
+        }
+        let plain = unsafe {
+            let slice = std::slice::from_raw_parts_mut(out_blob.pb_data, out_blob.cb_data as usize);
+            let encoded = B64.encode(&*slice);
+            for b in slice {
+                *b = 0;
+            }
+            LocalFree(out_blob.pb_data as *mut c_void);
+            encoded
+        };
+        Ok(plain)
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn dpapi_protect_b64(plain_b64: &str) -> Result<String> {
-    use std::process::Command;
-    let script = r#"
-Add-Type -AssemblyName System.Security
-$raw = [Convert]::FromBase64String($env:AS_VK_IN)
-$enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-[Console]::Out.Write([Convert]::ToBase64String($enc))
-"#;
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("AS_VK_IN", plain_b64)
-        .output()
-        .context("failed invoking Windows DPAPI helper")?;
-    if !out.status.success() {
-        return Err(anyhow!(
-            "Windows DPAPI Protect failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let sealed = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if sealed.is_empty() {
-        return Err(anyhow!("Windows DPAPI returned empty output"));
-    }
-    Ok(sealed)
+    win_dpapi::protect_b64(plain_b64)
 }
 
 #[cfg(target_os = "windows")]
 fn dpapi_unprotect_b64(sealed_b64: &str) -> Result<String> {
-    use std::process::Command;
-    let script = r#"
-Add-Type -AssemblyName System.Security
-$enc = [Convert]::FromBase64String($env:AS_VK_IN)
-$raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-[Console]::Out.Write([Convert]::ToBase64String($raw))
-"#;
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("AS_VK_IN", sealed_b64)
-        .output()
-        .context("failed invoking Windows DPAPI unprotect helper")?;
-    if !out.status.success() {
-        return Err(anyhow!(
-            "Windows DPAPI Unprotect failed (vault key belongs to another user/machine): {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    win_dpapi::unprotect_b64(sealed_b64)
 }
 
 #[cfg(target_os = "macos")]
 fn os_keychain_store(account: &str, secret_b64: &str) -> Result<()> {
-    use std::process::Command;
-    let out = Command::new("security")
-        .args([
-            "add-generic-password",
-            "-U",
-            "-s",
-            "cn.fwpt.arcshell",
-            "-a",
-            account,
-            "-w",
-            secret_b64,
-        ])
-        .output()
+    use std::process::{Command, Stdio};
+    // Pass secret via `security -i` stdin so the master key never appears in process argv (`ps`).
+    let mut child = Command::new("security")
+        .arg("-i")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .context("failed invoking macOS security CLI")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let cmd_line = format!(
+            "add-generic-password -U -s \"cn.fwpt.arcshell\" -a \"{account}\" -w \"{secret_b64}\"\n"
+        );
+        stdin.write_all(cmd_line.as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
     if !out.status.success() {
         return Err(anyhow!(
             "macOS Keychain store failed: {}",

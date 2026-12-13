@@ -130,24 +130,28 @@ pub async fn run_batch_exec(
                 return (idx, res);
             }
 
-            let fut = async {
-                let mut ephemeral_sid: Option<String> = None;
-                let (sid, reused) = if let Some(existing) = active_by_host.get(&host_id) {
+            let ephemeral_slot = Arc::new(tokio::sync::Mutex::new(None::<String>));
+            let ephemeral_inner = ephemeral_slot.clone();
+            let ssh_exec = ssh.clone();
+            let host_id_exec = host_id.clone();
+            let fut = async move {
+                let (sid, reused) = if let Some(existing) = active_by_host.get(&host_id_exec) {
                     (existing.clone(), true)
                 } else {
-                    let conn = ssh.connect_config(&host_cfg, hk_cb).await?;
-                    ephemeral_sid = Some(conn.session_id.clone());
+                    let conn = ssh_exec.connect_config(&host_cfg, hk_cb).await?;
+                    *ephemeral_inner.lock().await = Some(conn.session_id.clone());
                     (conn.session_id, false)
                 };
 
-                let exec_res = ssh.exec_command(&sid, &cmd).await;
-                if let Some(temp_id) = ephemeral_sid {
-                    let _ = ssh.disconnect_session(&temp_id).await;
-                }
+                let exec_res = ssh_exec.exec_command(&sid, &cmd).await;
                 exec_res.map(|r| (r, reused))
             };
 
-            let res = match tokio::time::timeout(Duration::from_secs(timeout_sec), fut).await {
+            let outcome = tokio::time::timeout(Duration::from_secs(timeout_sec), fut).await;
+            if let Some(temp_id) = ephemeral_slot.lock().await.take() {
+                let _ = ssh.disconnect_session(&temp_id).await;
+            }
+            let res = match outcome {
                 Ok(Ok((exec, reused))) => BatchHostResult {
                     batch_id: bid,
                     host_id,
@@ -264,7 +268,12 @@ pub async fn probe_hosts_tcp(
                     error: Some("serial device".to_string()),
                 };
             }
-            let addr = format!("{}:{}", h.host.trim(), h.port);
+            let raw_host = h.host.trim();
+            let addr = if raw_host.contains(':') && !raw_host.starts_with('[') {
+                format!("[{raw_host}]:{}", h.port)
+            } else {
+                format!("{raw_host}:{}", h.port)
+            };
             let started = Instant::now();
             match tokio::time::timeout(timeout, TcpStream::connect(&addr)).await {
                 Ok(Ok(_stream)) => HostProbeResult {
@@ -340,6 +349,10 @@ mod tests {
                 legacy_compat: false,
                 forward_agent: false,
                 serial_baud: None,
+            serial_data_bits: None,
+            serial_parity: None,
+            serial_stop_bits: None,
+            serial_flow_control: None,
                 auto_tunnels: Vec::new(),
                 login_triggers: Vec::new(),
             })

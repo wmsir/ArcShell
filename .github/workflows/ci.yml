@@ -98,8 +98,13 @@ jobs:
         continue-on-error: true
         run: |
           npm audit --omit=dev --audit-level=high || true
-          cargo install --locked cargo-audit >/dev/null 2>&1 || true
-          cargo audit || true
+
+      - name: Check Rust Security Advisories (cargo-deny)
+        if: matrix.run_clippy
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
 
   harmonyos-build:
     name: HarmonyOS (arm64 HAP)

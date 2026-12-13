@@ -34,10 +34,16 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   } = useAppStore();
   const { t } = useI18n();
   const activeTab = tabs.find((t) => t.id === activeTabId);
+  const focusedPane =
+    !standalone && activeTab && activeTab.viewMode !== "sftp"
+      ? collectLeafPanes(activeTab.root).find((p) => p.paneId === activeTab.activePaneId)
+      : undefined;
   const activeSession = standalone
     ? standaloneSessionId
       ? sessions[standaloneSessionId]
       : undefined
+    : focusedPane
+    ? sessions[focusedPane.sessionId] ?? (activeTab ? sessions[activeTab.primarySessionId] : undefined)
     : activeTab
     ? sessions[activeTab.primarySessionId]
     : undefined;
@@ -91,7 +97,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <button
               type="button"
               onClick={() => void updateSettings({ quickCommandBarOpen: !settings.quickCommandBarOpen })}
-              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+              className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
                 settings.quickCommandBarOpen
                   ? "text-[var(--sig-amber)] bg-[var(--sig-amber)]/12"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -105,7 +111,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <button
               type="button"
               onClick={() => void updateSettings({ composeBarOpen: !settings.composeBarOpen })}
-              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+              className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
                 settings.composeBarOpen
                   ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -119,7 +125,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <button
               type="button"
               onClick={() => void updateSettings({ highlightEnabled: !settings.highlightEnabled })}
-              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+              className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
                 settings.highlightEnabled
                   ? "text-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -135,7 +141,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                 type="button"
                 onClick={onToggleVirtualKeys}
                 data-testid="toggle-virtual-keys"
-                className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
                   virtualKeysOpen
                     ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -151,7 +157,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               <button
                 type="button"
                 onClick={() => togglePaneLock(activeTab.activePaneId)}
-                className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+                className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
                   activePaneLocked
                     ? "text-[var(--sig-crimson)] bg-[var(--sig-crimson)]/15"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -166,7 +172,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <button
               type="button"
               onClick={toggleZenMode}
-              className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+              className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
                 zenMode
                   ? "text-[var(--sig-violet)] bg-[var(--sig-violet)]/15 font-semibold"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -182,7 +188,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         <button
           type="button"
           onClick={() => openSettingsTab("sync")}
-          className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+          className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
             settings.cloudSync?.enabled
               ? "text-[var(--accent)] bg-[var(--accent-soft)]"
               : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -196,7 +202,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         <button
           type="button"
           onClick={() => openSettingsTab("mcp")}
-          className={`px-1.5 py-0.2 rounded flex items-center gap-1 cursor-pointer transition-colors ${
+          className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors ${
             mcpEnabled
               ? "text-[var(--sig-emerald)] bg-[var(--sig-emerald)]/12"
               : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -216,7 +222,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         {isOhosRuntime() && (
           <span
             data-testid="ohos-platform-badge"
-            className="hidden sm:flex items-center gap-1 px-1.5 py-0.2 rounded bg-[var(--accent-soft)] text-[var(--accent)]"
+            className="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]"
           >
             <Smartphone className="w-3 h-3" />
             <span>{ohosLabel}</span>

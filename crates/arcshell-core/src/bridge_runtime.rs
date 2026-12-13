@@ -704,13 +704,26 @@ async fn dispatch_command(
                 .set_app_lock_pin(new_pin, current_pin)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
+            core.force_unlock_if_no_pin();
             push_control_to_clients(&clients, None, "settings-updated", Value::Null);
             Ok(json!(saved))
         }
         "verify_app_lock_pin" => {
             let pin = args["pin"].as_str().unwrap_or("");
-            Ok(json!(core.storage.verify_app_lock_pin(pin).await))
+            let ok = core.unlock_vault(pin).await;
+            if ok {
+                push_control_to_clients(&clients, None, "vault-lock-changed", json!(false));
+            }
+            Ok(json!(ok))
         }
+        "lock_vault" => {
+            core.lock_vault();
+            let locked = core.is_vault_locked().await;
+            push_control_to_clients(&clients, None, "vault-lock-changed", json!(locked));
+            Ok(json!(locked))
+        }
+        "get_vault_lock_status" => Ok(json!(core.is_vault_locked().await)),
+        "active_session_count" => Ok(json!(core.active_session_count().await)),
         "connect_host" => {
             let host_id = args["hostId"].as_str().unwrap_or("");
             let c_ref = clients.clone();
@@ -888,6 +901,15 @@ async fn dispatch_command(
                 .map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
+        "zmodem_send_zrpos" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            let offset = args["offset"].as_u64().unwrap_or(0) as u32;
+            let hdr = crate::zmodem::build_zrpos_header(offset);
+            core.write_shell(pid, &hdr)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
         "zmodem_finish_receive" => {
             let pid = args["paneId"].as_str().unwrap_or("");
             let data_b64 = args["dataB64"].as_str().unwrap_or("");
@@ -1005,11 +1027,20 @@ async fn dispatch_command(
             let sid = args["sessionId"].as_str().unwrap_or("");
             let path = args["path"].as_str().unwrap_or("");
             let mode = args["mode"].as_str().unwrap_or("644");
+            let recursive = args["recursive"].as_bool().unwrap_or(false);
             core.sftp
-                .chmod(sid, path, mode)
+                .chmod_with_options(sid, path, mode, recursive)
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(Value::Null)
+        }
+        "sftp_pause_transfer" => {
+            let tid = args["taskId"].as_str().unwrap_or("");
+            Ok(json!(core.sftp.pause_transfer(tid).await))
+        }
+        "sftp_resume_transfer" => {
+            let tid = args["taskId"].as_str().unwrap_or("");
+            Ok(json!(core.sftp.resume_transfer(tid).await))
         }
         "sftp_delete" => {
             let sid = args["sessionId"].as_str().unwrap_or("");
@@ -1299,11 +1330,13 @@ async fn dispatch_command(
             let key = args["licenseKey"].as_str().unwrap_or("");
             let status = crate::license::activate_license(core.storage.data_dir(), key)
                 .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "license-updated", json!(&status));
             Ok(json!(status))
         }
         "remove_license" => {
             let status = crate::license::remove_license(core.storage.data_dir())
                 .map_err(|e| format!("{e:#}"))?;
+            push_control_to_clients(&clients, None, "license-updated", json!(&status));
             Ok(json!(status))
         }
         "mcp_test_ping" => {
@@ -1574,6 +1607,74 @@ async fn dispatch_command(
             push_control_to_clients(&clients, None, "hosts-updated", json!({}));
             push_control_to_clients(&clients, None, "settings-updated", json!({}));
             serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "get_fwpt_account" => {
+            let view = crate::account::get_account_public(&core.storage);
+            serde_json::to_value(view).map_err(|e| e.to_string())
+        }
+        "login_fwpt_account" => {
+            let account = args
+                .get("account")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let password = args
+                .get("password")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let view = crate::account::login_direct(&core.storage, account, password).await?;
+            serde_json::to_value(view).map_err(|e| e.to_string())
+        }
+        "register_fwpt_account" => {
+            let username = args
+                .get("username")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let password = args
+                .get("password")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let email = args
+                .get("email")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let view =
+                crate::account::register_direct(&core.storage, username, password, email).await?;
+            serde_json::to_value(view).map_err(|e| e.to_string())
+        }
+        "logout_fwpt_account" => {
+            crate::account::logout(&core.storage);
+            Ok(Value::Null)
+        }
+        "delete_fwpt_account" => {
+            let password = args
+                .get("password")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let msg = crate::account::delete_account(&core.storage, password).await?;
+            Ok(json!(msg))
+        }
+        "submit_app_feedback" => {
+            let input: crate::account::FeedbackSubmitInput = serde_json::from_value(
+                args.get("input").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| format!("invalid feedback input: {e}"))?;
+            crate::account::submit_feedback(&core.storage, input).await
+        }
+        "list_my_feedbacks" => crate::account::list_my_feedbacks(&core.storage).await,
+        "mark_feedback_read" => {
+            let feedback_id = args
+                .get("feedbackId")
+                .or_else(|| args.get("feedback_id"))
+                .and_then(|v| v.as_i64());
+            let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            crate::account::mark_feedback_read(&core.storage, feedback_id, all).await?;
+            Ok(Value::Null)
         }
         other => Err(format!("unsupported runtime command: {other}")),
     }

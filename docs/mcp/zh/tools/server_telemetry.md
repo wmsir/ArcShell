@@ -2,14 +2,14 @@
 
 # `server_telemetry` — 采集服务器实时健康与负载指标
 
-> 一键只读采集 Linux 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标
+> 一键只读采集 Linux / macOS / FreeBSD 服务器的 CPU、内存、磁盘、网卡、Top 进程与监听端口指标
 
 ## 基本属性
 
 | 属性 | 值 |
 |---|---|
 | 工具标识 | `server_telemetry` |
-| 英文标题 | Collect live Linux server telemetry |
+| 英文标题 | Collect live server telemetry (Linux / macOS / FreeBSD) |
 | 风险等级 | 低风险 (`low`) |
 | 行为类型 | 只读（不修改远端） |
 | MCP 行为标注 | `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=true` |
@@ -34,14 +34,14 @@
 
 ## Agent 行为指令（发送给大模型）
 
-> Collect structured real-time Linux server metrics in ONE read-only call: CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux host.
+> Collect structured real-time server metrics in ONE read-only call (supports Linux, macOS Darwin, and FreeBSD): CPU cores, load average, memory/swap, disk usage, network RX/TX, top processes, and listening ports. Always call this BEFORE running manual top/free/df/ss commands via ssh_exec — it saves tokens and requires no shell approval. Requires an active session_id connected to a Linux, macOS, or FreeBSD host.
 
 ## 常见错误码与下一步建议
 
 | 错误码 | 处理建议 |
 |---|---|
 | `SESSION_NOT_FOUND` | Session not found. Call ssh_connect(host_name=...) first. |
-| `NON_LINUX_HOST` | Telemetry probe reads Linux /proc. For non-Linux hosts, use read-only ssh_exec commands instead. |
+| `NON_LINUX_HOST` | Telemetry probe supports Linux, macOS, and FreeBSD. For unsupported OS or network devices, use read-only ssh_exec commands instead. |
 
 ---
 

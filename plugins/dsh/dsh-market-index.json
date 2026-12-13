@@ -45,7 +45,7 @@
         "zh": "将 DeepSeek Harness 安全接入 ArcShell 已保存主机：凭据永不交给大模型，高危命令与 prod 生产主机弹出桌面审批，全量记录 SHA-256 哈希链审计日志。"
       },
       "author": {
-        "name": "ArcShell Team",
+        "name": "ArcShell Team (FWPT.CN)",
         "url": "https://fwpt.cn/arcshell.html"
       },
       "homepage": "https://fwpt.cn/arcshell.html",
@@ -57,10 +57,10 @@
       ],
       "versions": [
         {
-          "version": "0.8.2",
+          "version": "0.9.0",
           "source": {
             "type": "npm",
-            "spec": "dsh-arcshell@0.8.2"
+            "spec": "dsh-arcshell@0.9.0"
           },
           "engines": {
             "dsh": ">=0.2.0"

@@ -325,7 +325,7 @@ interface AppState {
   connectSavedHost: (host: HostPublicView) => Promise<void>;
   quickConnect: (req: QuickConnectRequest) => Promise<void>;
   openDemoSession: (opts?: { protocol?: HostProtocol; title?: string; hostLabel?: string }) => void;
-  openLocalSession: () => void;
+  openLocalSession: (shellId?: string, shellLabel?: string) => void;
   reconnectPane: (tabId: string, paneId: string, fromAutoReconnect?: boolean) => Promise<void>;
   setActiveTab: (tabId: string) => void;
   setActivePane: (tabId: string, paneId: string) => void;
@@ -346,6 +346,8 @@ interface AppState {
   pushTelemetry: (sessionId: string, metrics: ServerMetrics) => void;
   pushTransferEvent: (evt: TransferProgressEvent) => void;
   cancelTransfer: (taskId: string) => Promise<void>;
+  pauseTransfer: (taskId: string) => Promise<void>;
+  resumeTransfer: (taskId: string) => Promise<void>;
   clearCompletedTransfers: () => void;
   loadLocalDir: (path?: string) => Promise<void>;
   loadLocalRoots: () => Promise<void>;
@@ -536,7 +538,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setSidebarView: (v) => set({ sidebarView: v }),
   setSidebarWidth: (w) => set({ sidebarWidth: Math.max(220, Math.min(520, w)) }),
-  toggleSnippets: () => set((s) => ({ snippetsOpen: !s.snippetsOpen })),
+  toggleSnippets: () =>
+    set((s) => ({ snippetsOpen: !s.snippetsOpen, aiOpen: s.snippetsOpen ? s.aiOpen : false })),
   toggleTelemetry: () => set((s) => ({ telemetryExpanded: !s.telemetryExpanded })),
   setTransferDrawerOpen: (open) => set({ transferDrawerOpen: open }),
 
@@ -613,8 +616,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       termType: host.termType ?? undefined,
       encoding: host.encoding ?? undefined,
       legacyCompat: Boolean(host.legacyCompat),
+      forwardAgent: Boolean(host.forwardAgent),
       serialBaud: host.serialBaud ?? undefined,
+      serialDataBits: host.serialDataBits ?? undefined,
+      serialParity: host.serialParity ?? undefined,
+      serialStopBits: host.serialStopBits ?? undefined,
+      serialFlowControl: host.serialFlowControl ?? undefined,
       autoTunnels: host.autoTunnels ?? [],
+      loginTriggers: (host.loginTriggers ?? []).map((t) => ({
+        ...t,
+        id: "",
+      })),
     });
     set((s) => ({ hosts: [...s.hosts, saved] }));
     toast.success(`已克隆主机「${saved.name}」`);
@@ -876,8 +888,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const payload = autoEnter ? `${cmd}\r` : cmd;
+    const { sessions } = get();
     for (const p of unlocked) {
-      await bridge.writeShellPane(p.kind, p.paneId, payload);
+      const enc = sessions[p.sessionId]?.encoding;
+      await bridge.writeShellPane(p.kind, p.paneId, payload, enc);
     }
 
     if (skippedCount > 0) {
@@ -1116,14 +1130,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
   },
 
-  openLocalSession: () => {
+  openLocalSession: (shellId, shellLabel) => {
     const sessionId = uid("local");
     const paneId = uid("pane");
     const tabId = uid("tab");
+    const cleanLabel = shellLabel?.trim() || (shellId && shellId !== "auto" ? `Local · ${shellId}` : "Local Shell");
     const sessionMeta: SessionMeta = {
       sessionId,
       kind: "local",
-      label: "Local Shell",
+      localShell: shellId && shellId !== "auto" ? shellId : undefined,
+      label: cleanLabel,
       hostLabel: "localhost",
       colorTag: "#A78BFA",
       homeDir: get().localDirPath || "~",
@@ -1134,12 +1150,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       paneId,
       sessionId,
       kind: "local",
-      title: "Local · #1",
+      title: `${cleanLabel} · #1`,
       status: "connected",
     };
     const tab: TabItem = {
       id: tabId,
-      title: "Local Shell",
+      title: cleanLabel,
       colorTag: "#A78BFA",
       kind: "local",
       primarySessionId: sessionId,
@@ -1184,9 +1200,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!source) return;
 
     const meta = sessions[source.sessionId];
-    if (meta?.protocol === "telnet" || tab.protocol === "telnet") {
-      toast.info("Telnet 为单连接协议，已为您打开新会话标签");
-      void get().duplicateTab(tab.id);
+    const proto = meta?.protocol ?? tab.protocol;
+    if (proto === "telnet" || proto === "serial") {
+      toast.info(
+        proto === "serial"
+          ? "串口 (Serial) 为独占设备连接，无法在同一会话下分屏"
+          : "Telnet 为单连接协议，已为您打开新会话标签"
+      );
+      if (proto === "telnet") {
+        void get().duplicateTab(tab.id);
+      }
       return;
     }
     const newPaneId = uid("pane");
@@ -1719,9 +1742,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  pauseTransfer: async (taskId) => {
+    try {
+      await bridge.sftpPauseTransfer(taskId);
+    } catch (err) {
+      toast.error(`暂停传输失败: ${String(err)}`);
+    }
+  },
+
+  resumeTransfer: async (taskId) => {
+    try {
+      await bridge.sftpResumeTransfer(taskId);
+    } catch (err) {
+      toast.error(`恢复传输失败: ${String(err)}`);
+    }
+  },
+
   clearCompletedTransfers: () =>
     set((s) => ({
-      transfers: s.transfers.filter((t) => t.status === "running" || t.status === "queued"),
+      transfers: s.transfers.filter(
+        (t) => t.status === "running" || t.status === "queued" || t.status === "paused"
+      ),
     })),
 
   loadLocalDir: async (path) => {
@@ -1759,13 +1800,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   openSftpTab: (sessionId) => {
     const { tabs, activeTabId, sessions } = get();
     const remoteList = Object.values(sessions).filter(
-      (s) => (s.kind === "ssh" || s.kind === "demo") && s.protocol !== "telnet"
+      (s) =>
+        (s.kind === "ssh" || s.kind === "demo") &&
+        s.protocol !== "telnet" &&
+        s.protocol !== "serial"
     );
     const activeTab = tabs.find((t) => t.id === activeTabId);
     const fallbackSid =
       activeTab &&
       (activeTab.kind === "ssh" || activeTab.kind === "demo") &&
-      activeTab.protocol !== "telnet"
+      activeTab.protocol !== "telnet" &&
+      activeTab.protocol !== "serial"
         ? activeTab.primarySessionId
         : remoteList[0]?.sessionId ?? "";
 
@@ -2061,7 +2106,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         : s.authPromptQueue.slice(1);
       return { authPromptQueue: next, authPrompt: next[0] ?? null };
     }),
-  setAppLocked: (locked) => set({ appLocked: locked }),
+  setAppLocked: (locked) => {
+    if (locked) {
+      void bridge.lockVault().catch(() => {});
+    }
+    set({ appLocked: locked });
+  },
   enqueueMcpApprovalPrompt: (evt) =>
     set((s) => {
       if (s.mcpApprovalQueue.some((q) => q.promptId === evt.promptId)) {

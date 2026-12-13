@@ -10,7 +10,8 @@ interface TerminalVirtualKeysProps {
 }
 
 export const TerminalVirtualKeys: React.FC<TerminalVirtualKeysProps> = ({ onClose }) => {
-  const { tabs, activeTabId, lockedPanes } = useAppStore();
+  const { tabs, activeTabId, sessions, settings, lockedPanes, setPendingMultilinePaste } =
+    useAppStore();
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const [altArmed, setAltArmed] = useState(false);
 
@@ -47,7 +48,8 @@ export const TerminalVirtualKeys: React.FC<TerminalVirtualKeysProps> = ({ onClos
     }
 
     for (const pane of unlocked) {
-      await bridge.writeShellPane(pane.kind, pane.paneId, payload);
+      const enc = sessions[pane.sessionId]?.encoding;
+      await bridge.writeShellPane(pane.kind, pane.paneId, payload, enc);
     }
     termRegistry.get(activeTab.activePaneId)?.term.focus();
   };
@@ -56,6 +58,15 @@ export const TerminalVirtualKeys: React.FC<TerminalVirtualKeysProps> = ({ onClos
     try {
       const text = await bridge.readText();
       if (!text) return;
+      const lineCount = text.split(/\r?\n/).length;
+      if (settings.pasteConfirmMultiline && lineCount > 1) {
+        setPendingMultilinePaste({
+          paneId: activeTab.activePaneId,
+          text,
+          lineCount,
+        });
+        return;
+      }
       await sendSequence(text);
     } catch {
       toast.error("读取剪贴板失败");

@@ -35,14 +35,21 @@ export const KeyManagerModal: React.FC = () => {
   const remoteSessions = useMemo(
     () =>
       Object.values(sessions).filter(
-        (s) => (s.kind === "ssh" || s.kind === "demo") && s.status === "connected" && s.protocol !== "telnet"
+        (s) =>
+          (s.kind === "ssh" || s.kind === "demo") &&
+          s.status === "connected" &&
+          s.protocol !== "telnet" &&
+          s.protocol !== "serial"
       ),
     [sessions]
   );
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeRemoteSession =
-    activeTab && (activeTab.kind === "ssh" || activeTab.kind === "demo") && activeTab.protocol !== "telnet"
+    activeTab &&
+    (activeTab.kind === "ssh" || activeTab.kind === "demo") &&
+    activeTab.protocol !== "telnet" &&
+    activeTab.protocol !== "serial"
       ? sessions[activeTab.primarySessionId]
       : undefined;
 
@@ -322,11 +329,11 @@ export const KeyManagerModal: React.FC = () => {
                       <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                         {k.name}
                       </span>
-                      <span className="px-1.5 py-0.2 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-mono-code">
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-mono-code">
                         {k.algorithm}
                       </span>
                       {k.encrypted && (
-                        <span className="px-1.5 py-0.2 rounded bg-[var(--sig-amber)]/15 text-[var(--sig-amber)] text-[10px] flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--sig-amber)]/15 text-[var(--sig-amber)] text-[10px] flex items-center gap-1">
                           <Lock className="w-2.5 h-2.5" />
                           <span>口令保护</span>
                         </span>
