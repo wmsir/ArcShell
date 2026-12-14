@@ -3,6 +3,7 @@ import { Archive, ArrowLeftRight, Cable, Cloud, Code2, Cpu, ExternalLink, Folder
 import { extractTemplateVariables } from "../lib/format";
 import { isOhosRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 type PaletteItem = {
   id: string;
@@ -41,7 +42,36 @@ export const CommandPalette: React.FC = () => {
     toggleZenMode,
     launchWorkspace,
     settings,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      commandPaletteOpen: s.commandPaletteOpen,
+      setCommandPaletteOpen: s.setCommandPaletteOpen,
+      hosts: s.hosts,
+      snippets: s.snippets,
+      connectSavedHost: s.connectSavedHost,
+      openDemoSession: s.openDemoSession,
+      openLocalSession: s.openLocalSession,
+      sendCommandToActive: s.sendCommandToActive,
+      setSnippetVarPrompt: s.setSnippetVarPrompt,
+      splitActivePane: s.splitActivePane,
+      toggleTelemetry: s.toggleTelemetry,
+      setSidebarView: s.setSidebarView,
+      setKeyManagerOpen: s.setKeyManagerOpen,
+      openSftpTab: s.openSftpTab,
+      openSftpWindow: s.openSftpWindow,
+      openSettingsTab: s.openSettingsTab,
+      setShortcutsOpen: s.setShortcutsOpen,
+      setAboutOpen: s.setAboutOpen,
+      togglePaneLock: s.togglePaneLock,
+      updateSettings: s.updateSettings,
+      toggleAi: s.toggleAi,
+      setBatchModalOpen: s.setBatchModalOpen,
+      probeAllHosts: s.probeAllHosts,
+      toggleZenMode: s.toggleZenMode,
+      launchWorkspace: s.launchWorkspace,
+      settings: s.settings,
+    }))
+  );
 
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);

@@ -947,6 +947,9 @@ pub struct AppSettings {
     pub line_height: f32,
     #[serde(default = "default_cursor_style")]
     pub cursor_style: String,
+    /// Terminal scrollback buffer per pane, in lines (UI clamps to 1,000..=100,000).
+    #[serde(default = "default_terminal_scrollback")]
+    pub terminal_scrollback: u32,
     #[serde(default = "default_telemetry_interval")]
     pub telemetry_interval_ms: u64,
     #[serde(default)]
@@ -1429,6 +1432,9 @@ fn default_line_height() -> f32 {
 fn default_cursor_style() -> String {
     "bar".to_string()
 }
+fn default_terminal_scrollback() -> u32 {
+    10_000
+}
 fn default_telemetry_interval() -> u64 {
     2000
 }
@@ -1458,6 +1464,7 @@ impl Default for AppSettings {
             font_size: default_font_size(),
             line_height: default_line_height(),
             cursor_style: default_cursor_style(),
+            terminal_scrollback: default_terminal_scrollback(),
             telemetry_interval_ms: default_telemetry_interval(),
             default_download_dir: dirs::download_dir()
                 .or_else(dirs::home_dir)

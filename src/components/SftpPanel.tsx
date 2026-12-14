@@ -34,6 +34,7 @@ import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { formatBytes, formatDateShort, formatSpeed, joinPosix, parentLocalPath, parentPosix } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { RemoteSearchMatch, SessionKind, SftpEntry } from "../types";
 
 function quotePosix(value: string): string {
@@ -265,7 +266,29 @@ export const SftpPanel: React.FC<{ dualMode?: boolean }> = ({ dualMode = false }
     sftpRefreshTick,
     sftpTargetPathBySession,
     toggleSftpBookmark,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      localDirPath: s.localDirPath,
+      localEntries: s.localEntries,
+      loadLocalDir: s.loadLocalDir,
+      transfers: s.transfers,
+      transferDrawerOpen: s.transferDrawerOpen,
+      setTransferDrawerOpen: s.setTransferDrawerOpen,
+      cancelTransfer: s.cancelTransfer,
+      clearCompletedTransfers: s.clearCompletedTransfers,
+      sendCommandToActive: s.sendCommandToActive,
+      setEditorState: s.setEditorState,
+      setChmodState: s.setChmodState,
+      sftpRefreshTick: s.sftpRefreshTick,
+      sftpTargetPathBySession: s.sftpTargetPathBySession,
+      toggleSftpBookmark: s.toggleSftpBookmark,
+    }))
+  );
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;

@@ -345,6 +345,8 @@ interface AppState {
   // Telemetry & Transfers & Local FS & SFTP & MCP
   pushTelemetry: (sessionId: string, metrics: ServerMetrics) => void;
   pushTransferEvent: (evt: TransferProgressEvent) => void;
+  /** Applies a batch of progress events in a single store update (one render per batch). */
+  pushTransferEvents: (evts: TransferProgressEvent[]) => void;
   cancelTransfer: (taskId: string) => Promise<void>;
   pauseTransfer: (taskId: string) => Promise<void>;
   resumeTransfer: (taskId: string) => Promise<void>;
@@ -409,6 +411,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   lineHeight: 1.32,
   cursorStyle: "bar",
   telemetryIntervalMs: 2000,
+  terminalScrollback: 10000,
   defaultDownloadDir: "",
   sftpShowHidden: false,
   autoFollowCwd: true,
@@ -1719,20 +1722,37 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     }),
 
-  pushTransferEvent: (evt) =>
+  pushTransferEvent: (evt) => get().pushTransferEvents([evt]),
+
+  pushTransferEvents: (evts) => {
+    if (evts.length === 0) return;
     set((s) => {
-      const idx = s.transfers.findIndex((t) => t.taskId === evt.taskId);
-      const next =
-        idx >= 0
-          ? s.transfers.map((t, i) => (i === idx ? evt : t))
-          : [evt, ...s.transfers].slice(0, 60);
-      const shouldRefresh = evt.status === "completed" && evt.direction === "upload";
+      let next = s.transfers;
+      let drawerOpen = s.transferDrawerOpen;
+      let refreshTick = s.sftpRefreshTick;
+      for (const evt of evts) {
+        const idx = next.findIndex((t) => t.taskId === evt.taskId);
+        const prevStatus = idx >= 0 ? next[idx].status : null;
+        next =
+          idx >= 0
+            ? next.map((t, i) => (i === idx ? evt : t))
+            : [evt, ...next].slice(0, 60);
+        // Open the drawer when a task starts or resumes, not on every progress tick,
+        // so the user can close it while a long transfer keeps running.
+        if (evt.status === "running" && prevStatus !== "running") {
+          drawerOpen = true;
+        }
+        if (evt.status === "completed" && evt.direction === "upload") {
+          refreshTick += 1;
+        }
+      }
       return {
         transfers: next,
-        transferDrawerOpen: evt.status === "running" ? true : s.transferDrawerOpen,
-        sftpRefreshTick: shouldRefresh ? s.sftpRefreshTick + 1 : s.sftpRefreshTick,
+        transferDrawerOpen: drawerOpen,
+        sftpRefreshTick: refreshTick,
       };
-    }),
+    });
+  },
 
   cancelTransfer: async (taskId) => {
     try {

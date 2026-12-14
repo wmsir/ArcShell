@@ -14,10 +14,25 @@ import { toast } from "sonner";
 import { bridge, isOhosRuntime } from "../lib/bridge";
 import { formatDateShort } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { GenerateKeyRequest, SshKeyInfo } from "../types";
 
 export const KeyManagerModal: React.FC = () => {
-  const { keyManagerOpen, setKeyManagerOpen, tabs, activeTabId, sessions } = useAppStore();
+  const {
+    keyManagerOpen,
+    setKeyManagerOpen,
+    tabs,
+    activeTabId,
+    sessions,
+  } = useAppStore(
+    useShallow((s) => ({
+      keyManagerOpen: s.keyManagerOpen,
+      setKeyManagerOpen: s.setKeyManagerOpen,
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+    }))
+  );
 
   const [keys, setKeys] = useState<SshKeyInfo[]>([]);
   const [loading, setLoading] = useState(false);

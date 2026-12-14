@@ -32,6 +32,7 @@ import {
 import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { HostPublicView } from "../types";
 
 export const HostSidebar: React.FC = () => {
@@ -64,7 +65,38 @@ export const HostSidebar: React.FC = () => {
     launchWorkspace,
     deleteWorkspace,
     setBatchModalOpen,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      hosts: s.hosts,
+      sessions: s.sessions,
+      connectSavedHost: s.connectSavedHost,
+      connectHostGroup: s.connectHostGroup,
+      cloneHost: s.cloneHost,
+      quickConnect: s.quickConnect,
+      openHostModal: s.openHostModal,
+      removeHost: s.removeHost,
+      importSshConfig: s.importSshConfig,
+      importXshellSessions: s.importXshellSessions,
+      importXshellFilesBrowser: s.importXshellFilesBrowser,
+      exportHostsJson: s.exportHostsJson,
+      importHostsJson: s.importHostsJson,
+      openDemoSession: s.openDemoSession,
+      openLocalSession: s.openLocalSession,
+      openSftpTab: s.openSftpTab,
+      exportSshConfig: s.exportSshConfig,
+      exportXshellXsh: s.exportXshellXsh,
+      openSettingsTab: s.openSettingsTab,
+      hostProbes: s.hostProbes,
+      probingHosts: s.probingHosts,
+      probeAllHosts: s.probeAllHosts,
+      importCompetitorHosts: s.importCompetitorHosts,
+      settings: s.settings,
+      saveCurrentWorkspace: s.saveCurrentWorkspace,
+      launchWorkspace: s.launchWorkspace,
+      deleteWorkspace: s.deleteWorkspace,
+      setBatchModalOpen: s.setBatchModalOpen,
+    }))
+  );
 
   const [query, setQuery] = useState("");
   const [recentOnly, setRecentOnly] = useState(false);

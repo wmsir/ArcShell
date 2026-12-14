@@ -4,10 +4,24 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { termRegistry } from "../lib/terminalRegistry";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 export const PasteConfirmModal: React.FC = () => {
-  const { pendingMultilinePaste, setPendingMultilinePaste, tabs, sessions, lockedPanes } =
-    useAppStore();
+  const {
+    pendingMultilinePaste,
+    setPendingMultilinePaste,
+    tabs,
+    sessions,
+    lockedPanes,
+  } = useAppStore(
+    useShallow((s) => ({
+      pendingMultilinePaste: s.pendingMultilinePaste,
+      setPendingMultilinePaste: s.setPendingMultilinePaste,
+      tabs: s.tabs,
+      sessions: s.sessions,
+      lockedPanes: s.lockedPanes,
+    }))
+  );
 
   useEffect(() => {
     if (!pendingMultilinePaste) return;

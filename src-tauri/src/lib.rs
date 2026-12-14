@@ -602,6 +602,13 @@ async fn open_shell_pane(
         .map_err(map_err)
 }
 
+/// Terminal output flow control: the UI pauses a pane while xterm.js still has a large
+/// unparsed backlog and resumes it once the backlog drains (see `arcshell_core::flow`).
+#[tauri::command]
+fn set_pane_flow_paused(pane_id: String, paused: bool) -> bool {
+    arcshell_core::flow::set_paused(&pane_id, paused)
+}
+
 #[tauri::command]
 async fn write_shell_pane(
     state: State<'_, AppState>,
@@ -1860,6 +1867,7 @@ pub fn run() {
             stop_tunnel,
             open_shell_pane,
             write_shell_pane,
+            set_pane_flow_paused,
             list_serial_ports,
             list_available_local_shells,
             zmodem_send_file,

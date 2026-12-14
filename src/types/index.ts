@@ -404,6 +404,8 @@ export interface AppSettings {
   lineHeight: number;
   cursorStyle: "bar" | "block" | "underline";
   telemetryIntervalMs: number;
+  /** Scrollback buffer per terminal pane, in lines. Older backends may omit it. */
+  terminalScrollback?: number;
   defaultDownloadDir: string;
   sftpShowHidden: boolean;
   autoFollowCwd: boolean;

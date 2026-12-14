@@ -301,11 +301,14 @@ export function extractCwdFromOutput(text: string): string | null {
   const osc7Re = /\x1b\]7;file:\/\/[^/\x07\x1b]*(\/[^\x07\x1b]*)(?:\x07|\x1b\\)/g;
   let lastOscPath: string | null = null;
   let m: RegExpExecArray | null;
-  while ((m = osc7Re.exec(text)) !== null) {
-    try {
-      lastOscPath = decodeURIComponent(m[1]);
-    } catch {
-      lastOscPath = m[1];
+  // Cheap pre-check: this runs on every output chunk while "follow cwd" is on.
+  if (text.includes("\x1b]7;")) {
+    while ((m = osc7Re.exec(text)) !== null) {
+      try {
+        lastOscPath = decodeURIComponent(m[1]);
+      } catch {
+        lastOscPath = m[1];
+      }
     }
   }
   if (lastOscPath) {
@@ -313,8 +316,11 @@ export function extractCwdFromOutput(text: string): string | null {
   }
 
   // 2. Fallback: parse trailing prompt line like user@host:/var/log$ or user@host:~/app#
-  if (!text.includes("$") && !text.includes("#")) return null;
-  const plain = text.replace(ANSI_ESCAPE_RE, "");
+  // Only the last prompt line matters, so strip escapes from the tail of the chunk
+  // instead of the whole (up to 16 KB) chunk.
+  const tail = text.length > 2048 ? text.slice(-2048) : text;
+  if (!tail.includes("$") && !tail.includes("#")) return null;
+  const plain = tail.replace(ANSI_ESCAPE_RE, "");
   const tailLines = plain.slice(-512).split(/\r?\n/);
   for (let i = tailLines.length - 1; i >= 0; i--) {
     const line = tailLines[i];

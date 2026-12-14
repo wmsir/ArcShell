@@ -3,6 +3,7 @@ import { Plus, Star, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { Snippet } from "../types";
 
 export const QuickCommandBar: React.FC = () => {
@@ -14,7 +15,17 @@ export const QuickCommandBar: React.FC = () => {
     setSnippetVarPrompt,
     openSnippetModal,
     tabs,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      snippets: s.snippets,
+      sendCommandToScope: s.sendCommandToScope,
+      setSnippetVarPrompt: s.setSnippetVarPrompt,
+      openSnippetModal: s.openSnippetModal,
+      tabs: s.tabs,
+    }))
+  );
 
   const [category, setCategory] = useState<string>("★ 收藏");
   const [scope, setScope] = useState<"pane" | "all">("pane");

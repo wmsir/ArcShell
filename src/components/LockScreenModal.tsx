@@ -2,9 +2,20 @@ import React, { useEffect, useRef, useState } from "react";
 import { Lock, ShieldCheck } from "lucide-react";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 export const LockScreenModal: React.FC = () => {
-  const { appLocked, setAppLocked, settings } = useAppStore();
+  const {
+    appLocked,
+    setAppLocked,
+    settings,
+  } = useAppStore(
+    useShallow((s) => ({
+      appLocked: s.appLocked,
+      setAppLocked: s.setAppLocked,
+      settings: s.settings,
+    }))
+  );
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);

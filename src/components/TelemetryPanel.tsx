@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { formatKb, formatSpeed, formatUptime } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { CrontabJob, DockerContainerInfo, SystemdServiceInfo } from "../types";
 
 function describeCronSchedule(sched: string): string {
@@ -125,7 +126,20 @@ export const TelemetryPanel: React.FC = () => {
     latestTelemetry,
     pushTelemetry,
     sendCommandToScope,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+      settings: s.settings,
+      telemetryExpanded: s.telemetryExpanded,
+      toggleTelemetry: s.toggleTelemetry,
+      telemetryHistory: s.telemetryHistory,
+      latestTelemetry: s.latestTelemetry,
+      pushTelemetry: s.pushTelemetry,
+      sendCommandToScope: s.sendCommandToScope,
+    }))
+  );
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeSession = activeTab ? sessions[activeTab.primarySessionId] : undefined;

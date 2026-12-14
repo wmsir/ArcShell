@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 export const OnboardingModal: React.FC = () => {
   const {
@@ -16,7 +17,19 @@ export const OnboardingModal: React.FC = () => {
     openHostModal,
     openSettingsTab,
     openDemoSession,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      initialized: s.initialized,
+      hosts: s.hosts,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      importSshConfig: s.importSshConfig,
+      importXshellSessions: s.importXshellSessions,
+      openHostModal: s.openHostModal,
+      openSettingsTab: s.openSettingsTab,
+      openDemoSession: s.openDemoSession,
+    }))
+  );
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
 

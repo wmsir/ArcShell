@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod diagnostics;
 pub mod encoding;
 pub mod fleet_telemetry;
+pub mod flow;
 pub mod keygen;
 pub mod license;
 pub mod mcp;

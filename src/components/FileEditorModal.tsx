@@ -4,9 +4,20 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { computeLineDiff } from "../lib/diff";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 export const FileEditorModal: React.FC = () => {
-  const { editorState, setEditorState, bumpSftpRefresh } = useAppStore();
+  const {
+    editorState,
+    setEditorState,
+    bumpSftpRefresh,
+  } = useAppStore(
+    useShallow((s) => ({
+      editorState: s.editorState,
+      setEditorState: s.setEditorState,
+      bumpSftpRefresh: s.bumpSftpRefresh,
+    }))
+  );
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);

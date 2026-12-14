@@ -340,8 +340,12 @@ impl SerialManager {
             tokio::spawn(async move {
                 let mut pending: Vec<u8> = Vec::with_capacity(TERMINAL_COALESCE_BYTES);
                 let mut flush_deadline: Option<tokio::time::Instant> = None;
+                let mut flow = crate::flow::PaneFlow::register(&pane_key);
 
                 loop {
+                    // While the UI is paused, stop draining the reader thread; its blocking
+                    // send then stalls, which stops reading the serial port (backpressure).
+                    let paused = flow.is_paused();
                     tokio::select! {
                         biased;
                         _ = async {
@@ -356,7 +360,8 @@ impl SerialManager {
                             }
                             flush_deadline = None;
                         }
-                        chunk_opt = rx.recv() => {
+                        _ = flow.wait_resumed(), if paused => {}
+                        chunk_opt = rx.recv(), if !paused => {
                             match chunk_opt {
                                 Some(chunk) => {
                                     pending.extend_from_slice(&chunk);

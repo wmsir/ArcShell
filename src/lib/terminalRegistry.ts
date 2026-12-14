@@ -34,12 +34,67 @@ export interface TermRecord {
   zmodemChunks: Uint8Array[];
   zmodemBytes: number;
   zmodemLastTriggerAt: number;
+  /** Bytes handed to xterm.write that xterm has not parsed yet (output flow control). */
+  flowPendingBytes: number;
+  /** True after the backend was asked to stop delivering output for this pane. */
+  flowPaused: boolean;
+  flowPauseSentAt: number;
 }
 
 export const termRegistry = new Map<string, TermRecord>();
 
 const MAX_AUDIT_CHARS = 4 * 1024 * 1024; // 4 MB cap per pane session log
 const MAX_ZMODEM_CAPTURE_BYTES = 64 * 1024 * 1024; // 64 MB safety cap
+
+// Output flow control. xterm.js parses more slowly than a fast link delivers (`cat` of a
+// large log) and drops data once its backlog passes ~50 MB. Pausing the pane at a 2 MB
+// backlog keeps memory bounded and Ctrl+C responsive, because the remote program blocks
+// on its own output instead of filling the UI queue. The backend frees a paused reader
+// after 1.5 s on its own, so the pause is renewed every second while the backlog stays high.
+const FLOW_HIGH_WATERMARK = 2 * 1024 * 1024;
+const FLOW_LOW_WATERMARK = 512 * 1024;
+const FLOW_RENEW_MS = 1000;
+
+export type PaneFlowController = (paneId: string, paused: boolean) => void;
+let paneFlowController: PaneFlowController | null = null;
+
+/** Installs the function that forwards pause/resume requests to the backend. */
+export function setPaneFlowController(fn: PaneFlowController | null): void {
+  paneFlowController = fn;
+}
+
+function writeWithFlowControl(
+  rec: TermRecord,
+  paneId: string,
+  data: string | Uint8Array,
+  cost: number
+): void {
+  rec.flowPendingBytes += cost;
+  if (rec.flowPendingBytes > FLOW_HIGH_WATERMARK) {
+    const now = Date.now();
+    if (!rec.flowPaused || now - rec.flowPauseSentAt >= FLOW_RENEW_MS) {
+      rec.flowPaused = true;
+      rec.flowPauseSentAt = now;
+      paneFlowController?.(paneId, true);
+    }
+  }
+  rec.term.write(data, () => {
+    rec.flowPendingBytes = Math.max(0, rec.flowPendingBytes - cost);
+    // A disposed or re-created pane must not resume the reader that replaced it.
+    if (termRegistry.get(paneId) !== rec) return;
+    if (rec.flowPaused && rec.flowPendingBytes <= FLOW_LOW_WATERMARK) {
+      rec.flowPaused = false;
+      paneFlowController?.(paneId, false);
+    }
+  });
+}
+
+/** Scrollback lines for a pane: the user setting, clamped so memory stays bounded. */
+export function resolveScrollbackLines(value: number | undefined | null): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 10000;
+  return Math.min(100000, Math.max(1000, Math.round(n)));
+}
 
 export function normalizeTerminalEncoding(enc?: string | null): TerminalEncodingId {
   const norm = (enc || "").trim().toLowerCase();
@@ -87,13 +142,18 @@ export function encodeBytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-function indexOfBytes(haystack: Uint8Array, needle: Uint8Array): number {
+export function indexOfBytes(haystack: Uint8Array, needle: Uint8Array): number {
   if (needle.length === 0 || haystack.length < needle.length) return -1;
-  outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) continue outer;
-    }
-    return i;
+  const last = haystack.length - needle.length;
+  const first = needle[0];
+  // Jump between candidate positions with the native indexOf instead of testing every
+  // offset; this runs on every terminal chunk for the ZMODEM / trzsz signatures.
+  let i = haystack.indexOf(first);
+  while (i !== -1 && i <= last) {
+    let j = 1;
+    while (j < needle.length && haystack[i + j] === needle[j]) j++;
+    if (j === needle.length) return i;
+    i = haystack.indexOf(first, i + 1);
   }
   return -1;
 }
@@ -211,14 +271,14 @@ export function writeToPaneTerminal(
       if (highlight?.enabled && highlight.rules.length > 0) {
         const res = applyAnsiHighlightsStateful(completeText, highlight.rules, rec.altScreen);
         rec.altScreen = res.altScreen;
-        rec.term.write(res.output);
+        writeWithFlowControl(rec, paneId, res.output, u8.length);
       } else {
         rec.altScreen = scanAltScreenState(completeText, rec.altScreen);
-        rec.term.write(completeText);
+        writeWithFlowControl(rec, paneId, completeText, u8.length);
       }
     }
   } else {
-    rec.term.write(u8);
+    writeWithFlowControl(rec, paneId, u8, u8.length);
   }
 
   if (rec.recording) {
@@ -302,6 +362,10 @@ export function clearPaneAuditLog(paneId: string): void {
 export function disposePaneTerminal(paneId: string): void {
   const rec = termRegistry.get(paneId);
   if (rec) {
+    if (rec.flowPaused) {
+      rec.flowPaused = false;
+      paneFlowController?.(paneId, false);
+    }
     try {
       rec.term.dispose();
     } catch {

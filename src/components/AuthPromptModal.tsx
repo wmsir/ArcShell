@@ -2,9 +2,20 @@ import React, { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, KeyRound, ShieldAlert, X } from "lucide-react";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 export const AuthPromptModal: React.FC = () => {
-  const { authPrompt, authPromptQueue, shiftAuthPrompt } = useAppStore();
+  const {
+    authPrompt,
+    authPromptQueue,
+    shiftAuthPrompt,
+  } = useAppStore(
+    useShallow((s) => ({
+      authPrompt: s.authPrompt,
+      authPromptQueue: s.authPromptQueue,
+      shiftAuthPrompt: s.shiftAuthPrompt,
+    }))
+  );
   const [values, setValues] = useState<string[]>([]);
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const [submitting, setSubmitting] = useState(false);

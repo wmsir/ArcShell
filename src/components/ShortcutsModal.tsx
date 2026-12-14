@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { Keyboard, X } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 const isMac =
   typeof navigator !== "undefined" &&
@@ -54,7 +55,15 @@ const GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
 ];
 
 export const ShortcutsModal: React.FC = () => {
-  const { shortcutsOpen, setShortcutsOpen } = useAppStore();
+  const {
+    shortcutsOpen,
+    setShortcutsOpen,
+  } = useAppStore(
+    useShallow((s) => ({
+      shortcutsOpen: s.shortcutsOpen,
+      setShortcutsOpen: s.setShortcutsOpen,
+    }))
+  );
 
   useEffect(() => {
     if (!shortcutsOpen) return;

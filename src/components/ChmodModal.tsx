@@ -3,9 +3,20 @@ import { ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 export const ChmodModal: React.FC = () => {
-  const { chmodState, setChmodState, bumpSftpRefresh } = useAppStore();
+  const {
+    chmodState,
+    setChmodState,
+    bumpSftpRefresh,
+  } = useAppStore(
+    useShallow((s) => ({
+      chmodState: s.chmodState,
+      setChmodState: s.setChmodState,
+      bumpSftpRefresh: s.bumpSftpRefresh,
+    }))
+  );
   const [octal, setOctal] = useState("644");
   const [recursive, setRecursive] = useState(false);
 

@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import type { LegalDocTab } from "../lib/legalDocs";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { FeedbackTicketItem, FwptAccountView } from "../types";
 import { LegalDocModal } from "./LegalDocModal";
 
@@ -34,7 +35,19 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export const AccountFeedbackModal: React.FC = () => {
-  const { feedbackModalOpen, setFeedbackModalOpen, setFeedbackUnreadCount, hosts } = useAppStore();
+  const {
+    feedbackModalOpen,
+    setFeedbackModalOpen,
+    setFeedbackUnreadCount,
+    hosts,
+  } = useAppStore(
+    useShallow((s) => ({
+      feedbackModalOpen: s.feedbackModalOpen,
+      setFeedbackModalOpen: s.setFeedbackModalOpen,
+      setFeedbackUnreadCount: s.setFeedbackUnreadCount,
+      hosts: s.hosts,
+    }))
+  );
   const [account, setAccount] = useState<FwptAccountView>({
     loggedIn: false,
     sub: "",

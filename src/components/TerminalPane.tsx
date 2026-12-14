@@ -38,6 +38,7 @@ import {
   isPaneRecording,
   normalizeTerminalEncoding,
   resetPaneParserState,
+  resolveScrollbackLines,
   setPaneEncoding,
   setPaneRecording,
   termRegistry,
@@ -45,6 +46,7 @@ import {
 } from "../lib/terminalRegistry";
 import { TERMINAL_THEMES } from "../lib/themes";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { SessionKind } from "../types";
 
 interface TerminalPaneProps {
@@ -88,7 +90,24 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     openAiWithDraft,
     openSnippetModal,
     sessions,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      lockedPanes: s.lockedPanes,
+      togglePaneLock: s.togglePaneLock,
+      setPendingMultilinePaste: s.setPendingMultilinePaste,
+      setActivePane: s.setActivePane,
+      splitActivePane: s.splitActivePane,
+      toggleMaximizePane: s.toggleMaximizePane,
+      closePane: s.closePane,
+      reconnectPane: s.reconnectPane,
+      openSftpTab: s.openSftpTab,
+      openAiWithDraft: s.openAiWithDraft,
+      openSnippetModal: s.openSnippetModal,
+      sessions: s.sessions,
+    }))
+  );
 
   const isLocked = Boolean(lockedPanes[paneId]);
 
@@ -253,7 +272,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         lineHeight: curSettings.lineHeight,
         cursorStyle: curSettings.cursorStyle,
         cursorBlink: true,
-        scrollback: 10000,
+        scrollback: resolveScrollbackLines(curSettings.terminalScrollback),
         allowProposedApi: true,
         theme: palette,
       });
@@ -307,6 +326,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         zmodemChunks: [],
         zmodemBytes: 0,
         zmodemLastTriggerAt: 0,
+        flowPendingBytes: 0,
+        flowPaused: false,
+        flowPauseSentAt: 0,
       };
       termRegistry.set(paneId, rec);
       setPaneEncodingState(initialEnc);
@@ -541,6 +563,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     rec.term.options.fontSize = settings.fontSize;
     rec.term.options.lineHeight = settings.lineHeight;
     rec.term.options.cursorStyle = settings.cursorStyle;
+    rec.term.options.scrollback = resolveScrollbackLines(settings.terminalScrollback);
     try {
       rec.fit.fit();
       void bridge.resizeShellPane(kind, paneId, rec.term.cols, rec.term.rows);
@@ -555,6 +578,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     settings.fontSize,
     settings.lineHeight,
     settings.cursorStyle,
+    settings.terminalScrollback,
   ]);
 
   // Focus xterm when clicked/activated

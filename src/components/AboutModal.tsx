@@ -29,6 +29,7 @@ import {
 } from "../lib/updater";
 import type { LegalDocTab } from "../lib/legalDocs";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { AppMeta, LicenseStatus, UpdateChannel } from "../types";
 import { LegalDocModal } from "./LegalDocModal";
 
@@ -38,7 +39,21 @@ const COMMERCIAL_LICENSE_URL =
   "https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md";
 
 export const AboutModal: React.FC = () => {
-  const { aboutOpen, setAboutOpen, setFeedbackModalOpen, settings, updateSettings } = useAppStore();
+  const {
+    aboutOpen,
+    setAboutOpen,
+    setFeedbackModalOpen,
+    settings,
+    updateSettings,
+  } = useAppStore(
+    useShallow((s) => ({
+      aboutOpen: s.aboutOpen,
+      setAboutOpen: s.setAboutOpen,
+      setFeedbackModalOpen: s.setFeedbackModalOpen,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+    }))
+  );
   const [meta, setMeta] = useState<AppMeta | null>(null);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [licenseDraft, setLicenseDraft] = useState("");
