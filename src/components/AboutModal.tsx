@@ -71,7 +71,7 @@ export const AboutModal: React.FC = () => {
   const isOhos = isOhosRuntime();
   const isDesktop = isTauriRuntime();
   const currentVersion =
-    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0");
+    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.1");
   const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
   const autoCheck = settings.checkUpdates !== false;
 

@@ -82,9 +82,17 @@ function writeWithFlowControl(
     rec.flowPendingBytes = Math.max(0, rec.flowPendingBytes - cost);
     // A disposed or re-created pane must not resume the reader that replaced it.
     if (termRegistry.get(paneId) !== rec) return;
-    if (rec.flowPaused && rec.flowPendingBytes <= FLOW_LOW_WATERMARK) {
-      rec.flowPaused = false;
-      paneFlowController?.(paneId, false);
+    if (rec.flowPaused) {
+      if (rec.flowPendingBytes <= FLOW_LOW_WATERMARK) {
+        rec.flowPaused = false;
+        paneFlowController?.(paneId, false);
+      } else {
+        const now = Date.now();
+        if (now - rec.flowPauseSentAt >= FLOW_RENEW_MS) {
+          rec.flowPauseSentAt = now;
+          paneFlowController?.(paneId, true);
+        }
+      }
     }
   });
 }
@@ -307,6 +315,12 @@ export function resetPaneParserState(paneId: string): void {
   rec.zmodemChunks = [];
   rec.zmodemBytes = 0;
   rec.highlightDecoder = makeDecoder(rec.encoding);
+  rec.flowPendingBytes = 0;
+  rec.flowPauseSentAt = 0;
+  if (rec.flowPaused) {
+    rec.flowPaused = false;
+    paneFlowController?.(paneId, false);
+  }
 }
 
 export function setPaneRecording(paneId: string, enabled: boolean): void {

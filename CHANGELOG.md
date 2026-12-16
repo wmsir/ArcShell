@@ -7,18 +7,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
-### Performance
-- **终端输出流控（背压）**：xterm.js 未解析的积压超过 2 MB 时暂停该面板的读取，降到 512 KB 以下再恢复；SSH、Telnet、串口、本地终端与鸿蒙端统一生效。`cat` 大文件时内存有上限、不再触发 xterm 约 50 MB 后丢数据，Ctrl+C 响应更快。后端单次暂停最长 1.5 秒，界面无响应时也不会卡住同一连接上的其他面板、SFTP 与保活。
-- **界面重渲染**：34 个组件改为按字段订阅状态库（`useShallow`），SFTP 进度、监控采样、隧道统计等高频更新不再触发全部终端面板、侧栏与弹窗重渲染。
-- **SFTP 传输进度合并**：运行中的进度每 200 ms 合并写入一次状态库，完成 / 失败 / 暂停等状态变化立即生效。
-- **SFTP 大目录**：文件列表选中判断由逐行 `Array.includes` 改为 `Set` 查找，上万文件目录全选不再卡顿。
-- **终端数据热路径**：ZMODEM / trzsz 特征检测改用原生 `indexOf` 跳跃匹配；目录跟随只解析输出块末尾 2 KB。
+---
 
-### Added
-- 设置 → 终端新增 **回滚缓冲行数**（1,000 – 100,000 行，默认 10,000），修改后对已打开的面板即时生效。
+## [0.9.1] - 2026-12-16
+
+### Performance
+- **终端输出流控（背压）与续期加固**：xterm.js 未解析积压超过 2 MB 时暂停该面板后端读取，降到 512 KB 以下自动恢复；SSH、Telnet、串口、本地终端与鸿蒙端统一生效。`cat` 大文件时内存有上限、不再触发 xterm 约 50 MB 后丢数据，Ctrl+C 响应更快；后端 `PaneFlow::wait_resumed` 支持按续期重置 1.5 秒安全上限并在面板重连时自动释放暂停态，避免界面无响应卡住共享 SSH 连接上的其他面板、SFTP 与保活。
+- **界面零无效重渲染**：34 个组件全面切换为 `useShallow` 按字段订阅状态库，SFTP 进度、监控采样、隧道统计等高频更新不再触发全部终端面板、侧栏与弹窗重渲染。
+- **SFTP 传输进度合并与大目录提速**：运行中进度每 200 ms 合并写入一次状态库（完成 / 失败 / 暂停即时刷新）；文件列表选中查找由逐行 `Array.includes` 改为 `Set` O(1) 查找，万级文件目录全选不再卡顿。
+- **终端数据热路径优化**：ZMODEM / trzsz 特征检测改用原生 `indexOf` 跳跃匹配；目录跟随仅解析输出块末尾 2 KB。
+
+### Added & Upgraded
+- **终端回滚缓冲设置**：设置 → 终端新增 **回滚缓冲行数**（1,000 – 100,000 行，默认 10,000），前端即时生效且后端持久化同步钳制边界；优化设置页四项终端参数响应式网格排版。
+- **核心依赖与构建工具链全面升级（合并全部 14 个待合入 PR）**：
+  - Rust 安全与核心依赖升级至 `aes-gcm 0.11.1`（零废弃 API、精简重复 RustCrypto 依赖树）、`sha2 0.11.3`、`base64 0.23.1`、`dirs 7.0.0`（桌面端与鸿蒙 N-API 同步对齐）及 `tauri-plugin-dialog 2.9.0`。
+  - 前端升级至 `@tauri-apps/api 2.13.0`、`@tauri-apps/plugin-dialog 2.9.0`、`@tauri-apps/plugin-fs 2.8.0`、`lucide-react 1.87.0`、`@vitejs/plugin-react 6.3.1` 与 **Vite 8.4 + Rolldown + Oxc** 极速构建（`tests/core.test.mjs` 同步切换至原生 `rolldown`）。
+  - GitHub Actions 升级至 `actions/checkout@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8`。
 
 ### Fixed
 - SFTP 传输期间关闭传输抽屉后不再被每次进度事件重新弹开（仅在任务开始或恢复时自动打开）。
+- 清理 `App.tsx` 中未使用的 `pushTransferEvent` 订阅字段，完善 `resetPaneParserState` 重连流控状态复位。
 
 ---
 

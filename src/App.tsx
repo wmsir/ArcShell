@@ -118,7 +118,6 @@ export const App: React.FC = () => {
     toggleZenMode,
     zenMode,
     cycleUiTheme,
-    pushTransferEvent,
     markPaneClosed,
     enqueueHostKeyPrompt,
     enqueueAuthPrompt,
@@ -181,7 +180,6 @@ export const App: React.FC = () => {
       toggleZenMode: s.toggleZenMode,
       zenMode: s.zenMode,
       cycleUiTheme: s.cycleUiTheme,
-      pushTransferEvent: s.pushTransferEvent,
       markPaneClosed: s.markPaneClosed,
       enqueueHostKeyPrompt: s.enqueueHostKeyPrompt,
       enqueueAuthPrompt: s.enqueueAuthPrompt,
@@ -692,7 +690,6 @@ export const App: React.FC = () => {
     };
   }, [
     markPaneClosed,
-    pushTransferEvent,
     enqueueHostKeyPrompt,
     enqueueAuthPrompt,
     enqueueMcpApprovalPrompt,

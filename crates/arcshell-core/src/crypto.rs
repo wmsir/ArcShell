@@ -1,11 +1,11 @@
 use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
 use anyhow::{anyhow, Context, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use rand::RngCore;
+use rand::{rngs::OsRng, RngCore};
 use ring::hmac;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -61,9 +61,9 @@ pub fn encrypt_with_passphrase(plaintext: &str, passphrase: &str) -> Result<Stri
         Aes256Gcm::new_from_slice(&key).map_err(|e| anyhow!("cipher init failed: {e}"))?;
     key.zeroize();
 
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, plaintext.as_bytes())
+        .encrypt(&nonce, plaintext.as_bytes())
         .map_err(|e| anyhow!("bundle encrypt failed: {e}"))?;
 
     let mut payload = Vec::with_capacity(16 + 12 + ciphertext.len());
@@ -107,9 +107,12 @@ pub fn decrypt_with_passphrase(stored: &str, passphrase: &str) -> Result<String>
         Aes256Gcm::new_from_slice(&key).map_err(|e| anyhow!("cipher init failed: {e}"))?;
     key.zeroize();
 
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce_arr: [u8; 12] = nonce_bytes
+        .try_into()
+        .map_err(|_| anyhow!("invalid encrypted bundle nonce length"))?;
+    let nonce = Nonce::from(nonce_arr);
     let plaintext = cipher
-        .decrypt(nonce, ciphertext)
+        .decrypt(&nonce, ciphertext)
         .map_err(|_| anyhow!("decryption failed: wrong passphrase or corrupted backup bundle"))?;
     match String::from_utf8(plaintext) {
         Ok(s) => Ok(s),
@@ -645,9 +648,9 @@ impl VaultCrypto {
             .map_err(|e| anyhow!("cipher init failed: {e}"))?;
         let mut nonce_bytes = [0u8; 12];
         OsRng.fill_bytes(&mut nonce_bytes);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let ciphertext = cipher
-            .encrypt(nonce, plaintext.as_bytes())
+            .encrypt(&nonce, plaintext.as_bytes())
             .map_err(|e| anyhow!("encrypt failed: {e}"))?;
 
         let mut payload = Vec::with_capacity(12 + ciphertext.len());
@@ -674,9 +677,12 @@ impl VaultCrypto {
         let (nonce_bytes, ciphertext) = payload.split_at(12);
         let cipher = Aes256Gcm::new_from_slice(&self.key)
             .map_err(|e| anyhow!("cipher init failed: {e}"))?;
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce_arr: [u8; 12] = nonce_bytes
+            .try_into()
+            .map_err(|_| anyhow!("invalid encrypted payload nonce length"))?;
+        let nonce = Nonce::from(nonce_arr);
         let plaintext = cipher
-            .decrypt(nonce, ciphertext)
+            .decrypt(&nonce, ciphertext)
             .map_err(|_| anyhow!("decryption failed: vault key mismatch or tampered data"))?;
         match String::from_utf8(plaintext) {
             Ok(s) => Ok(s),
@@ -728,8 +734,9 @@ mod tests {
         let nonce_bytes = [3u8; 12];
         let key_v1 = derive_passphrase_key_v1("LegacyPass!", &salt);
         let cipher = Aes256Gcm::new_from_slice(&key_v1).unwrap();
+        let nonce = Nonce::from(nonce_bytes);
         let ct = cipher
-            .encrypt(Nonce::from_slice(&nonce_bytes), payload.as_bytes())
+            .encrypt(&nonce, payload.as_bytes())
             .unwrap();
         let mut raw = Vec::new();
         raw.extend_from_slice(&salt);

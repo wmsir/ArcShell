@@ -3,24 +3,25 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import esbuild from "esbuild";
+import { rolldown } from "rolldown";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
 async function loadTsModule(relPath) {
   const entry = path.join(ROOT, relPath);
-  const built = esbuild.buildSync({
-    entryPoints: [entry],
-    bundle: true,
-    format: "esm",
+  const bundle = await rolldown({
+    input: entry,
     platform: "neutral",
-    target: "es2020",
-    write: false,
   });
-  const code = built.outputFiles[0].text;
-  const dataUrl = `data:text/javascript;base64,${Buffer.from(code, "utf-8").toString("base64")}`;
-  return import(dataUrl);
+  try {
+    const { output } = await bundle.generate({ format: "esm" });
+    const code = output[0].code;
+    const dataUrl = `data:text/javascript;base64,${Buffer.from(code, "utf-8").toString("base64")}`;
+    return import(dataUrl);
+  } finally {
+    await bundle.close();
+  }
 }
 
 const updater = await loadTsModule("src/lib/updater.ts");
@@ -442,4 +443,28 @@ test("highlightEngine: cwd is found at the end of a long output chunk", () => {
   assert.equal(hl.extractCwdFromOutput(`${noisy}tail -f app.log`), null);
   const osc7 = "\u001b]7;file://web-01/srv/app%20data\u0007";
   assert.equal(hl.extractCwdFromOutput(`${noisy}${osc7}deploy@web-01:~$ `), "/srv/app data");
+});
+
+test("terminal flow control: resetPaneParserState clears pause on reconnect and active drain renews pause", () => {
+  const calls = [];
+  termReg.setPaneFlowController((paneId, paused) => calls.push([paneId, paused]));
+  const { rec, callbacks } = fakeTermRecord();
+  termReg.termRegistry.set("flow-pane-3", rec);
+  try {
+    const chunk = new Uint8Array(1024 * 1024);
+    for (let i = 0; i < 3; i++) termReg.writeToPaneTerminal("flow-pane-3", chunk); // 3 MB -> paused
+    assert.deepEqual(calls, [["flow-pane-3", true]]);
+    // Simulate > 1s elapsed while draining a chunk above the low watermark -> renews pause
+    rec.flowPauseSentAt = Date.now() - 1200;
+    callbacks.shift()(); // 2 MB left (> 512 KB) -> should renew pause
+    assert.deepEqual(calls, [["flow-pane-3", true], ["flow-pane-3", true]]);
+    // Reconnect resets parser and releases flow pause immediately
+    termReg.resetPaneParserState("flow-pane-3");
+    assert.equal(rec.flowPaused, false);
+    assert.equal(rec.flowPendingBytes, 0);
+    assert.deepEqual(calls, [["flow-pane-3", true], ["flow-pane-3", true], ["flow-pane-3", false]]);
+  } finally {
+    termReg.termRegistry.delete("flow-pane-3");
+    termReg.setPaneFlowController(null);
+  }
 });

@@ -797,6 +797,11 @@ impl StorageManager {
         if settings.mcp.auth_token.trim().is_empty() {
             settings.mcp.auth_token = generate_mcp_token();
         }
+        settings.terminal_scrollback = if settings.terminal_scrollback == 0 {
+            10_000
+        } else {
+            settings.terminal_scrollback.clamp(1_000, 100_000)
+        };
         let mut guard = self.settings.write().await;
         // Preserve Argon2id PIN hash & Vault-encrypted AI / Cloud Sync secrets; mutations use dedicated setters.
         settings.app_lock_pin_hash = guard.app_lock_pin_hash.clone();

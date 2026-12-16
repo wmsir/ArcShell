@@ -5,9 +5,9 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const pkgJson = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, "package.json"), "utf-8")
+  fs.readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf-8")
 ) as { version?: string };
-const APP_VERSION = pkgJson.version || "0.4.3";
+const APP_VERSION = pkgJson.version || "0.9.1";
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
@@ -34,7 +34,7 @@ export default defineConfig({
   },
   build: {
     target: ["es2022", "chrome105", "safari15"],
-    minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
+    minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     chunkSizeWarningLimit: 500,
     rollupOptions: {

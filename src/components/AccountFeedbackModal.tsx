@@ -198,7 +198,7 @@ export const AccountFeedbackModal: React.FC = () => {
         diagnosticsSummary: includeDiag
           ? {
               app: "ArcShell",
-              version: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0",
+              version: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.1",
               hostCount: hosts.length,
               userAgent: navigator.userAgent.slice(0, 120),
             }

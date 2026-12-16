@@ -73,15 +73,25 @@ impl PaneFlow {
         *self.rx.borrow()
     }
 
-    /// Waits until the UI resumes the pane. After [`MAX_PAUSE`] without a resume the
-    /// pane is resumed here, so a silent UI can never stall the transport for good.
+    /// Waits until the UI resumes the pane. After [`MAX_PAUSE`] without a resume or
+    /// renewal (`set_paused(id, true)`), the pane is resumed here so a silent UI can
+    /// never stall the transport for good.
     pub async fn wait_resumed(&mut self) {
-        let resumed = matches!(
-            tokio::time::timeout(MAX_PAUSE, self.rx.wait_for(|paused| !*paused)).await,
-            Ok(Ok(_))
-        );
-        if !resumed {
-            self.tx.send_replace(false);
+        loop {
+            if !*self.rx.borrow_and_update() {
+                return;
+            }
+            match tokio::time::timeout(MAX_PAUSE, self.rx.changed()).await {
+                Ok(Ok(())) => {
+                    // Either resumed (false -> loop exits) or renewed (true -> resets MAX_PAUSE).
+                    continue;
+                }
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    self.tx.send_replace(false);
+                    return;
+                }
+            }
         }
     }
 }
@@ -154,5 +164,23 @@ mod tests {
         assert!(new.is_paused());
         drop(new);
         assert!(!set_paused("flow-test-pane-c", true));
+    }
+
+    #[tokio::test]
+    async fn renewal_extends_pause_past_single_max_pause() {
+        let mut flow = PaneFlow::register("flow-test-pane-d");
+        assert!(set_paused("flow-test-pane-d", true));
+        let started = std::time::Instant::now();
+        let driver = tokio::spawn(async {
+            // Renew at 900ms (before 1500ms MAX_PAUSE), then resume at 1750ms (past 1500ms).
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            assert!(set_paused("flow-test-pane-d", true));
+            tokio::time::sleep(Duration::from_millis(850)).await;
+            assert!(set_paused("flow-test-pane-d", false));
+        });
+        flow.wait_resumed().await;
+        driver.await.unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(1700));
+        assert!(!flow.is_paused());
     }
 }
