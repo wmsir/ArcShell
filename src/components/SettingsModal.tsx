@@ -45,7 +45,9 @@ import {
   type McpClientPresetId,
 } from "../lib/mcpPresets";
 import { TERMINAL_THEMES, UI_THEMES } from "../lib/themes";
+import { resolveScrollbackLines } from "../lib/terminalRegistry";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type {
   HighlightRule,
   LocalShellOption,
@@ -113,7 +115,36 @@ export const SettingsModal: React.FC = () => {
     refreshSettingsFromBackend,
     refreshHostsFromBackend,
     saveCloudSyncSecrets,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      settingsOpen: s.settingsOpen,
+      setSettingsOpen: s.setSettingsOpen,
+      settingsInitialTab: s.settingsInitialTab,
+      setKeyManagerOpen: s.setKeyManagerOpen,
+      hosts: s.hosts,
+      sessions: s.sessions,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      knownHosts: s.knownHosts,
+      loadKnownHosts: s.loadKnownHosts,
+      removeKnownHost: s.removeKnownHost,
+      exportSshConfig: s.exportSshConfig,
+      exportXshellXsh: s.exportXshellXsh,
+      exportConfigBundle: s.exportConfigBundle,
+      importConfigBundle: s.importConfigBundle,
+      mcpStatus: s.mcpStatus,
+      mcpAuditLogs: s.mcpAuditLogs,
+      refreshMcpState: s.refreshMcpState,
+      clearMcpAuditLogs: s.clearMcpAuditLogs,
+      regenerateMcpToken: s.regenerateMcpToken,
+      removeMcpApprovedPattern: s.removeMcpApprovedPattern,
+      setAppLocked: s.setAppLocked,
+      setReplayModalOpen: s.setReplayModalOpen,
+      refreshSettingsFromBackend: s.refreshSettingsFromBackend,
+      refreshHostsFromBackend: s.refreshHostsFromBackend,
+      saveCloudSyncSecrets: s.saveCloudSyncSecrets,
+    }))
+  );
 
   const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
@@ -620,6 +651,25 @@ export const SettingsModal: React.FC = () => {
                     }}
                     className="w-full h-8 px-2.5 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] font-mono-code text-[var(--text-primary)] outline-none"
                   />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                    回滚缓冲 (行)
+                  </label>
+                  <select
+                    value={String(resolveScrollbackLines(settings.terminalScrollback))}
+                    onChange={(e) =>
+                      void updateSettings({ terminalScrollback: Number(e.target.value) })
+                    }
+                    title="每个终端面板保留的历史行数；行数越多，占用内存越多"
+                    className="w-full h-8 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                  >
+                    {[1000, 5000, 10000, 20000, 50000, 100000].map((n) => (
+                      <option key={n} value={String(n)}>
+                        {n.toLocaleString("zh-CN")}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 

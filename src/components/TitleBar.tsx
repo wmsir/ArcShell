@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { LocalShellOption } from "../types";
 
 interface TitleBarProps {
@@ -66,7 +67,34 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     cycleUiTheme,
     settings,
     hosts,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      setActiveTab: s.setActiveTab,
+      closeTab: s.closeTab,
+      duplicateTab: s.duplicateTab,
+      renameTab: s.renameTab,
+      closeOtherTabs: s.closeOtherTabs,
+      closeTabsToRight: s.closeTabsToRight,
+      closeAllTabs: s.closeAllTabs,
+      reconnectPane: s.reconnectPane,
+      toggleBroadcastMode: s.toggleBroadcastMode,
+      openDemoSession: s.openDemoSession,
+      openLocalSession: s.openLocalSession,
+      openSftpTab: s.openSftpTab,
+      openSftpWindow: s.openSftpWindow,
+      exportSshConfig: s.exportSshConfig,
+      openHostModal: s.openHostModal,
+      setCommandPaletteOpen: s.setCommandPaletteOpen,
+      setSettingsOpen: s.setSettingsOpen,
+      setShortcutsOpen: s.setShortcutsOpen,
+      setAboutOpen: s.setAboutOpen,
+      cycleUiTheme: s.cycleUiTheme,
+      settings: s.settings,
+      hosts: s.hosts,
+    }))
+  );
 
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
   const [shellMenuOpen, setShellMenuOpen] = useState(false);

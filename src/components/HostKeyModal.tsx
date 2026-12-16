@@ -3,9 +3,20 @@ import { AlertTriangle, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 export const HostKeyModal: React.FC = () => {
-  const { hostKeyPrompt, hostKeyQueue, shiftHostKeyPrompt } = useAppStore();
+  const {
+    hostKeyPrompt,
+    hostKeyQueue,
+    shiftHostKeyPrompt,
+  } = useAppStore(
+    useShallow((s) => ({
+      hostKeyPrompt: s.hostKeyPrompt,
+      hostKeyQueue: s.hostKeyQueue,
+      shiftHostKeyPrompt: s.shiftHostKeyPrompt,
+    }))
+  );
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {

@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { BatchExecSummary, BatchHostResult } from "../types";
 
 const PRESET_INSPECTIONS = [
@@ -31,8 +32,23 @@ const DANGEROUS_RE =
   /\b(rm\s+-[^\n]*r[^\n]*f|mkfs|shutdown|reboot|poweroff|halt|dd\s+if=|wipefs|chmod\s+-R\s+777\s+\/|iptables\s+-F)\b/i;
 
 export const BatchExecModal: React.FC = () => {
-  const { batchModalOpen, batchPreselectedHostIds, setBatchModalOpen, hosts, snippets, sessions } =
-    useAppStore();
+  const {
+    batchModalOpen,
+    batchPreselectedHostIds,
+    setBatchModalOpen,
+    hosts,
+    snippets,
+    sessions,
+  } = useAppStore(
+    useShallow((s) => ({
+      batchModalOpen: s.batchModalOpen,
+      batchPreselectedHostIds: s.batchPreselectedHostIds,
+      setBatchModalOpen: s.setBatchModalOpen,
+      hosts: s.hosts,
+      snippets: s.snippets,
+      sessions: s.sessions,
+    }))
+  );
 
   const sshHosts = useMemo(
     () => hosts.filter((h) => (h.protocol || "ssh") === "ssh"),

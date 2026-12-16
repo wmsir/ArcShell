@@ -837,6 +837,11 @@ async fn dispatch_command(
                 .map_err(|e| e.to_string())?;
             Ok(Value::Null)
         }
+        "set_pane_flow_paused" => {
+            let pid = args["paneId"].as_str().unwrap_or("");
+            let paused = args["paused"].as_bool().unwrap_or(false);
+            Ok(json!(crate::flow::set_paused(pid, paused)))
+        }
         "list_serial_ports" => {
             let ports = crate::serial::list_serial_ports().map_err(|e| e.to_string())?;
             Ok(json!(ports))

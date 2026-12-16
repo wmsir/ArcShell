@@ -835,6 +835,20 @@ export const bridge = {
     });
   },
 
+  /**
+   * Terminal output flow control. The UI pauses a pane while xterm.js still has a large
+   * unparsed backlog and resumes it once the backlog drains; the backend stops reading
+   * that pane's transport meanwhile. No-op in the browser demo.
+   */
+  async setPaneFlowPaused(paneId: string, paused: boolean): Promise<void> {
+    if (!isTauriRuntime() && !isOhosRuntime()) return;
+    try {
+      await callBackend<boolean>("set_pane_flow_paused", { paneId, paused });
+    } catch {
+      // A backend without flow control keeps streaming; nothing else to do.
+    }
+  },
+
   async listSerialPorts(): Promise<SerialPortInfo[]> {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<SerialPortInfo[]>("list_serial_ports");

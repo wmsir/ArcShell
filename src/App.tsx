@@ -31,10 +31,12 @@ import {
 import {
   cancelPaneZmodemCapture,
   encodeBytesToBase64,
+  setPaneFlowController,
   writeToPaneTerminal,
 } from "./lib/terminalRegistry";
 import { collectLeafPanes, useAppStore, type SidebarView } from "./store/useAppStore";
-import type { TabItem } from "./types";
+import { useShallow } from "zustand/react/shallow";
+import type { TabItem, TransferProgressEvent } from "./types";
 
 const HostModal = lazy(() =>
   import("./components/HostModal").then((m) => ({ default: m.HostModal }))
@@ -157,7 +159,71 @@ export const App: React.FC = () => {
     authPrompt,
     appLocked,
     mcpApprovalPrompt,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      bootstrap: s.bootstrap,
+      syncActiveBackendSessions: s.syncActiveBackendSessions,
+      refreshHostsFromBackend: s.refreshHostsFromBackend,
+      refreshSettingsFromBackend: s.refreshSettingsFromBackend,
+      sidebarView: s.sidebarView,
+      setSidebarView: s.setSidebarView,
+      sidebarWidth: s.sidebarWidth,
+      setSidebarWidth: s.setSidebarWidth,
+      setCommandPaletteOpen: s.setCommandPaletteOpen,
+      setSettingsOpen: s.setSettingsOpen,
+      setShortcutsOpen: s.setShortcutsOpen,
+      setAboutOpen: s.setAboutOpen,
+      setFeedbackModalOpen: s.setFeedbackModalOpen,
+      setFeedbackUnreadCount: s.setFeedbackUnreadCount,
+      setReplayModalOpen: s.setReplayModalOpen,
+      toggleAi: s.toggleAi,
+      setBatchModalOpen: s.setBatchModalOpen,
+      toggleZenMode: s.toggleZenMode,
+      zenMode: s.zenMode,
+      cycleUiTheme: s.cycleUiTheme,
+      pushTransferEvent: s.pushTransferEvent,
+      markPaneClosed: s.markPaneClosed,
+      enqueueHostKeyPrompt: s.enqueueHostKeyPrompt,
+      enqueueAuthPrompt: s.enqueueAuthPrompt,
+      enqueueMcpApprovalPrompt: s.enqueueMcpApprovalPrompt,
+      setAppLocked: s.setAppLocked,
+      upsertTunnelUpdate: s.upsertTunnelUpdate,
+      pushMcpAudit: s.pushMcpAudit,
+      updateSettings: s.updateSettings,
+      openHostModal: s.openHostModal,
+      closeHostModal: s.closeHostModal,
+      openSftpTab: s.openSftpTab,
+      setActiveTab: s.setActiveTab,
+      togglePaneLock: s.togglePaneLock,
+      setKeyManagerOpen: s.setKeyManagerOpen,
+      setEditorState: s.setEditorState,
+      setChmodState: s.setChmodState,
+      setPendingMultilinePaste: s.setPendingMultilinePaste,
+      closeSnippetModal: s.closeSnippetModal,
+      initialized: s.initialized,
+      tabs: s.tabs,
+      sessions: s.sessions,
+      activeTabId: s.activeTabId,
+      settings: s.settings,
+      hostModalOpen: s.hostModalOpen,
+      snippetModalOpen: s.snippetModalOpen,
+      commandPaletteOpen: s.commandPaletteOpen,
+      settingsOpen: s.settingsOpen,
+      shortcutsOpen: s.shortcutsOpen,
+      aboutOpen: s.aboutOpen,
+      feedbackModalOpen: s.feedbackModalOpen,
+      replayModalOpen: s.replayModalOpen,
+      batchModalOpen: s.batchModalOpen,
+      keyManagerOpen: s.keyManagerOpen,
+      pendingMultilinePaste: s.pendingMultilinePaste,
+      editorState: s.editorState,
+      chmodState: s.chmodState,
+      hostKeyPrompt: s.hostKeyPrompt,
+      authPrompt: s.authPrompt,
+      appLocked: s.appLocked,
+      mcpApprovalPrompt: s.mcpApprovalPrompt,
+    }))
+  );
 
   const ohosInfo = useMemo(() => getOhosPlatformInfo(), []);
   const isStandaloneSftp = useMemo(() => {
@@ -449,6 +515,11 @@ export const App: React.FC = () => {
       });
     };
 
+    // Forward terminal backpressure (xterm backlog high / drained) to the backend readers.
+    setPaneFlowController((paneId, paused) => {
+      void bridge.setPaneFlowPaused(paneId, paused);
+    });
+
     register(
       bridge.subscribeTerminalData(({ paneId, data }) => {
         const state = useAppStore.getState();
@@ -547,9 +618,29 @@ export const App: React.FC = () => {
         markPaneClosed(paneId);
       })
     );
+    // The backend reports each running transfer about every 80 ms. Coalesce those ticks into
+    // one store update every 200 ms (latest event per task wins); status changes such as
+    // completed / failed / paused flush at once so the UI reacts immediately.
+    const pendingTransfers = new Map<string, TransferProgressEvent>();
+    let transferFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushTransfers = () => {
+      if (transferFlushTimer !== null) {
+        clearTimeout(transferFlushTimer);
+        transferFlushTimer = null;
+      }
+      if (pendingTransfers.size === 0) return;
+      const batch = Array.from(pendingTransfers.values());
+      pendingTransfers.clear();
+      useAppStore.getState().pushTransferEvents(batch);
+    };
     register(
       bridge.subscribeTransferProgress((evt) => {
-        pushTransferEvent(evt);
+        pendingTransfers.set(evt.taskId, evt);
+        if (evt.status !== "running") {
+          flushTransfers();
+        } else if (transferFlushTimer === null) {
+          transferFlushTimer = setTimeout(flushTransfers, 200);
+        }
       })
     );
     register(
@@ -595,6 +686,8 @@ export const App: React.FC = () => {
 
     return () => {
       cancelled = true;
+      setPaneFlowController(null);
+      if (transferFlushTimer !== null) clearTimeout(transferFlushTimer);
       unsubs.forEach((fn) => fn());
     };
   }, [

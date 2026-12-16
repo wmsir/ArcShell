@@ -3,6 +3,7 @@ import { Cloud, Cpu, Highlighter, Keyboard, Lock, Maximize2, Minimize2, ShieldCh
 import { getOhosPlatformInfo, isOhosRuntime } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 interface StatusBarProps {
   standalone?: boolean;
@@ -31,7 +32,23 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     openSettingsTab,
     zenMode,
     toggleZenMode,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+      latestTelemetry: s.latestTelemetry,
+      transfers: s.transfers,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      lockedPanes: s.lockedPanes,
+      togglePaneLock: s.togglePaneLock,
+      mcpStatus: s.mcpStatus,
+      openSettingsTab: s.openSettingsTab,
+      zenMode: s.zenMode,
+      toggleZenMode: s.toggleZenMode,
+    }))
+  );
   const { t } = useI18n();
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const focusedPane =

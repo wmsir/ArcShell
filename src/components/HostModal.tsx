@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Cable, FolderOpen, KeyRound, Lock, Plus, RefreshCw, Shield, Sparkles, Trash2, X } from "lucide-react";
 import { bridge } from "../lib/bridge";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type {
   AuthType,
   HostProtocol,
@@ -76,7 +77,16 @@ export const HostModal: React.FC = () => {
     saveHost,
     hosts,
     setKeyManagerOpen,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      hostModalOpen: s.hostModalOpen,
+      editingHost: s.editingHost,
+      closeHostModal: s.closeHostModal,
+      saveHost: s.saveHost,
+      hosts: s.hosts,
+      setKeyManagerOpen: s.setKeyManagerOpen,
+    }))
+  );
 
   const [name, setName] = useState("");
   const [group, setGroup] = useState("Production");

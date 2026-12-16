@@ -5,6 +5,7 @@ import { bridge, isNativeRuntime, isOhosRuntime } from "../lib/bridge";
 import type { LegalDocTab } from "../lib/legalDocs";
 import { CURRENT_PRIVACY_CONSENT_VERSION } from "../lib/updater";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { LegalDocModal } from "./LegalDocModal";
 
 const LS_CONSENT_KEY = "arcshell_privacy_consent_version";
@@ -18,7 +19,17 @@ export function isPrivacyConsentStored(): boolean {
 }
 
 export const PrivacyConsentModal: React.FC = () => {
-  const { initialized, settings, updateSettings } = useAppStore();
+  const {
+    initialized,
+    settings,
+    updateSettings,
+  } = useAppStore(
+    useShallow((s) => ({
+      initialized: s.initialized,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+    }))
+  );
   const isOhos = isOhosRuntime();
   const [allowUpdateCheck, setAllowUpdateCheck] = useState(!isOhos);
   const [submitting, setSubmitting] = useState(false);

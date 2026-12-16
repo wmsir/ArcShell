@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { getPaneRecentText } from "../lib/terminalRegistry";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { AiChatMessage, AiSuggestedCommand, McpRiskLevel } from "../types";
 
 interface ProviderPreset {
@@ -139,7 +140,24 @@ export const AiAssistantPanel: React.FC = () => {
     sendCommandToActive,
     pushComposeDraft,
     openSnippetModal,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      aiOpen: s.aiOpen,
+      setAiOpen: s.setAiOpen,
+      aiDraft: s.aiDraft,
+      clearAiDraft: s.clearAiDraft,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      saveAiApiKey: s.saveAiApiKey,
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+      latestTelemetry: s.latestTelemetry,
+      sendCommandToActive: s.sendCommandToActive,
+      pushComposeDraft: s.pushComposeDraft,
+      openSnippetModal: s.openSnippetModal,
+    }))
+  );
 
   const [mode, setMode] = useState<"generate" | "explain" | "chat">("generate");
   const [prompt, setPrompt] = useState("");

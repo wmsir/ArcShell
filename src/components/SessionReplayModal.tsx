@@ -16,6 +16,7 @@ import { bridge } from "../lib/bridge";
 import { formatBytes, formatDateShort } from "../lib/format";
 import { TERMINAL_THEMES } from "../lib/themes";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { SessionRecordingInfo } from "../types";
 
 interface CastFrame {
@@ -52,7 +53,17 @@ function formatSec(sec: number): string {
 }
 
 export const SessionReplayModal: React.FC = () => {
-  const { replayModalOpen, setReplayModalOpen, settings } = useAppStore();
+  const {
+    replayModalOpen,
+    setReplayModalOpen,
+    settings,
+  } = useAppStore(
+    useShallow((s) => ({
+      replayModalOpen: s.replayModalOpen,
+      setReplayModalOpen: s.setReplayModalOpen,
+      settings: s.settings,
+    }))
+  );
   const [recordings, setRecordings] = useState<SessionRecordingInfo[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [selected, setSelected] = useState<SessionRecordingInfo | null>(null);

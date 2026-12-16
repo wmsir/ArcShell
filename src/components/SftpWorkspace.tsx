@@ -50,6 +50,7 @@ import {
   parentPosix,
 } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { LocalFsEntry, SftpEntry, TabItem } from "../types";
 
 interface SftpWorkspaceProps {
@@ -166,7 +167,37 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
     sftpTargetPathBySession,
     setEditorState,
     setChmodState,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      sessions: s.sessions,
+      hosts: s.hosts,
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      connectSavedHost: s.connectSavedHost,
+      openDemoSession: s.openDemoSession,
+      switchSftpTabSession: s.switchSftpTabSession,
+      openSftpWindow: s.openSftpWindow,
+      syncActiveBackendSessions: s.syncActiveBackendSessions,
+      openTerminalForSession: s.openTerminalForSession,
+      localDirPath: s.localDirPath,
+      localEntries: s.localEntries,
+      localRoots: s.localRoots,
+      loadLocalDir: s.loadLocalDir,
+      loadLocalRoots: s.loadLocalRoots,
+      transfers: s.transfers,
+      cancelTransfer: s.cancelTransfer,
+      pauseTransfer: s.pauseTransfer,
+      resumeTransfer: s.resumeTransfer,
+      clearCompletedTransfers: s.clearCompletedTransfers,
+      sftpLogs: s.sftpLogs,
+      pushSftpLog: s.pushSftpLog,
+      clearSftpLogs: s.clearSftpLogs,
+      sftpRefreshTick: s.sftpRefreshTick,
+      sftpTargetPathBySession: s.sftpTargetPathBySession,
+      setEditorState: s.setEditorState,
+      setChmodState: s.setChmodState,
+    }))
+  );
 
   const remoteSessions = useMemo(
     () =>
@@ -534,6 +565,11 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
     });
   }, [remoteEntries, settings.sftpShowHidden, remoteFilter, remoteSort]);
 
+  // O(1) selection lookups: rows used to call Array.includes per entry, which is
+  // O(rows x selected) on every render and stalls the UI in directories with many files.
+  const localSelectedSet = useMemo(() => new Set(localSelectedPaths), [localSelectedPaths]);
+  const remoteSelectedSet = useMemo(() => new Set(remoteSelectedPaths), [remoteSelectedPaths]);
+
   // Directory comparison maps
   const { localDiffMap, remoteDiffMap, uploadDiffCandidates, downloadDiffCandidates } = useMemo(() => {
     const lMap = new Map<string, DiffKind>();
@@ -640,7 +676,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
   };
 
   const handleDownloadSelected = () => {
-    const items = visibleRemote.filter((e) => remoteSelectedPaths.includes(e.path));
+    const items = visibleRemote.filter((e) => remoteSelectedSet.has(e.path));
     if (items.length === 0) {
       toast.info("请在右侧远程文件列表勾选或选择要下载的文件");
       return;
@@ -1021,7 +1057,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
       if (sel) setLocalPrompt({ mode: "rename", targetPath: sel.path, value: sel.name });
     } else if (e.key === "Delete" && localSelectedPaths.length > 0) {
       e.preventDefault();
-      setLocalDeleteTargets(visibleLocal.filter((x) => localSelectedPaths.includes(x.path)));
+      setLocalDeleteTargets(visibleLocal.filter((x) => localSelectedSet.has(x.path)));
     } else if (e.key === "Enter" && localSelectedPaths.length === 1) {
       const sel = visibleLocal.find((x) => x.path === localSelectedPaths[0]);
       if (sel?.isDir) void navigateLocal(sel.path);
@@ -1051,7 +1087,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
       if (sel) setRemotePrompt({ mode: "rename", parentOrOld: sel.path, value: sel.name });
     } else if (e.key === "Delete" && remoteSelectedPaths.length > 0) {
       e.preventDefault();
-      setRemoteDeleteTargets(visibleRemote.filter((x) => remoteSelectedPaths.includes(x.path)));
+      setRemoteDeleteTargets(visibleRemote.filter((x) => remoteSelectedSet.has(x.path)));
     } else if (e.key === "Enter" && remoteSelectedPaths.length === 1) {
       const sel = visibleRemote.find((x) => x.path === remoteSelectedPaths[0]);
       if (sel?.isDir) void fetchRemote(sel.path);
@@ -1114,14 +1150,14 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
   const localSelectedSize = useMemo(
     () =>
       visibleLocal
-        .filter((e) => localSelectedPaths.includes(e.path) && !e.isDir)
+        .filter((e) => localSelectedSet.has(e.path) && !e.isDir)
         .reduce((acc, e) => acc + e.size, 0),
     [visibleLocal, localSelectedPaths]
   );
   const remoteSelectedSize = useMemo(
     () =>
       visibleRemote
-        .filter((e) => remoteSelectedPaths.includes(e.path) && !e.isDir)
+        .filter((e) => remoteSelectedSet.has(e.path) && !e.isDir)
         .reduce((acc, e) => acc + e.size, 0),
     [visibleRemote, remoteSelectedPaths]
   );
@@ -1481,7 +1517,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                   disabled={localSelectedPaths.length === 0}
                   onClick={() =>
                     setLocalDeleteTargets(
-                      visibleLocal.filter((x) => localSelectedPaths.includes(x.path))
+                      visibleLocal.filter((x) => localSelectedSet.has(x.path))
                     )
                   }
                   className="p-1 rounded hover:bg-[var(--sig-crimson)]/15 disabled:opacity-35 text-[var(--sig-crimson)] cursor-pointer"
@@ -1621,7 +1657,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                       type="checkbox"
                       checked={
                         visibleLocal.length > 0 &&
-                        visibleLocal.every((e) => localSelectedPaths.includes(e.path))
+                        visibleLocal.every((e) => localSelectedSet.has(e.path))
                       }
                       onChange={(e) =>
                         setLocalSelectedPaths(
@@ -1661,7 +1697,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]/60">
                 {visibleLocal.map((entry, idx) => {
-                  const selected = localSelectedPaths.includes(entry.path);
+                  const selected = localSelectedSet.has(entry.path);
                   const diff = localDiffMap.get(entry.path);
                   const ext = entry.isDir ? "文件夹" : entry.name.split(".").pop() || "文件";
                   return (
@@ -1669,7 +1705,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                       key={entry.path}
                       draggable
                       onDragStart={(e) => {
-                        const batch = localSelectedPaths.includes(entry.path)
+                        const batch = localSelectedSet.has(entry.path)
                           ? localSelectedPaths
                           : [entry.path];
                         e.dataTransfer.setData(
@@ -1688,7 +1724,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        if (!localSelectedPaths.includes(entry.path)) {
+                        if (!localSelectedSet.has(entry.path)) {
                           setLocalSelectedPaths([entry.path]);
                         }
                         setLocalCtxMenu({ x: e.clientX, y: e.clientY, entry });
@@ -1954,7 +1990,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                       disabled={remoteSelectedPaths.length === 0}
                       onClick={() =>
                         setRemoteDeleteTargets(
-                          visibleRemote.filter((x) => remoteSelectedPaths.includes(x.path))
+                          visibleRemote.filter((x) => remoteSelectedSet.has(x.path))
                         )
                       }
                       className="p-1 rounded hover:bg-[var(--sig-crimson)]/15 disabled:opacity-35 text-[var(--sig-crimson)] cursor-pointer"
@@ -2098,7 +2134,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                           type="checkbox"
                           checked={
                             visibleRemote.length > 0 &&
-                            visibleRemote.every((e) => remoteSelectedPaths.includes(e.path))
+                            visibleRemote.every((e) => remoteSelectedSet.has(e.path))
                           }
                           onChange={(e) =>
                             setRemoteSelectedPaths(
@@ -2139,7 +2175,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                   </thead>
                   <tbody className="divide-y divide-[var(--border-hairline)]/60">
                     {visibleRemote.map((entry, idx) => {
-                      const selected = remoteSelectedPaths.includes(entry.path);
+                      const selected = remoteSelectedSet.has(entry.path);
                       const diff = remoteDiffMap.get(entry.path);
                       return (
                         <tr
@@ -2147,8 +2183,8 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                           data-sftp-remote-drop-dir={entry.isDir ? entry.path : parentPosix(entry.path)}
                           draggable
                           onDragStart={(e) => {
-                            const items = remoteSelectedPaths.includes(entry.path)
-                              ? visibleRemote.filter((x) => remoteSelectedPaths.includes(x.path))
+                            const items = remoteSelectedSet.has(entry.path)
+                              ? visibleRemote.filter((x) => remoteSelectedSet.has(x.path))
                               : [entry];
                             e.dataTransfer.setData(
                               "application/x-arcshell-remote-batch",
@@ -2193,7 +2229,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
-                            if (!remoteSelectedPaths.includes(entry.path)) {
+                            if (!remoteSelectedSet.has(entry.path)) {
                               setRemoteSelectedPaths([entry.path]);
                             }
                             setRemoteCtxMenu({ x: e.clientX, y: e.clientY, entry });
@@ -2579,7 +2615,7 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => {
-                const batch = localSelectedPaths.includes(localCtxMenu.entry!.path)
+                const batch = localSelectedSet.has(localCtxMenu.entry!.path)
                   ? localSelectedPaths
                   : [localCtxMenu.entry!.path];
                 void uploadPathsTo(batch, remotePath);
@@ -2659,8 +2695,8 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                 onClick={() =>
                   setLocalDeleteTargets(
                     visibleLocal.filter((x) =>
-                      localSelectedPaths.includes(localCtxMenu.entry!.path)
-                        ? localSelectedPaths.includes(x.path)
+                      localSelectedSet.has(localCtxMenu.entry!.path)
+                        ? localSelectedSet.has(x.path)
                         : x.path === localCtxMenu.entry!.path
                     )
                   )
@@ -2689,8 +2725,8 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const batch = remoteSelectedPaths.includes(remoteCtxMenu.entry!.path)
-                    ? visibleRemote.filter((x) => remoteSelectedPaths.includes(x.path))
+                  const batch = remoteSelectedSet.has(remoteCtxMenu.entry!.path)
+                    ? visibleRemote.filter((x) => remoteSelectedSet.has(x.path))
                     : [remoteCtxMenu.entry!];
                   void downloadEntriesTo(batch, localDirPath || settings.defaultDownloadDir || ".");
                 }}
@@ -2843,8 +2879,8 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                 onClick={() =>
                   setRemoteDeleteTargets(
                     visibleRemote.filter((x) =>
-                      remoteSelectedPaths.includes(remoteCtxMenu.entry!.path)
-                        ? remoteSelectedPaths.includes(x.path)
+                      remoteSelectedSet.has(remoteCtxMenu.entry!.path)
+                        ? remoteSelectedSet.has(x.path)
                         : x.path === remoteCtxMenu.entry!.path
                     )
                   )

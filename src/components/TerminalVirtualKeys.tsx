@@ -4,14 +4,30 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { termRegistry } from "../lib/terminalRegistry";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 interface TerminalVirtualKeysProps {
   onClose?: () => void;
 }
 
 export const TerminalVirtualKeys: React.FC<TerminalVirtualKeysProps> = ({ onClose }) => {
-  const { tabs, activeTabId, sessions, settings, lockedPanes, setPendingMultilinePaste } =
-    useAppStore();
+  const {
+    tabs,
+    activeTabId,
+    sessions,
+    settings,
+    lockedPanes,
+    setPendingMultilinePaste,
+  } = useAppStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+      settings: s.settings,
+      lockedPanes: s.lockedPanes,
+      setPendingMultilinePaste: s.setPendingMultilinePaste,
+    }))
+  );
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const [altArmed, setAltArmed] = useState(false);
 

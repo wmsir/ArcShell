@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { formatBytes } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { TunnelKind } from "../types";
 
 export const TunnelsPanel: React.FC = () => {
@@ -24,7 +25,17 @@ export const TunnelsPanel: React.FC = () => {
     refreshTunnels,
     createTunnel,
     stopTunnel,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+      tunnels: s.tunnels,
+      refreshTunnels: s.refreshTunnels,
+      createTunnel: s.createTunnel,
+      stopTunnel: s.stopTunnel,
+    }))
+  );
 
   const remoteSessions = useMemo(
     () =>

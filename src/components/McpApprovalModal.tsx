@@ -17,6 +17,7 @@ import { formatApprovalHeadline, getMcpToolMeta } from "../generated/mcpCatalog"
 import { bridge } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { McpApprovalScope, McpRiskLevel } from "../types";
 
 const RISK_META: Record<
@@ -46,8 +47,19 @@ const RISK_META: Record<
 };
 
 export const McpApprovalModal: React.FC = () => {
-  const { mcpApprovalPrompt, mcpApprovalQueue, shiftMcpApprovalPrompt, refreshSettingsFromBackend } =
-    useAppStore();
+  const {
+    mcpApprovalPrompt,
+    mcpApprovalQueue,
+    shiftMcpApprovalPrompt,
+    refreshSettingsFromBackend,
+  } = useAppStore(
+    useShallow((s) => ({
+      mcpApprovalPrompt: s.mcpApprovalPrompt,
+      mcpApprovalQueue: s.mcpApprovalQueue,
+      shiftMcpApprovalPrompt: s.shiftMcpApprovalPrompt,
+      refreshSettingsFromBackend: s.refreshSettingsFromBackend,
+    }))
+  );
   const { locale } = useI18n();
   const [remainingSec, setRemainingSec] = useState(120);
   const [submitting, setSubmitting] = useState(false);

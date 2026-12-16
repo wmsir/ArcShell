@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
 import { applyTemplateVariables, extractTemplateVariables } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import type { Snippet } from "../types";
 
 export const SnippetsPanel: React.FC = () => {
@@ -35,7 +36,25 @@ export const SnippetsPanel: React.FC = () => {
     closeSnippetModal,
     snippetVarPrompt,
     setSnippetVarPrompt,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      snippets: s.snippets,
+      snippetsOpen: s.snippetsOpen,
+      toggleSnippets: s.toggleSnippets,
+      sendCommandToActive: s.sendCommandToActive,
+      sendCommandToScope: s.sendCommandToScope,
+      saveSnippet: s.saveSnippet,
+      removeSnippet: s.removeSnippet,
+      exportSnippetsJson: s.exportSnippetsJson,
+      importSnippetsJson: s.importSnippetsJson,
+      snippetModalOpen: s.snippetModalOpen,
+      editingSnippet: s.editingSnippet,
+      openSnippetModal: s.openSnippetModal,
+      closeSnippetModal: s.closeSnippetModal,
+      snippetVarPrompt: s.snippetVarPrompt,
+      setSnippetVarPrompt: s.setSnippetVarPrompt,
+    }))
+  );
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("ALL");

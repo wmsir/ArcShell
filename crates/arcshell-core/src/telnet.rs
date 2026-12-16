@@ -389,8 +389,11 @@ impl TelnetManager {
             let mut flush_deadline: Option<tokio::time::Instant> = None;
             let mut close_reason: Option<String> = None;
             let mut network_ended = false;
+            let mut flow = crate::flow::PaneFlow::register(&pane_key);
 
             loop {
+                // While the UI is paused, stop reading the socket (backpressure).
+                let paused = flow.is_paused();
                 tokio::select! {
                     biased;
                     _ = async {
@@ -414,7 +417,8 @@ impl TelnetManager {
                         }
                         flush_deadline = None;
                     }
-                    read_res = reader.read(&mut read_buf) => {
+                    _ = flow.wait_resumed(), if paused => {}
+                    read_res = reader.read(&mut read_buf), if !paused => {
                         match read_res {
                             Ok(0) => {
                                 network_ended = true;

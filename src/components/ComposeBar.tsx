@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 type ComposeScope = "pane" | "tab" | "all";
 
@@ -44,7 +45,21 @@ export const ComposeBar: React.FC = () => {
     openSnippetModal,
     composeDraft,
     clearComposeDraft,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      settings: s.settings,
+      updateSettings: s.updateSettings,
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      snippets: s.snippets,
+      commandHistory: s.commandHistory,
+      clearCommandHistory: s.clearCommandHistory,
+      sendCommandToScope: s.sendCommandToScope,
+      openSnippetModal: s.openSnippetModal,
+      composeDraft: s.composeDraft,
+      clearComposeDraft: s.clearComposeDraft,
+    }))
+  );
 
   const [text, setText] = useState("");
   const [scope, setScope] = useState<ComposeScope>("pane");

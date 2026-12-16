@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../lib/i18n";
 import { useAppStore, type SidebarView } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 
 interface ActivityRailProps {
   compactLayout?: boolean;
@@ -49,7 +50,32 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
     feedbackModalOpen,
     setFeedbackModalOpen,
     feedbackUnreadCount,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      sidebarView: s.sidebarView,
+      setSidebarView: s.setSidebarView,
+      snippetsOpen: s.snippetsOpen,
+      toggleSnippets: s.toggleSnippets,
+      aiOpen: s.aiOpen,
+      toggleAi: s.toggleAi,
+      batchModalOpen: s.batchModalOpen,
+      setBatchModalOpen: s.setBatchModalOpen,
+      telemetryExpanded: s.telemetryExpanded,
+      toggleTelemetry: s.toggleTelemetry,
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      toggleBroadcastMode: s.toggleBroadcastMode,
+      splitActivePane: s.splitActivePane,
+      openSftpTab: s.openSftpTab,
+      keyManagerOpen: s.keyManagerOpen,
+      setKeyManagerOpen: s.setKeyManagerOpen,
+      replayModalOpen: s.replayModalOpen,
+      setReplayModalOpen: s.setReplayModalOpen,
+      feedbackModalOpen: s.feedbackModalOpen,
+      setFeedbackModalOpen: s.setFeedbackModalOpen,
+      feedbackUnreadCount: s.feedbackUnreadCount,
+    }))
+  );
 
   const { t } = useI18n();
   const activeTab = tabs.find((t) => t.id === activeTabId);

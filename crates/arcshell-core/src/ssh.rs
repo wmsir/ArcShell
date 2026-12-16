@@ -720,8 +720,12 @@ impl SshManager {
             let mut close_reason: Option<String> = None;
             let mut pending: Vec<u8> = Vec::with_capacity(TERMINAL_COALESCE_BYTES);
             let mut flush_deadline: Option<tokio::time::Instant> = None;
+            let mut flow = crate::flow::PaneFlow::register(&pane_key);
 
             loop {
+                // While the UI is paused, stop pulling from the channel (backpressure);
+                // the flush timer keeps delivering what is already buffered.
+                let paused = flow.is_paused();
                 tokio::select! {
                     biased;
                     _ = async {
@@ -736,7 +740,8 @@ impl SshManager {
                         }
                         flush_deadline = None;
                     }
-                    msg_opt = read_half.wait() => {
+                    _ = flow.wait_resumed(), if paused => {}
+                    msg_opt = read_half.wait(), if !paused => {
                         match msg_opt {
                             Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
                                 pending.extend_from_slice(&data);

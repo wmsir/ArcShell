@@ -10,6 +10,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { collectLeafPanes, useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { isOhosRuntime } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
 import type { PaneNode, TabItem } from "../types";
@@ -108,7 +109,21 @@ export const TerminalStage: React.FC = () => {
     importSshConfig,
     toggleBroadcastMode,
     setSidebarView,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      hosts: s.hosts,
+      connectSavedHost: s.connectSavedHost,
+      openDemoSession: s.openDemoSession,
+      openLocalSession: s.openLocalSession,
+      openSftpTab: s.openSftpTab,
+      openHostModal: s.openHostModal,
+      importSshConfig: s.importSshConfig,
+      toggleBroadcastMode: s.toggleBroadcastMode,
+      setSidebarView: s.setSidebarView,
+    }))
+  );
 
   const { t } = useI18n();
   const activeTab = tabs.find((tab) => tab.id === activeTabId);

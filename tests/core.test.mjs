@@ -32,6 +32,7 @@ const legalDocs = await loadTsModule("src/lib/legalDocs.ts");
 const diffLib = await loadTsModule("src/lib/diff.ts");
 const themesLib = await loadTsModule("src/lib/themes.ts");
 const i18nLib = await loadTsModule("src/lib/i18nMessages.ts");
+const termReg = await loadTsModule("src/lib/terminalRegistry.ts");
 
 test("updater: semver parsing and comparison", () => {
   assert.equal(updater.normalizeVersion(" v0.4.3 "), "0.4.3");
@@ -326,4 +327,119 @@ test("i18n: zh-CN and en-US dictionaries have 100% key parity and fallback clean
   assert.equal(i18nLib.normalizeLocale("zh-CN"), "zh-CN");
   assert.equal(i18nLib.translate("settings.title", "en-US"), "ArcShell Settings");
   assert.equal(i18nLib.translate("settings.title", "zh-CN"), "ArcShell 全局设置");
+});
+
+function fakeTermRecord() {
+  const callbacks = [];
+  const rec = {
+    term: {
+      write(_data, cb) {
+        if (cb) callbacks.push(cb);
+      },
+    },
+    fit: null,
+    search: null,
+    hostEl: null,
+    opened: true,
+    openedSessionId: "s1",
+    reconnectNonce: 0,
+    encoding: "utf-8",
+    recording: false,
+    auditChunks: [],
+    auditBytes: 0,
+    decoder: new TextDecoder(),
+    highlightDecoder: new TextDecoder(),
+    altScreen: false,
+    pendingAnsiTail: "",
+    auditPendingTail: "",
+    zmodemReceiving: false,
+    zmodemChunks: [],
+    zmodemBytes: 0,
+    zmodemLastTriggerAt: 0,
+    flowPendingBytes: 0,
+    flowPaused: false,
+    flowPauseSentAt: 0,
+  };
+  return { rec, callbacks };
+}
+
+test("terminal flow control: pauses past 2 MB of unparsed output and resumes once it drains", () => {
+  const calls = [];
+  termReg.setPaneFlowController((paneId, paused) => calls.push([paneId, paused]));
+  const { rec, callbacks } = fakeTermRecord();
+  termReg.termRegistry.set("flow-pane", rec);
+  try {
+    const chunk = new Uint8Array(64 * 1024).fill(0x61);
+    for (let i = 0; i < 40; i++) termReg.writeToPaneTerminal("flow-pane", chunk); // 2.5 MB
+    assert.deepEqual(calls, [["flow-pane", true]], "one pause, no repeats within a second");
+    assert.equal(rec.flowPaused, true);
+
+    // xterm parses the backlog: the pane resumes exactly once at <= 512 KB left.
+    while (callbacks.length > 8) callbacks.shift()();
+    assert.deepEqual(calls, [["flow-pane", true], ["flow-pane", false]]);
+    while (callbacks.length) callbacks.shift()();
+    assert.equal(rec.flowPendingBytes, 0);
+    assert.equal(calls.length, 2);
+  } finally {
+    termReg.termRegistry.delete("flow-pane");
+    termReg.setPaneFlowController(null);
+  }
+});
+
+test("terminal flow control: a replaced pane's late callbacks do not resume the new reader", () => {
+  const calls = [];
+  termReg.setPaneFlowController((paneId, paused) => calls.push([paneId, paused]));
+  const old = fakeTermRecord();
+  termReg.termRegistry.set("flow-pane-2", old.rec);
+  try {
+    const chunk = new Uint8Array(1024 * 1024);
+    for (let i = 0; i < 3; i++) termReg.writeToPaneTerminal("flow-pane-2", chunk);
+    assert.deepEqual(calls, [["flow-pane-2", true]]);
+    termReg.termRegistry.set("flow-pane-2", fakeTermRecord().rec); // reconnect re-creates the pane
+    while (old.callbacks.length) old.callbacks.shift()();
+    assert.deepEqual(calls, [["flow-pane-2", true]]);
+  } finally {
+    termReg.termRegistry.delete("flow-pane-2");
+    termReg.setPaneFlowController(null);
+  }
+});
+
+test("terminalRegistry: byte search matches a naive scan at every offset", () => {
+  const naive = (hay, needle) => {
+    if (needle.length === 0 || hay.length < needle.length) return -1;
+    outer: for (let i = 0; i <= hay.length - needle.length; i++) {
+      for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer;
+      return i;
+    }
+    return -1;
+  };
+  let seed = 7;
+  const rnd = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  for (let t = 0; t < 2000; t++) {
+    const hay = Uint8Array.from({ length: rnd(40) }, () => rnd(3));
+    const needle = Uint8Array.from({ length: rnd(5) }, () => rnd(3));
+    assert.equal(termReg.indexOfBytes(hay, needle), naive(hay, needle));
+  }
+  const zrqinit = new Uint8Array([0x2a, 0x18, 0x42, 0x30, 0x30]);
+  const stream = new TextEncoder().encode("rz waiting...**\u0018B00000000000000\r\n");
+  assert.equal(termReg.indexOfBytes(stream, zrqinit), 14);
+});
+
+test("terminalRegistry: scrollback setting is clamped to 1,000..100,000 lines", () => {
+  assert.equal(termReg.resolveScrollbackLines(undefined), 10000);
+  assert.equal(termReg.resolveScrollbackLines(Number.NaN), 10000);
+  assert.equal(termReg.resolveScrollbackLines(200), 1000);
+  assert.equal(termReg.resolveScrollbackLines(20000), 20000);
+  assert.equal(termReg.resolveScrollbackLines(5_000_000), 100000);
+});
+
+test("highlightEngine: cwd is found at the end of a long output chunk", () => {
+  const noisy = "# comment line with $VAR\n".repeat(600); // ~15 KB of '#' and '$'
+  assert.equal(hl.extractCwdFromOutput(`${noisy}root@web-01:/var/log# `), "/var/log");
+  assert.equal(hl.extractCwdFromOutput(`${noisy}tail -f app.log`), null);
+  const osc7 = "\u001b]7;file://web-01/srv/app%20data\u0007";
+  assert.equal(hl.extractCwdFromOutput(`${noisy}${osc7}deploy@web-01:~$ `), "/srv/app data");
 });
