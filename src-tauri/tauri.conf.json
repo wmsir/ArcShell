@@ -82,7 +82,10 @@
           "Indonesian": "nsis/Indonesian.nsh"
         },
         "installerHooks": "windows/hooks.nsh",
-        "installMode": "both"
+        "installMode": "both",
+        "installerIcon": "icons/icon.ico",
+        "sidebarImage": "nsis/sidebar.bmp",
+        "headerImage": "nsis/header.bmp"
       }
     }
   }
