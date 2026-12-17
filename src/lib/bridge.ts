@@ -1536,12 +1536,92 @@ export const bridge = {
 
   async activateLicense(licenseKey: string): Promise<LicenseStatus> {
     if (isTauriRuntime() || isOhosRuntime()) {
-      return callBackend<LicenseStatus>("activate_license", { licenseKey });
+      const trimmed = licenseKey.trim();
+      let resolvedKey = trimmed;
+      if (/^(AS|FWPT)-[A-Z0-9-]{8,}$/i.test(trimmed) && !trimmed.toUpperCase().startsWith("ARCSHELL-LIC-V1.")) {
+        const cur = await this.getLicenseStatus().catch(() => null);
+        let deviceId = (cur?.machineFingerprint || "").trim();
+        if (!deviceId) {
+          try {
+            deviceId = localStorage.getItem("arcshell_device_id_v1") || "";
+            if (!deviceId) {
+              const rnd =
+                typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                  ? crypto.randomUUID().replace(/-/g, "")
+                  : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
+              deviceId = `AS-${rnd.slice(0, 16).toUpperCase()}`;
+              localStorage.setItem("arcshell_device_id_v1", deviceId);
+            }
+          } catch {
+            deviceId = `AS-${Date.now().toString(36).toUpperCase()}`;
+          }
+        }
+        const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+        const platform = /Windows/i.test(ua)
+          ? "windows"
+          : /Macintosh|Mac OS/i.test(ua)
+            ? "macos"
+            : /Linux/i.test(ua)
+              ? "linux"
+              : isOhosRuntime()
+                ? "harmony"
+                : "desktop";
+        const resp = await fetch("https://fwpt.cn/api/v1/inquiry/license/activate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            appKey: "arcshell",
+            licenseCode: trimmed,
+            deviceId,
+            deviceName: `ArcShell (${platform})-${deviceId.slice(-6)}`,
+            platform,
+            appVersion: "0.9.1",
+          }),
+        });
+        const json = (await resp.json().catch(() => ({}))) as {
+          code?: string;
+          message?: string;
+          data?: { signedToken?: string; licenseCode?: string };
+        };
+        if (!resp.ok || json.code !== "00000" || !json.data?.signedToken) {
+          throw new Error(json.message || `激活码验证失败 (HTTP ${resp.status})`);
+        }
+        resolvedKey = json.data.signedToken;
+        try {
+          localStorage.setItem(
+            "arcshell_online_license_v1",
+            JSON.stringify({ licenseCode: json.data.licenseCode || trimmed, deviceId }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+      return callBackend<LicenseStatus>("activate_license", { licenseKey: resolvedKey });
     }
-    throw new Error("离线商业授权激活仅在桌面端或鸿蒙客户端中可用");
+    throw new Error("商业授权激活仅在桌面端或鸿蒙客户端中可用");
   },
 
   async removeLicense(): Promise<LicenseStatus> {
+    try {
+      const rawSaved = localStorage.getItem("arcshell_online_license_v1");
+      if (rawSaved) {
+        const saved = JSON.parse(rawSaved) as { licenseCode?: string; deviceId?: string };
+        if (saved.licenseCode && saved.deviceId) {
+          await fetch("https://fwpt.cn/api/v1/inquiry/license/deactivate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              appKey: "arcshell",
+              licenseCode: saved.licenseCode,
+              deviceId: saved.deviceId,
+            }),
+          }).catch(() => {});
+        }
+        localStorage.removeItem("arcshell_online_license_v1");
+      }
+    } catch {
+      // ignore
+    }
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<LicenseStatus>("remove_license");
     }

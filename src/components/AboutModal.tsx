@@ -377,7 +377,7 @@ export const AboutModal: React.FC = () => {
                   rows={3}
                   value={licenseDraft}
                   onChange={(e) => setLicenseDraft(e.target.value)}
-                  placeholder="粘贴官方签发的离线商业授权码（ARCSHELL-LIC-V1.<payload>.<signature>）..."
+                  placeholder="粘贴激活码（AS-XXXX-XXXX-XXXX-XXXX）或离线证书（ARCSHELL-LIC-V1.<payload>.<signature>）..."
                   className="w-full p-2 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-strong)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none resize-y"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
