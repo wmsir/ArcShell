@@ -36,7 +36,7 @@ import {
   MCP_TOOL_CATALOG,
 } from "../generated/mcpCatalog";
 import { bridge, DEFAULT_WEB_MCP_SETTINGS, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
-import { useI18n } from "../lib/i18n";
+import { formatLocaleNumber, normalizeLocale, SUPPORTED_LOCALES, useI18n } from "../lib/i18n";
 import { formatDateShort } from "../lib/format";
 import { DEFAULT_HIGHLIGHT_RULES, validateHighlightPattern } from "../lib/highlightEngine";
 import {
@@ -521,16 +521,27 @@ export const SettingsModal: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center p-3 rounded-[7px] bg-[var(--bg-void)] border border-[var(--border-hairline)]">
                 <div>
                   <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                    界面语言 (Interface Language)
+                    {t("settings.language")}
                   </label>
                   <select
-                    value={settings.locale || "zh-CN"}
+                    value={
+                      !settings.locale || settings.locale === "auto"
+                        ? "auto"
+                        : normalizeLocale(settings.locale)
+                    }
                     onChange={(e) => void updateSettings({ locale: e.target.value })}
                     className="w-full h-8 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
                   >
-                    <option value="zh-CN">简体中文 (zh-CN)</option>
-                    <option value="en-US">English (en-US)</option>
+                    <option value="auto">{t("settings.languageAuto")}</option>
+                    {SUPPORTED_LOCALES.map((loc) => (
+                      <option key={loc.code} value={loc.code} data-i18n-skip="">
+                        {loc.nativeName}
+                      </option>
+                    ))}
                   </select>
+                  <p className="mt-1 text-[10.5px] text-[var(--text-muted)] leading-snug">
+                    {t("settings.languageHint")}
+                  </p>
                 </div>
                 <label className="flex items-start gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer pt-4 sm:pt-0">
                   <input
@@ -666,7 +677,7 @@ export const SettingsModal: React.FC = () => {
                   >
                     {[1000, 5000, 10000, 20000, 50000, 100000].map((n) => (
                       <option key={n} value={String(n)}>
-                        {n.toLocaleString("zh-CN")}
+                        {formatLocaleNumber(n, locale)}
                       </option>
                     ))}
                   </select>
@@ -2128,7 +2139,7 @@ export const SettingsModal: React.FC = () => {
                           <div className="flex items-center justify-between gap-1">
                             <div className="flex items-center gap-1 min-w-0">
                               <span className="font-semibold text-[var(--text-primary)] truncate">
-                                {locale === "en-US" ? item.title.en : item.title.zh}
+                                {locale === "zh-CN" || locale === "zh-TW" ? item.title.zh : item.title.en}
                               </span>
                               <code className="font-mono-code text-[9.5px] text-[var(--accent)] shrink-0">
                                 {item.name}
@@ -2164,7 +2175,7 @@ export const SettingsModal: React.FC = () => {
                             </div>
                           </div>
                           <div className="text-[10px] text-[var(--text-muted)] leading-snug">
-                            {locale === "en-US" ? item.summary.en : item.summary.zh}
+                            {locale === "zh-CN" || locale === "zh-TW" ? item.summary.zh : item.summary.en}
                           </div>
                         </div>
                       );
@@ -2243,7 +2254,7 @@ export const SettingsModal: React.FC = () => {
                             <div className="flex items-center justify-between gap-1">
                               <div className="flex items-center gap-1 min-w-0">
                                 <span className="font-semibold text-[var(--text-primary)] truncate">
-                                  {toolMeta ? (locale === "en-US" ? toolMeta.title.en : toolMeta.title.zh) : a.tool}
+                                  {toolMeta ? (locale === "zh-CN" || locale === "zh-TW" ? toolMeta.title.zh : toolMeta.title.en) : a.tool}
                                 </span>
                                 <code className="font-mono-code text-[9.5px] text-[var(--accent)] shrink-0">
                                   {a.tool}

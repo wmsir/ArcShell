@@ -156,3 +156,34 @@ body,
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ============================================================================
+ * Internationalization (16-Language / 17-Locale), Overflow Safety & Arabic RTL
+ * ============================================================================ */
+button,
+[role="tab"],
+.truncate-safe {
+  overflow-wrap: break-word;
+}
+
+html[dir="rtl"] {
+  direction: rtl;
+  font-family:
+    "Segoe UI",
+    "Tahoma",
+    "Noto Sans Arabic",
+    "Geeza Pro",
+    var(--font-sans);
+}
+
+/* Keep terminal emulator, monospaced outputs, hostnames, ports and URLs strictly LTR */
+html[dir="rtl"] .xterm,
+html[dir="rtl"] .xterm-screen,
+html[dir="rtl"] .font-mono-code,
+html[dir="rtl"] pre,
+html[dir="rtl"] code,
+html[dir="rtl"] input[type="url"],
+html[dir="rtl"] input[type="email"] {
+  direction: ltr;
+  unicode-bidi: isolate;
+}

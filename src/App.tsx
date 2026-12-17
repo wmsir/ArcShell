@@ -15,6 +15,10 @@ import { TerminalVirtualKeys } from "./components/TerminalVirtualKeys";
 import { TitleBar } from "./components/TitleBar";
 import { TunnelsPanel } from "./components/TunnelsPanel";
 import {
+  applyArcShellLocale,
+  initArcShellHostLocale,
+} from "./lib/i18n";
+import {
   bridge,
   getOhosPlatformInfo,
   isOhosRuntime,
@@ -390,6 +394,14 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void bootstrap().then(() => {
+      void bridge
+        .getInitialLocale()
+        .then((hostLoc) => {
+          initArcShellHostLocale(hostLoc, useAppStore.getState().settings.locale);
+        })
+        .catch(() => {
+          applyArcShellLocale(useAppStore.getState().settings.locale);
+        });
       if (isTauriRuntime() || isOhosRuntime()) {
         void bridge
           .getFwptAccount()
@@ -405,6 +417,10 @@ export const App: React.FC = () => {
       }
     });
   }, [bootstrap, isStandaloneSftp, syncActiveBackendSessions]);
+
+  useEffect(() => {
+    applyArcShellLocale(settings.locale);
+  }, [settings.locale]);
 
   useEffect(() => {
     if (!isStandaloneSftp) return;

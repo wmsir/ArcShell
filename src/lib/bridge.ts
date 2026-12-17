@@ -2551,4 +2551,13 @@ export const bridge = {
       await callBackend<void>("mark_feedback_read", { feedbackId, all });
     }
   },
+
+  async getInitialLocale(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    try {
+      return await callBackend<string | null>("get_initial_locale");
+    } catch {
+      return null;
+    }
+  },
 };

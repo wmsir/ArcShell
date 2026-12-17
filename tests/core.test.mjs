@@ -319,15 +319,31 @@ test("themes: includes 8 classic terminal themes including Dracula, One Dark, Gr
   }
 });
 
-test("i18n: zh-CN and en-US dictionaries have 100% key parity and fallback cleanly", () => {
-  const zhKeys = Object.keys(i18nLib.MESSAGES["zh-CN"]).sort();
-  const enKeys = Object.keys(i18nLib.MESSAGES["en-US"]).sort();
-  assert.ok(zhKeys.length >= 60);
-  assert.deepEqual(enKeys, zhKeys);
-  assert.equal(i18nLib.normalizeLocale("en"), "en-US");
-  assert.equal(i18nLib.normalizeLocale("zh-CN"), "zh-CN");
+test("i18n: all 17 canonical locales have 100% key parity, RTL Arabic, Intl formatters & English fallback", () => {
+  const expectedLocales = [
+    "en", "zh-CN", "zh-TW", "de", "ja", "hi", "fr", "ru",
+    "it", "pt", "ko", "es", "tr", "id", "nl", "ar", "vi",
+  ];
+  assert.deepEqual(
+    i18nLib.SUPPORTED_LOCALES.map((l) => l.code),
+    expectedLocales
+  );
+  const enKeys = Object.keys(i18nLib.MESSAGES.en).sort();
+  assert.ok(enKeys.length >= 60);
+  for (const loc of expectedLocales) {
+    assert.deepEqual(Object.keys(i18nLib.MESSAGES[loc]).sort(), enKeys, `${loc} messages key parity`);
+  }
+  assert.equal(i18nLib.normalizeLocale("en-US"), "en");
+  assert.equal(i18nLib.normalizeLocale("zh"), "zh-CN");
+  assert.equal(i18nLib.normalizeLocale("zh-HK"), "zh-TW");
+  assert.equal(i18nLib.normalizeLocale("in-ID"), "id");
+  assert.equal(i18nLib.normalizeLocale("sv-SE"), "en");
+  assert.equal(i18nLib.isRtlLocale("ar"), true);
+  assert.equal(i18nLib.isRtlLocale("en"), false);
   assert.equal(i18nLib.translate("settings.title", "en-US"), "ArcShell Settings");
   assert.equal(i18nLib.translate("settings.title", "zh-CN"), "ArcShell 全局设置");
+  assert.equal(i18nLib.formatLocaleNumber(1234567, "en"), "1,234,567");
+  assert.equal(i18nLib.formatLocaleNumber(1234567, "de"), "1.234.567");
 });
 
 function fakeTermRecord() {

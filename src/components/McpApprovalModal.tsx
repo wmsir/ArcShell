@@ -168,7 +168,7 @@ export const McpApprovalModal: React.FC = () => {
             </div>
             {toolMeta && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                <span>{locale === "en-US" ? toolMeta.summary.en : toolMeta.summary.zh}</span>
+                <span>{locale === "zh-CN" || locale === "zh-TW" ? toolMeta.summary.zh : toolMeta.summary.en}</span>
                 <button
                   type="button"
                   onClick={() => void bridge.openUrl(toolMeta.docsUrl)}
@@ -193,9 +193,9 @@ export const McpApprovalModal: React.FC = () => {
               <span className="text-[var(--text-muted)] shrink-0">调用工具：</span>
               <span className="text-[var(--text-primary)] font-medium truncate">
                 {toolMeta
-                  ? locale === "en-US"
-                    ? toolMeta.title.en
-                    : toolMeta.title.zh
+                  ? locale === "zh-CN" || locale === "zh-TW"
+                    ? toolMeta.title.zh
+                    : toolMeta.title.en
                   : mcpApprovalPrompt.tool}
               </span>
               <code className="font-mono-code text-[10.5px] text-[var(--accent)] shrink-0">

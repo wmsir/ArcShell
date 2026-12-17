@@ -1,164 +1,294 @@
-export type LocaleId = "zh-CN" | "en-US";
+import enPkg from "../i18n/locales/en.json";
+import zhCnPkg from "../i18n/locales/zh-CN.json";
+import zhTwPkg from "../i18n/locales/zh-TW.json";
+import dePkg from "../i18n/locales/de.json";
+import jaPkg from "../i18n/locales/ja.json";
+import hiPkg from "../i18n/locales/hi.json";
+import frPkg from "../i18n/locales/fr.json";
+import ruPkg from "../i18n/locales/ru.json";
+import itPkg from "../i18n/locales/it.json";
+import ptPkg from "../i18n/locales/pt.json";
+import koPkg from "../i18n/locales/ko.json";
+import esPkg from "../i18n/locales/es.json";
+import trPkg from "../i18n/locales/tr.json";
+import idPkg from "../i18n/locales/id.json";
+import nlPkg from "../i18n/locales/nl.json";
+import arPkg from "../i18n/locales/ar.json";
+import viPkg from "../i18n/locales/vi.json";
 
-export const MESSAGES = {
-  "zh-CN": {
-    "app.title": "ArcShell 工作台",
-    "nav.hosts": "服务器列表",
-    "nav.sftp": "SFTP 文件",
-    "nav.dualSftp": "SFTP 双栏",
-    "nav.tunnels": "端口转发",
-    "nav.snippets": "命令片段",
-    "nav.settings": "全局设置",
-    "nav.about": "关于与授权",
-    "nav.shortcuts": "快捷键一览",
-    "nav.newHost": "新建服务器",
-    "nav.localTerminal": "本地终端",
-    "nav.commandPalette": "命令面板",
-    "rail.hosts": "主机资产管理",
-    "rail.sftpTree": "SFTP 远程目录树 (支持拖拽上传下载)",
-    "rail.dualSftp": "SFTP 双栏文件传输工作区 (Alt+F)",
-    "rail.tunnels": "SSH 端口转发隧道 (-L / -R / -D)",
-    "rail.keys": "用户密钥管理 (生成 / ssh-copy-id 部署)",
-    "rail.split": "左右分屏当前终端",
-    "rail.broadcast": "集群广播输入 (向当前标签所有分屏同时键入)",
-    "rail.batch": "多机批量执行 & 集群巡检台 (Ctrl+Shift+B)",
-    "rail.ai": "AI 运维助手 (Ctrl+I · 自然语言生成命令 / 诊断报错)",
-    "rail.telemetry": "服务器实时负载仪表盘",
-    "rail.snippets": "命令片段 (Snippets) 抽屉",
-    "title.quickSearch": "快速连接 / 搜索",
-    "status.idle": "就绪 · 未连接远程会话",
-    "status.panes": "窗格",
-    "status.transferring": "正在传输",
-    "status.quickBar": "快捷栏",
-    "status.quickBarTip": "切换快捷命令栏 (Alt+Q)",
-    "status.composeBar": "编排栏",
-    "status.composeBarTip": "切换命令行编排栏 (Alt+C)",
-    "status.highlight": "高亮",
-    "status.highlightTip": "切换关键字高亮引擎",
-    "status.virtualKeys": "触控键",
-    "status.virtualKeysTip": "显示/隐藏触控虚拟扩展键盘",
-    "status.locked": "已锁定",
-    "status.unlocked": "未锁",
-    "status.lockTip": "锁定/解锁当前窗格输入 (Alt+L)",
-    "status.zen": "专注",
-    "status.exitZen": "退出专注",
-    "status.zenTip": "切换全屏专注模式 (Alt+Z)",
-    "status.cloudSync": "云同步",
-    "status.cloudSyncTip": "打开端到端加密云同步 (WebDAV E2EE)",
-    "status.mcpTip": "打开 AI / MCP 大模型接口配置",
-    "settings.title": "ArcShell 全局设置",
-    "settings.tab.general": "外观与终端",
-    "settings.tab.highlight": "交互与高亮",
-    "settings.tab.security": "安全与密钥",
-    "settings.tab.backup": "备份与迁移",
-    "settings.tab.sync": "云同步 (E2EE)",
-    "settings.tab.mcp": "AI / MCP 接口",
-    "settings.language": "界面语言 (Language)",
-    "settings.analytics": "匿名使用统计（默认关闭，仅在同意后统计脱敏功能使用率以改进产品）",
-    "stage.headline": "一体化远程终端与 SFTP 运维工作台",
-    "stage.subtitle": "支持左侧 SFTP 目录树拖拽上传下载、实时服务器负载仪表盘、多标签树状分屏与集群广播，以及命令片段一键发送。",
-    "stage.tryNow": "立即体验",
-    "stage.demoTitle": "启动演示服务器",
-    "stage.demoDesc": "免配置体验终端、SFTP 树拖拽与实时性能大盘",
-    "stage.newHostTitle": "新建 SSH 主机",
-    "stage.newHostDesc": "密码 / 私钥 / OpenSSH 证书 / 跳板机与本地密库加密",
-    "stage.dualSftpTitle": "打开 SFTP 双栏传输",
-    "stage.dualSftpDesc": "沙箱与远程 SFTP 双栏同步浏览、目录对比与批量队列",
-    "stage.localTitle": "打开本地终端",
-    "stage.localDesc": "原生 PowerShell / Bash PTY 会话，支持分屏对照",
-    "license.noncommercial": "非商业版",
-    "onboarding.title": "欢迎使用 ArcShell 现代运维工作台",
-    "onboarding.subtitle": "支持 SSH / Telnet / 串口、GBK/GB18030、ZMODEM、双栏 SFTP、Asciicast 审计回放与安全可控的 AI MCP 协议",
-    "onboarding.importSsh": "一键导入 ~/.ssh/config",
-    "onboarding.importXsh": "批量导入 Xshell (.xsh)",
-    "onboarding.newHost": "新建第一台服务器",
-    "onboarding.setupMcp": "配置 AI / MCP 插件",
-    "onboarding.skip": "直接进入工作台",
-  },
-  "en-US": {
-    "app.title": "ArcShell Workbench",
-    "nav.hosts": "Hosts",
-    "nav.sftp": "SFTP Files",
-    "nav.dualSftp": "Dual SFTP",
-    "nav.tunnels": "Port Tunnels",
-    "nav.snippets": "Snippets",
-    "nav.settings": "Settings",
-    "nav.about": "About & License",
-    "nav.shortcuts": "Keyboard Shortcuts",
-    "nav.newHost": "New Host",
-    "nav.localTerminal": "Local Shell",
-    "nav.commandPalette": "Command Palette",
-    "rail.hosts": "Host Inventory",
-    "rail.sftpTree": "SFTP Remote Tree (Drag & Drop)",
-    "rail.dualSftp": "Dual-Pane SFTP Workspace (Alt+F)",
-    "rail.tunnels": "SSH Port Tunnels (-L / -R / -D)",
-    "rail.keys": "SSH Keys (Generate & ssh-copy-id)",
-    "rail.split": "Split Terminal Horizontally",
-    "rail.broadcast": "Broadcast Input to All Panes",
-    "rail.batch": "Multi-Host Batch Execution (Ctrl+Shift+B)",
-    "rail.ai": "In-App AI Ops Copilot (Ctrl+I)",
-    "rail.telemetry": "Live Server Telemetry Dashboard",
-    "rail.snippets": "Command Snippets Drawer",
-    "title.quickSearch": "Quick Connect / Search",
-    "status.idle": "Ready · No remote session",
-    "status.panes": "panes",
-    "status.transferring": "Transferring",
-    "status.quickBar": "Quick",
-    "status.quickBarTip": "Toggle Quick Command Bar (Alt+Q)",
-    "status.composeBar": "Compose",
-    "status.composeBarTip": "Toggle Command Compose Bar (Alt+C)",
-    "status.highlight": "Highlight",
-    "status.highlightTip": "Toggle Keyword Highlight Engine",
-    "status.virtualKeys": "Touch Keys",
-    "status.virtualKeysTip": "Toggle Touch Virtual Keyboard",
-    "status.locked": "Locked",
-    "status.unlocked": "Unlock",
-    "status.lockTip": "Lock/Unlock Active Pane Input (Alt+L)",
-    "status.zen": "Zen",
-    "status.exitZen": "Exit Zen",
-    "status.zenTip": "Toggle Zen Focus Mode (Alt+Z)",
-    "status.cloudSync": "Cloud Sync",
-    "status.cloudSyncTip": "Open Zero-Knowledge E2EE Cloud Sync (WebDAV)",
-    "status.mcpTip": "Configure AI / MCP Server",
-    "settings.title": "ArcShell Settings",
-    "settings.tab.general": "Appearance & Terminal",
-    "settings.tab.highlight": "Interaction & Highlight",
-    "settings.tab.security": "Security & Vault",
-    "settings.tab.backup": "Backup & Migration",
-    "settings.tab.sync": "Cloud Sync (E2EE)",
-    "settings.tab.mcp": "AI / MCP Server",
-    "settings.language": "Interface Language",
-    "settings.analytics": "Opt-in anonymous usage metrics (off by default; zero credentials or hostnames collected)",
-    "stage.headline": "All-in-One Remote Terminal & SFTP Workbench",
-    "stage.subtitle": "Drag-and-drop SFTP, cross-OS live telemetry, split panes & cluster broadcast, E2EE cloud sync, and policy-guarded AI MCP.",
-    "stage.tryNow": "Try Now",
-    "stage.demoTitle": "Launch Demo Server",
-    "stage.demoDesc": "Zero-setup sandbox for terminal, SFTP tree, and live metrics",
-    "stage.newHostTitle": "New SSH Host",
-    "stage.newHostDesc": "Password / Private Key / OpenSSH Cert / ProxyJump with local Vault",
-    "stage.dualSftpTitle": "Open Dual-Pane SFTP",
-    "stage.dualSftpDesc": "Side-by-side sync browsing, directory diff, and transfer queue",
-    "stage.localTitle": "Open Local Terminal",
-    "stage.localDesc": "Native PowerShell / Bash PTY session with side-by-side splits",
-    "license.noncommercial": "Non-Commercial",
-    "onboarding.title": "Welcome to ArcShell Workbench",
-    "onboarding.subtitle": "SSH, Telnet, Serial Console, GBK/GB18030, ZMODEM, Dual-Pane SFTP, Asciicast Replay & Policy-Guarded AI MCP",
-    "onboarding.importSsh": "Import ~/.ssh/config",
-    "onboarding.importXsh": "Import Xshell (.xsh)",
-    "onboarding.newHost": "Add Your First Server",
-    "onboarding.setupMcp": "Configure AI / MCP Plugins",
-    "onboarding.skip": "Start Exploring",
-  },
-} as const;
+export type LocaleId =
+  | "en"
+  | "zh-CN"
+  | "zh-TW"
+  | "de"
+  | "ja"
+  | "hi"
+  | "fr"
+  | "ru"
+  | "it"
+  | "pt"
+  | "ko"
+  | "es"
+  | "tr"
+  | "id"
+  | "nl"
+  | "ar"
+  | "vi";
 
-export type MessageKey = keyof (typeof MESSAGES)["zh-CN"];
+export interface LocaleMeta {
+  readonly code: LocaleId;
+  readonly nativeName: string;
+  readonly bcp47: string;
+  readonly rtl?: boolean;
+}
+
+export const SUPPORTED_LOCALES: readonly LocaleMeta[] = [
+  { code: "en", nativeName: "English", bcp47: "en" },
+  { code: "zh-CN", nativeName: "简体中文", bcp47: "zh-CN" },
+  { code: "zh-TW", nativeName: "繁體中文", bcp47: "zh-TW" },
+  { code: "de", nativeName: "Deutsch", bcp47: "de" },
+  { code: "ja", nativeName: "日本語", bcp47: "ja" },
+  { code: "hi", nativeName: "हिन्दी", bcp47: "hi" },
+  { code: "fr", nativeName: "Français", bcp47: "fr" },
+  { code: "ru", nativeName: "Русский", bcp47: "ru" },
+  { code: "it", nativeName: "Italiano", bcp47: "it" },
+  { code: "pt", nativeName: "Português", bcp47: "pt" },
+  { code: "ko", nativeName: "한국어", bcp47: "ko" },
+  { code: "es", nativeName: "Español", bcp47: "es" },
+  { code: "tr", nativeName: "Türkçe", bcp47: "tr" },
+  { code: "id", nativeName: "Bahasa Indonesia", bcp47: "id" },
+  { code: "nl", nativeName: "Nederlands", bcp47: "nl" },
+  { code: "ar", nativeName: "العربية", bcp47: "ar", rtl: true },
+  { code: "vi", nativeName: "Tiếng Việt", bcp47: "vi" },
+] as const;
+
+export const FALLBACK_LOCALE: LocaleId = "en";
+
+interface LocalePack {
+  messages: Record<string, string>;
+  phrases: Record<string, string>;
+}
+
+const PACKS: Record<LocaleId, LocalePack> = {
+  en: enPkg,
+  "zh-CN": zhCnPkg,
+  "zh-TW": zhTwPkg,
+  de: dePkg,
+  ja: jaPkg,
+  hi: hiPkg,
+  fr: frPkg,
+  ru: ruPkg,
+  it: itPkg,
+  pt: ptPkg,
+  ko: koPkg,
+  es: esPkg,
+  tr: trPkg,
+  id: idPkg,
+  nl: nlPkg,
+  ar: arPkg,
+  vi: viPkg,
+};
+
+export const MESSAGES: Record<LocaleId, Record<string, string>> = {
+  en: enPkg.messages,
+  "zh-CN": zhCnPkg.messages,
+  "zh-TW": zhTwPkg.messages,
+  de: dePkg.messages,
+  ja: jaPkg.messages,
+  hi: hiPkg.messages,
+  fr: frPkg.messages,
+  ru: ruPkg.messages,
+  it: itPkg.messages,
+  pt: ptPkg.messages,
+  ko: koPkg.messages,
+  es: esPkg.messages,
+  tr: trPkg.messages,
+  id: idPkg.messages,
+  nl: nlPkg.messages,
+  ar: arPkg.messages,
+  vi: viPkg.messages,
+};
+
+export type MessageKey = keyof typeof enPkg.messages;
+
+const VALID_CODES = new Set<string>(SUPPORTED_LOCALES.map((l) => l.code));
+let hostInitialLocale: LocaleId | null = null;
+
+export function isRtlLocale(locale: LocaleId): boolean {
+  return locale === "ar";
+}
+
+export function getLocaleMeta(locale: LocaleId): LocaleMeta {
+  return SUPPORTED_LOCALES.find((l) => l.code === locale) ?? SUPPORTED_LOCALES[0];
+}
+
+export function matchLocaleTag(raw?: string | null): LocaleId | null {
+  if (!raw) return null;
+  const clean = raw.trim().replace(/_/g, "-");
+  if (!clean) return null;
+  if (VALID_CODES.has(clean)) return clean as LocaleId;
+  const lower = clean.toLowerCase();
+  if (
+    lower === "zh-tw" ||
+    lower.startsWith("zh-tw-") ||
+    lower.startsWith("zh-hk") ||
+    lower.startsWith("zh-mo") ||
+    lower.includes("hant")
+  ) {
+    return "zh-TW";
+  }
+  if (
+    lower === "zh" ||
+    lower === "zh-cn" ||
+    lower.startsWith("zh-cn-") ||
+    lower.startsWith("zh-sg") ||
+    lower.includes("hans")
+  ) {
+    return "zh-CN";
+  }
+  const primary = lower.split("-")[0];
+  switch (primary) {
+    case "zh":
+      return "zh-CN";
+    case "en":
+      return "en";
+    case "de":
+      return "de";
+    case "ja":
+      return "ja";
+    case "hi":
+      return "hi";
+    case "fr":
+      return "fr";
+    case "ru":
+      return "ru";
+    case "it":
+      return "it";
+    case "pt":
+      return "pt";
+    case "ko":
+      return "ko";
+    case "es":
+      return "es";
+    case "tr":
+      return "tr";
+    case "id":
+    case "in":
+      return "id";
+    case "nl":
+      return "nl";
+    case "ar":
+      return "ar";
+    case "vi":
+      return "vi";
+    default:
+      return null;
+  }
+}
+
+export function setHostInitialLocale(raw?: string | null): void {
+  hostInitialLocale = matchLocaleTag(raw);
+}
+
+export function detectSystemLocale(): LocaleId {
+  if (hostInitialLocale) return hostInitialLocale;
+  if (typeof navigator !== "undefined") {
+    const list: string[] = [];
+    if (Array.isArray(navigator.languages)) list.push(...navigator.languages);
+    if (navigator.language) list.push(navigator.language);
+    for (const item of list) {
+      const matched = matchLocaleTag(item);
+      if (matched) return matched;
+    }
+  }
+  return FALLBACK_LOCALE;
+}
 
 export function normalizeLocale(raw?: string | null): LocaleId {
-  if ((raw || "").toLowerCase().startsWith("en")) return "en-US";
-  return "zh-CN";
+  const clean = (raw || "").trim();
+  if (!clean || clean.toLowerCase() === "auto" || clean.toLowerCase() === "system") {
+    return detectSystemLocale();
+  }
+  return matchLocaleTag(clean) ?? FALLBACK_LOCALE;
 }
 
 export function translate(key: MessageKey, locale?: string | null): string {
   const loc = normalizeLocale(locale);
-  return MESSAGES[loc][key] ?? MESSAGES["zh-CN"][key] ?? key;
+  return MESSAGES[loc]?.[key] ?? MESSAGES.en[key] ?? key;
+}
+
+export function getPhrasesForLocale(locale: LocaleId): Record<string, string> {
+  return PACKS[locale]?.phrases ?? PACKS.en.phrases;
+}
+
+export function formatLocaleDate(
+  input: Date | number | string,
+  locale?: string | null,
+  options?: Intl.DateTimeFormatOptions
+): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return "—";
+  const bcp47 = getLocaleMeta(normalizeLocale(locale)).bcp47;
+  try {
+    return new Intl.DateTimeFormat(
+      bcp47,
+      options ?? { year: "numeric", month: "short", day: "numeric" }
+    ).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+export function formatLocaleDateTime(input: Date | number | string, locale?: string | null): string {
+  return formatLocaleDate(input, locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatLocaleNumber(
+  value: number,
+  locale?: string | null,
+  options?: Intl.NumberFormatOptions
+): string {
+  if (!Number.isFinite(value)) return "0";
+  const bcp47 = getLocaleMeta(normalizeLocale(locale)).bcp47;
+  try {
+    return new Intl.NumberFormat(bcp47, options).format(value);
+  } catch {
+    return String(value);
+  }
+}
+
+export function formatLocaleCurrency(
+  amount: number,
+  currency = "CNY",
+  locale?: string | null
+): string {
+  if (!Number.isFinite(amount)) return "—";
+  const bcp47 = getLocaleMeta(normalizeLocale(locale)).bcp47;
+  try {
+    return new Intl.NumberFormat(bcp47, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    }).format(amount);
+  } catch {
+    return `${currency} ${amount}`;
+  }
+}
+
+export function formatLocaleBytes(bytes: number, locale?: string | null): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${formatLocaleNumber(Math.round(bytes), locale)} B`;
+  if (bytes < 1024 * 1024) {
+    return `${formatLocaleNumber(bytes / 1024, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} KB`;
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${formatLocaleNumber(bytes / (1024 * 1024), locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MB`;
+  }
+  return `${formatLocaleNumber(bytes / (1024 * 1024 * 1024), locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GB`;
 }
