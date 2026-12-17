@@ -1,7 +1,7 @@
 # ArcShell 企业内网与批量部署指南
 
 > 适用对象：企业 IT 运维管理员、安全团队、内网/离线机房部署负责人  
-> 版权与商业授权支持：FWPT.CN｜`admin@fwpt.cn` ｜ https://fwpt.cn/arcshell.html
+> 版权与商业授权支持：fwpt.cn｜`admin@fwpt.cn` ｜ https://fwpt.cn/arcshell.html
 
 ---
 

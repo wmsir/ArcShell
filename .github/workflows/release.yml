@@ -515,7 +515,7 @@ jobs:
           cat <<EOF > release-body.md
           ## ArcShell \`${TAG}\` — 跨平台 SSH / Telnet 终端、SFTP 双栏文件传输与安全可控 AI / MCP 运维工作台
 
-          由 **FWPT.CN** 独立研发与维护，基于 **Rust + Tauri v2 + React 19 + HarmonyOS ArkTS**，覆盖 **Windows / macOS / Linux / 鸿蒙全端**、\`arcshell-mcp\` CLI 及多宿主 AI 插件包。
+          由 **fwpt.cn** 独立研发与维护，基于 **Rust + Tauri v2 + React 19 + HarmonyOS ArkTS**，覆盖 **Windows / macOS / Linux / 鸿蒙全端**、\`arcshell-mcp\` CLI 及多宿主 AI 插件包。
 
           > **商用授权须知 / Commercial License Required**：本软件及全部官方 AI 插件遵循 **PolyForm Noncommercial License 1.0.0**（个人非商业学习/自用免费）；**任何公司/企业内部运维、团队生产或商业项目交付，均须向版权方付费购买商业授权**（支持 Ed25519 离线授权码激活、对公转账与正规发票）。详见 [COMMERCIAL-LICENSE.md](https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md) ｜ 采购联系 \`admin@fwpt.cn\` ｜ 官网：https://fwpt.cn/arcshell.html
 

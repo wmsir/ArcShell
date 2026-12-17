@@ -3,7 +3,7 @@
   "version": "0.9.1",
   "description": "ArcShell Entry Module",
   "main": "",
-  "author": "FWPT.CN",
+  "author": "fwpt.cn",
   "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "libarcshell_ohos.so": "file:./src/main/cpp/types/libarcshell_ohos"

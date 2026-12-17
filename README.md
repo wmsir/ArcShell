@@ -3,7 +3,7 @@
 **高颜值跨平台 SSH / Telnet 终端、SFTP 双栏文件传输与服务器实时负载监控工作台**  
 Built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4 + xterm.js**, targeting **Windows / macOS / Linux / HarmonyOS (鸿蒙 PC · 平板 · 手机)**.
 
-> 版权与运营主体：**FWPT.CN** ｜ 官网：https://fwpt.cn/arcshell.html ｜ 隐私政策：https://fwpt.cn/arcshell-privacy.html ｜ 许可协议：[EULA.md](./EULA.md) / [COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md)
+> 版权与运营主体：**fwpt.cn** ｜ 官网：https://fwpt.cn/arcshell.html ｜ 隐私政策：https://fwpt.cn/arcshell-privacy.html ｜ 许可协议：[EULA.md](./EULA.md) / [COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md)
 
 ---
 
@@ -96,7 +96,7 @@ git push origin v0.4.4
 
 ## 商业模式、开源协议与合规 / Licensing & Compliance
 
-> Required Notice: Copyright (c) 2026 FWPT.CN (https://fwpt.cn/arcshell.html)
+> Required Notice: Copyright (c) 2026 fwpt.cn (https://fwpt.cn/arcshell.html)
 
 本项目采用 **Open-Core + 云/企业服务（源码可见 · 非商用免费 + 商业授权）** 模式：
 

@@ -32,9 +32,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "FWPT.CN",
+    "publisher": "fwpt.cn",
     "homepage": "https://fwpt.cn/arcshell.html",
-    "copyright": "Copyright (c) 2026 FWPT.CN. All rights reserved.",
+    "copyright": "Copyright © 2026 fwpt.cn. All rights reserved.",
     "license": "PolyForm-Noncommercial-1.0.0",
     "licenseFile": "../EULA.txt",
     "category": "DeveloperTool",

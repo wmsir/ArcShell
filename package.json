@@ -2,6 +2,7 @@
   "name": "arcshell",
   "private": true,
   "version": "0.9.1",
+  "author": "fwpt.cn",
   "type": "module",
   "scripts": {
     "dev": "vite",

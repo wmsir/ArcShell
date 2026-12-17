@@ -83,7 +83,7 @@ export const PrivacyConsentModal: React.FC = () => {
 
         <div className="p-5 space-y-3.5 text-[12px] text-[var(--text-secondary)] leading-relaxed">
           <p className="text-[var(--text-primary)]">
-            感谢使用由 <strong>FWPT.CN</strong> 研发的{" "}
+            感谢使用由 <strong>fwpt.cn</strong> 研发的{" "}
             <strong>ArcShell</strong> 跨平台运维工作台。在开始使用前，请确认以下隐私与授权说明：
           </p>
 

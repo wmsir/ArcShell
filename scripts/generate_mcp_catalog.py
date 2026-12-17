@@ -1379,7 +1379,7 @@ COMMERCIAL_NOTICE_MD = "\n".join(
     [
         "## 许可协议与商用付费声明 / License & Commercial Terms",
         "",
-        "> Required Notice: Copyright (c) 2026 FWPT.CN (https://fwpt.cn/arcshell.html)",
+        "> Required Notice: Copyright (c) 2026 fwpt.cn (https://fwpt.cn/arcshell.html)",
         "",
         "- **个人非商业免费**：遵循随包附带的 [PolyForm Noncommercial License 1.0.0](LICENSE)，仅限个人学习、学术研究、非营利组织及严格无商业目的的个人自用。",
         "- **商用须付费购买授权**：任何公司/企业内部运维、团队生产环境、商业项目交付、商业集成或对外服务（含通过本插件调用 ArcShell MCP），**必须向版权方付费购买商业授权**（支持 Ed25519 离线授权码激活、对公转账与正规发票）。",
@@ -1562,7 +1562,7 @@ def build_dsh_market_index_json(version: str, server_spec: dict[str, Any]) -> st
                     "zh": "将 DeepSeek Harness 安全接入 ArcShell 已保存主机：凭据永不交给大模型，高危命令与 prod 生产主机弹出桌面审批，全量记录 SHA-256 哈希链审计日志。",
                 },
                 "author": {
-                    "name": "ArcShell Team (FWPT.CN)",
+                    "name": "fwpt.cn",
                     "url": srv["homepage"],
                 },
                 "homepage": srv["homepage"],
@@ -1762,7 +1762,7 @@ def build_claude_plugin_json(version: str, server_spec: dict[str, Any]) -> str:
         "version": version,
         "description": "Local-first SSH/SFTP operations via ArcShell MCP — credentials stay in ArcShell's vault, mutating commands require desktop approval, and every action is recorded in a SHA-256 audit log.",
         "author": {
-            "name": "ArcShell Team (FWPT.CN)",
+            "name": "fwpt.cn",
             "url": srv["homepage"],
         },
         "homepage": srv["homepage"],
@@ -1879,7 +1879,7 @@ def build_mcpb_manifest_json(version: str, server_spec: dict[str, Any], tools: l
             "Mutating commands and production hosts trigger live desktop approval prompts in ArcShell."
         ),
         "author": {
-            "name": "ArcShell Team (FWPT.CN)",
+            "name": "fwpt.cn",
             "url": srv["homepage"],
         },
         "homepage": srv["homepage"],

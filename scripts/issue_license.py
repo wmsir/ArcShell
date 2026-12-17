@@ -2,7 +2,7 @@
 """
 ArcShell Commercial License Offline Ed25519 Keygen / Signer / Verifier CLI.
 
-For the copyright holder (FWPT.CN / admin@fwpt.cn) to issue paid offline commercial
+For the copyright holder (fwpt.cn / admin@fwpt.cn) to issue paid offline commercial
 license keys (`ARCSHELL-LIC-V1.<payload>.<sig>`) to paying Pro / Team / Enterprise
 customers. NEVER commit your private key file into git!
 

@@ -273,7 +273,7 @@ export const AboutModal: React.FC = () => {
                 运行形态：<span className="text-[var(--text-primary)]">{modeLabel}</span>
               </div>
               <div className="sm:col-span-2">
-                版权主体：<span className="text-[var(--text-primary)]">FWPT.CN（陕ICP备2026025219号-1）</span>
+                版权主体：<span className="text-[var(--text-primary)]">fwpt.cn（陕ICP备2026025219号-1）</span>
               </div>
               <div className="sm:col-span-2 text-[10.5px] text-[var(--text-muted)]">
                 遵循 PolyForm Noncommercial 1.0.0 协议：个人非商业免费；企业内部运维、商业项目交付及 AI/MCP 插件商用须付费授权（

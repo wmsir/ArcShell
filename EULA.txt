@@ -1,7 +1,7 @@
 ArcShell End-User License Agreement (EULA) & Commercial License Notice
 ======================================================================
 Effective Date: 2026-12-08
-Licensor: FWPT.CN
+Licensor: fwpt.cn
 Website: https://fwpt.cn/arcshell.html
 Privacy Policy: https://fwpt.cn/arcshell-privacy.html
 Commercial Licensing & Support: admin@fwpt.cn

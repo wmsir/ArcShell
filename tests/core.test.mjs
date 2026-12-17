@@ -251,7 +251,7 @@ test("mcpCatalog: single-source generated catalog integrity and human formatters
 });
 
 test("legalDocs: built-in offline privacy/EULA content, zero legacy studio strings & zero external legal jumps", () => {
-  assert.equal(legalDocs.LEGAL_OPERATOR, "FWPT.CN");
+  assert.equal(legalDocs.LEGAL_OPERATOR, "fwpt.cn");
   assert.equal(legalDocs.LEGAL_ICP, "陕ICP备2026025219号-1");
   assert.equal(legalDocs.LEGAL_SUPPORT_EMAIL, "admin@fwpt.cn");
 
