@@ -1,11 +1,11 @@
 # 商业授权与企业服务条款 / Commercial License & Enterprise Terms
 
-> Required Notice: Copyright (c) 2026 包头市青山区精诚科创网络科技工作室 (FWPT.CN) (https://fwpt.cn/arcshell.html)
+> Required Notice: Copyright (c) 2026 FWPT.CN (https://fwpt.cn/arcshell.html)
 
 ## 中文说明
 
 ### 1. 统一版权运营主体与 Open-Core + 云/企业服务模式
-本软件 **ArcShell**（应用标识：`cn.fwpt.arcshell`）由 **包头市青山区精诚科创网络科技工作室（FWPT.CN，统一社会信用代码：`92150204MA7N301753`）** 独立开发并合法持有全部知识产权，采用 **Open-Core（源码可见 · 个人非商用免费）+ 商业授权与云/企业服务** 模式：
+本软件 **ArcShell**（应用标识：`cn.fwpt.arcshell`）由 **FWPT.CN**（网站备案号：`陕ICP备2026025219号-1`）独立开发并合法持有全部知识产权，采用 **Open-Core（源码可见 · 个人非商用免费）+ 商业授权与云/企业服务** 模式：
 
 - **非商业免费许可（PolyForm Noncommercial License 1.0.0）**：本仓库默认依据 [PolyForm Noncommercial License 1.0.0](./LICENSE) 公开源码，允许个人学习、学术研究、非营利组织及严格无商业目的的个人自用、修改与非商业分发（分发时须保留 `LICENSE` 与上方 `Required Notice`）。
   - **历史版本说明**：`v0.4.3` 切换协议之前公开发布的历史提交/发行版本继续适用其发布时所附许可；本商业条款与 PolyForm 协议约束后续全部发布版本。
@@ -34,8 +34,8 @@
 > 最终用户许可条款、席位定义、升级政策与 14 日退款保障详见 [EULA.md](./EULA.md)；外部代码贡献者须遵守 [CLA.md](./CLA.md)。
 
 ### 3. 联系方式与对公采购
-- **版权与运营主体**：包头市青山区精诚科创网络科技工作室（FWPT.CN）
-- **统一社会信用代码**：`92150204MA7N301753`
+- **版权与运营主体**：FWPT.CN
+- **网站备案号**：`陕ICP备2026025219号-1`
 - **授权与商务邮箱**：`admin@fwpt.cn`
 - **产品官网**：https://fwpt.cn/arcshell.html
 
@@ -46,7 +46,7 @@
 ## English Notice
 
 ### 1. Licensor & Open-Core + Cloud/Enterprise Model
-**ArcShell** (`cn.fwpt.arcshell`) is independently developed and owned by **Baotou Qingshan Jingcheng Kechuang Network Technology Studio (FWPT.CN)** (USCC: `92150204MA7N301753`). It is distributed under an **Open-Core (Source-Available Noncommercial) + Commercial Licensing & Cloud/Enterprise Services** model:
+**ArcShell** (`cn.fwpt.arcshell`) is independently developed and owned by **FWPT.CN**. It is distributed under an **Open-Core (Source-Available Noncommercial) + Commercial Licensing & Cloud/Enterprise Services** model:
 
 - **Noncommercial Use**: Standalone client source code is available under the [PolyForm Noncommercial License 1.0.0](./LICENSE) for personal study, academic research, nonprofit use, and strictly noncommercial personal operation, provided `LICENSE` and the `Required Notice` above are retained.
 - **Commercial Use Requires Paid License**: Any internal production/operations use by a for-profit business, commercial client delivery, commercial AI/MCP automation (including DeepSeek Harness `dsh-arcshell`, WorkBuddy, Claude Code, `.mcpb`, and generic MCP integrations), SaaS/managed hosting, OEM/white-labeling, or monetized redistribution requires purchasing a paid Commercial License from the copyright holder (`admin@fwpt.cn`).
@@ -58,6 +58,6 @@
 - **OEM / Custom Delivery**: Custom enterprise builds, domestic OS adaptation, or written revenue-sharing agreements.
 
 ### 3. Contact
-- **Licensor**: Baotou Qingshan Jingcheng Kechuang Network Technology Studio (FWPT.CN)
+- **Licensor**: FWPT.CN
 - **Email**: `admin@fwpt.cn`
 - **Website**: https://fwpt.cn/arcshell.html

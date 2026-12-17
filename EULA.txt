@@ -1,8 +1,7 @@
 ArcShell End-User License Agreement (EULA) & Commercial License Notice
 ======================================================================
 Effective Date: 2026-12-08
-Licensor: Baotou Qingshan Jingcheng Kechuang Network Technology Studio (FWPT.CN)
-USCC: 92150204MA7N301753
+Licensor: FWPT.CN
 Website: https://fwpt.cn/arcshell.html
 Privacy Policy: https://fwpt.cn/arcshell-privacy.html
 Commercial Licensing & Support: admin@fwpt.cn

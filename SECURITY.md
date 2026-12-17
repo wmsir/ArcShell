@@ -1,6 +1,6 @@
 # Security Policy / 安全策略与漏洞披露
 
-> **维护主体**：包头市青山区精诚科创网络科技工作室（FWPT.CN）  
+> **维护主体**：FWPT.CN  
 > **安全响应邮箱**：`admin@fwpt.cn`
 
 ## 支持的安全修复版本 / Supported Versions

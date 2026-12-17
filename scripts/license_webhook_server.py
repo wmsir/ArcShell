@@ -153,7 +153,7 @@ def maybe_send_email(record: dict[str, Any]) -> bool:
         f"您的 Ed25519 离线商业授权码如下：\n\n{record['token']}\n\n"
         f"激活方式：打开 ArcShell 客户端 → 关于与诊断 → 商业授权与离线激活 → 粘贴上方授权码并点击「立即离线激活」。\n"
         f"如需开具正规发票或换机协助，请直接回复 admin@fwpt.cn。\n\n"
-        f"包头市青山区精诚科创网络科技工作室 (FWPT.CN)\nhttps://fwpt.cn/arcshell.html\n"
+        f"FWPT.CN\nhttps://fwpt.cn/arcshell.html\n"
     )
     ctx = ssl.create_default_context()
     with smtplib.SMTP_SSL(host, port, context=ctx, timeout=15) as smtp:

@@ -12,7 +12,7 @@ exclude = [
 [workspace.package]
 version = "0.9.1"
 edition = "2021"
-authors = ["Baotou Qingshan Jingcheng Kechuang Network Technology Studio (FWPT.CN) <admin@fwpt.cn>"]
+authors = ["FWPT.CN <admin@fwpt.cn>"]
 license = "PolyForm-Noncommercial-1.0.0"
 
 [profile.release]

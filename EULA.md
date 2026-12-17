@@ -1,7 +1,7 @@
 # ArcShell 最终用户许可协议（EULA）、升级与退款政策
 
 > **生效日期 / Effective Date**：2026 年 12 月 7 日（December 7, 2026）  
-> **版权与运营主体 / Licensor & Operator**：包头市青山区精诚科创网络科技工作室（统一社会信用代码：`92150204MA7N301753`，品牌：`FWPT.CN / ArcShell`）  
+> **版权与运营主体 / Licensor & Operator**：FWPT.CN（网站备案号：`陕ICP备2026025219号-1`，品牌：`FWPT.CN / ArcShell`）  
 > **官方网站**：https://fwpt.cn/arcshell.html ｜ **在线协议**：https://fwpt.cn/arcshell-terms.html ｜ **隐私政策**：https://fwpt.cn/arcshell-privacy.html  
 > **技术支持与商务联系**：`admin@fwpt.cn`
 
@@ -57,13 +57,13 @@
 
 ## 六、法律适用与争议解决（Governing Law）
 
-本协议的订立、履行、解释与争议解决均适用中华人民共和国法律。如发生争议，双方应先友好协商解决；协商不成的，提交版权方所在地（内蒙古自治区包头市青山区）有管辖权的人民法院诉讼解决。
+本协议的订立、履行、解释与争议解决均适用中华人民共和国法律。如发生争议，双方应先友好协商解决。
 
 ---
 
 ## English Summary
 
-ArcShell is developed and operated by **Baotou Qingshan Jingcheng Kechuang Network Technology Studio (FWPT.CN)** (USCC: `92150204MA7N301753`).
+ArcShell is developed and operated by **FWPT.CN**.
 
 - **License & Seats**: Personal/academic/nonprofit noncommercial use is free under [PolyForm Noncommercial License 1.0.0](./LICENSE). Commercial, enterprise, OEM, or paid service use requires a written Commercial License ([COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md)). Named-user seats cover one individual across their own devices and are non-transferable without written consent.
 - **Operational Risk & Liability Cap**: SSH/Telnet commands, broadcast input, SFTP edits/deletions, and optional local MCP automation directly affect your target hosts and files. You are responsible for credentials, backups, and access controls. The software is provided "AS IS"; aggregate liability for commercial licensees is capped at the fees paid for the current term.
