@@ -1538,7 +1538,7 @@ export const bridge = {
     if (isTauriRuntime() || isOhosRuntime()) {
       const trimmed = licenseKey.trim();
       let resolvedKey = trimmed;
-      if (/^(AS|FWPT)-[A-Z0-9-]{8,}$/i.test(trimmed) && !trimmed.toUpperCase().startsWith("ARCSHELL-LIC-V1.")) {
+      if (/^(AS|FWP|FWPT)-[A-Z0-9-]{8,}$/i.test(trimmed) && !trimmed.toUpperCase().startsWith("ARCSHELL-LIC-V1.")) {
         const cur = await this.getLicenseStatus().catch(() => null);
         let deviceId = (cur?.machineFingerprint || "").trim();
         if (!deviceId) {
