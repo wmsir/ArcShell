@@ -33,6 +33,7 @@ const legalDocs = await loadTsModule("src/lib/legalDocs.ts");
 const diffLib = await loadTsModule("src/lib/diff.ts");
 const themesLib = await loadTsModule("src/lib/themes.ts");
 const i18nLib = await loadTsModule("src/lib/i18nMessages.ts");
+const licenseLease = await loadTsModule("src/lib/licenseLease.ts");
 const termReg = await loadTsModule("src/lib/terminalRegistry.ts");
 
 test("updater: semver parsing and comparison", () => {
@@ -342,8 +343,164 @@ test("i18n: all 17 canonical locales have 100% key parity, RTL Arabic, Intl form
   assert.equal(i18nLib.isRtlLocale("en"), false);
   assert.equal(i18nLib.translate("settings.title", "en-US"), "ArcShell Settings");
   assert.equal(i18nLib.translate("settings.title", "zh-CN"), "ArcShell 全局设置");
+  assert.equal(
+    i18nLib.translate("about.update.upToDate", "en", { version: "0.9.2" }),
+    "You are on the latest version (v0.9.2)"
+  );
+  assert.equal(
+    i18nLib.translate("about.update.upToDate", "zh-CN", { version: "0.9.2" }),
+    "当前已是最新版本 (v0.9.2)"
+  );
+  assert.equal(
+    i18nLib.translate("about.license.placeholder", "en").includes("FWP-"),
+    true
+  );
+  assert.equal(
+    i18nLib.translate("about.license.placeholder", "en").includes("AS-"),
+    true
+  );
+  assert.equal(
+    i18nLib.translate("about.license.placeholder", "en").includes("ARCSHELL-LIC-V1."),
+    true
+  );
+
+  // Verify zero CJK Han leaks in all non-Chinese/non-Japanese locale files and full phrase parity
+  const enPhraseKeys = Object.keys(i18nLib.getPhrasesForLocale("en")).sort();
+  const hanRe = /[\u3400-\u9fff]/;
+  for (const loc of expectedLocales) {
+    const phrases = i18nLib.getPhrasesForLocale(loc);
+    assert.deepEqual(Object.keys(phrases).sort(), enPhraseKeys, `${loc} phrases key parity`);
+    if (loc !== "zh-CN" && loc !== "zh-TW" && loc !== "ja") {
+      for (const [k, v] of Object.entries(i18nLib.MESSAGES[loc])) {
+        assert.equal(hanRe.test(v), false, `${loc}.messages.${k} must not leak CJK Han`);
+      }
+      for (const [k, v] of Object.entries(phrases)) {
+        assert.equal(hanRe.test(v), false, `${loc}.phrases.${k} must not leak CJK Han`);
+      }
+    }
+  }
+
+  // Verify AboutModal has no hardcoded CJK strings remaining
+  const aboutSrc = fs.readFileSync(path.join(ROOT, "src/components/AboutModal.tsx"), "utf8");
+  assert.equal(hanRe.test(aboutSrc), false, "AboutModal.tsx must use i18n keys instead of hardcoded CJK");
+
   assert.equal(i18nLib.formatLocaleNumber(1234567, "en"), "1,234,567");
   assert.equal(i18nLib.formatLocaleNumber(1234567, "de"), "1.234.567");
+});
+
+test("updater: localizeUpdaterError translates structured Rust/JS updater error codes", () => {
+  assert.equal(
+    updater.localizeUpdaterError(new Error("UPDATE_ERR_RATE_LIMITED"), "en"),
+    "Too many update checks; please try again later"
+  );
+  assert.equal(
+    updater.localizeUpdaterError("UPDATE_ERR_HTTP:503", "en"),
+    "Update server returned error (HTTP 503)"
+  );
+  assert.equal(
+    updater.localizeUpdaterError("UPDATE_ERR_NETWORK", "zh-CN"),
+    "连不上更新服务器，请检查网络后再试"
+  );
+  assert.equal(
+    updater.localizeUpdaterError("UPDATE_ERR_INVALID_PAYLOAD", "de"),
+    "Ungültiges Update-Manifest empfangen; bitte später erneut versuchen"
+  );
+});
+
+test("licenseLease: throttled 24h online verify is silent offline and only revokes on revoked=true", async () => {
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  const t0 = 1_700_000_000_000;
+
+  // 1. No stored online license -> skipped cleanly
+  const noLic = await licenseLease.verifyOnlineLicenseLease({ storage, now: t0, ignoreNavigatorOnline: true });
+  assert.equal(noLic.status, "skipped");
+
+  // 2. Stored online FWP- suite pass -> throttled within 24h
+  licenseLease.writeStoredOnlineLicense(
+    { licenseCode: "FWP-1111-2222-3333-4444", deviceId: "DEV-01" },
+    storage,
+    t0
+  );
+  let fetchCalls = 0;
+  const throttled = await licenseLease.verifyOnlineLicenseLease({
+    storage,
+    now: t0 + 1000,
+    ignoreNavigatorOnline: true,
+    fetchFn: async () => {
+      fetchCalls += 1;
+      throw new Error("should not call fetch while throttled");
+    },
+  });
+  assert.equal(throttled.status, "skipped");
+  assert.equal(fetchCalls, 0);
+
+  // 3. After 24h while offline -> silent, license preserved
+  const t1 = t0 + licenseLease.LICENSE_LEASE_CHECK_INTERVAL_MS + 1000;
+  let revokedCount = 0;
+  const offline = await licenseLease.verifyOnlineLicenseLease({
+    storage,
+    now: t1,
+    ignoreNavigatorOnline: true,
+    fetchFn: async () => {
+      fetchCalls += 1;
+      throw new TypeError("network down");
+    },
+    onRevoked: () => {
+      revokedCount += 1;
+    },
+  });
+  assert.equal(offline.status, "offline");
+  assert.equal(fetchCalls, 1);
+  assert.equal(revokedCount, 0);
+  assert.ok(licenseLease.readStoredOnlineLicense(storage));
+
+  // 4. Server returns valid=false WITHOUT revoked=true -> license NOT cleared
+  const unchanged = await licenseLease.verifyOnlineLicenseLease({
+    storage,
+    now: t1,
+    ignoreNavigatorOnline: true,
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ code: "00000", data: { valid: false, expired: true } }),
+    }),
+    onRevoked: () => {
+      revokedCount += 1;
+    },
+  });
+  assert.equal(unchanged.status, "unchanged");
+  assert.equal(revokedCount, 0);
+  assert.ok(licenseLease.readStoredOnlineLicense(storage));
+
+  // 5. Server explicitly returns revoked=true -> clears stored metadata & invokes onRevoked
+  const t2 = t1 + licenseLease.LICENSE_LEASE_CHECK_INTERVAL_MS + 1000;
+  let revokedReason = "";
+  const revoked = await licenseLease.verifyOnlineLicenseLease({
+    storage,
+    now: t2,
+    ignoreNavigatorOnline: true,
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        code: "00000",
+        data: { valid: false, revoked: true, reason: "chargeback" },
+      }),
+    }),
+    onRevoked: (reason) => {
+      revokedCount += 1;
+      revokedReason = reason;
+    },
+  });
+  assert.equal(revoked.status, "revoked");
+  assert.equal(revokedCount, 1);
+  assert.equal(revokedReason, "chargeback");
+  assert.equal(licenseLease.readStoredOnlineLicense(storage), null);
 });
 
 function fakeTermRecord() {

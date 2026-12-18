@@ -7,7 +7,10 @@ import tailwindcss from "@tailwindcss/vite";
 const pkgJson = JSON.parse(
   fs.readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf-8")
 ) as { version?: string };
-const APP_VERSION = pkgJson.version || "0.9.1";
+if (!pkgJson.version?.trim()) {
+  throw new Error("package.json is missing a valid version field");
+}
+const APP_VERSION = pkgJson.version.trim();
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({

@@ -47,6 +47,14 @@ jobs:
         if: runner.os == 'Windows'
         run: python scripts/generate_mcp_catalog.py --check
 
+      - name: Verify 17-locale i18n JSON parity & NSIS languages
+        if: runner.os != 'Windows'
+        run: python3 scripts/check_i18n.py --locales-dir src/i18n/locales --tauri-conf src-tauri/tauri.conf.json
+
+      - name: Verify 17-locale i18n JSON parity & NSIS languages (Windows)
+        if: runner.os == 'Windows'
+        run: python scripts/check_i18n.py --locales-dir src/i18n/locales --tauri-conf src-tauri/tauri.conf.json
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

@@ -8,6 +8,7 @@ import {
   writeText as copyClipboard,
 } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl as openerOpenUrl } from "@tauri-apps/plugin-opener";
+import { APP_VERSION } from "./appVersion";
 import {
   decodeXshBytes,
   demoEngine,
@@ -17,7 +18,18 @@ import {
   WEB_DEFAULT_SNIPPETS,
 } from "./demoEngine";
 import { DEFAULT_HIGHLIGHT_RULES } from "./highlightEngine";
+import { getActiveLocale, translate } from "./i18nMessages";
+import {
+  clearStoredOnlineLicense,
+  LICENSE_LEASE_ERROR_BACKOFF_MS,
+  readStoredOnlineLicense,
+  verifyOnlineLicenseLease,
+  writeStoredOnlineLicense,
+} from "./licenseLease";
 import { decodeBase64ToBytes } from "./terminalRegistry";
+
+let leaseCheckInFlight: Promise<LicenseStatus | null> | null = null;
+let leaseLastNetworkFailAt = 0;
 import type {
   ActiveSessionSummary,
   AiChatRequest,
@@ -1469,16 +1481,15 @@ export const bridge = {
     if (isTauriRuntime()) {
       return callBackend<void>("open_data_dir");
     }
-    throw new Error("打开本地配置文件夹仅在桌面客户端中可用");
+    throw new Error(translate("bridge.desktopOnly.openDataDir", getActiveLocale()));
   },
 
   async getAppMeta(): Promise<AppMeta> {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<AppMeta>("get_app_meta");
     }
-    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0";
     return {
-      version: ver,
+      version: APP_VERSION,
       identifier: "cn.fwpt.arcshell",
       os: "browser",
       arch: "web",
@@ -1492,20 +1503,19 @@ export const bridge = {
     if (isTauriRuntime()) {
       return callBackend<void>("open_logs_dir");
     }
-    throw new Error("打开本地日志目录仅在桌面客户端中可用");
+    throw new Error(translate("bridge.desktopOnly.openLogsDir", getActiveLocale()));
   },
 
   async exportDiagnosticsReport(): Promise<string> {
     if (isTauriRuntime() || isOhosRuntime()) {
       return callBackend<string>("export_diagnostics_report");
     }
-    const ver = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.0";
     return [
       "======================================================================",
       "ArcShell 浏览器预览模式诊断报告 / Browser Preview Diagnostics Report",
       "======================================================================",
       `Generated (UTC): ${new Date().toISOString()}`,
-      `App Version:     ${ver}`,
+      `App Version:     ${APP_VERSION}`,
       `User-Agent:      ${typeof navigator !== "undefined" ? navigator.userAgent : "unknown"}`,
       "Note: Desktop/HarmonyOS native builds include rolling logs and crash reports.",
     ].join("\n");
@@ -1513,7 +1523,11 @@ export const bridge = {
 
   async getLicenseStatus(): Promise<LicenseStatus> {
     if (isTauriRuntime() || isOhosRuntime()) {
-      return callBackend<LicenseStatus>("get_license_status");
+      const status = await callBackend<LicenseStatus>("get_license_status");
+      if (status.state === "active") {
+        void this.verifyLicenseLeaseIfNeeded().catch(() => {});
+      }
+      return status;
     }
     return {
       state: "community_noncommercial",
@@ -1530,8 +1544,53 @@ export const bridge = {
       features: [],
       machineFingerprint: "AS-DEMO-WEB0-PREV-0000",
       boundToThisMachine: false,
-      message: "当前为个人非商业免费版（PolyForm Noncommercial 1.0.0）；商用请购买商业授权（admin@fwpt.cn）。",
+      message: translate("bridge.license.communityMessage", getActiveLocale()),
     };
+  },
+
+  async verifyLicenseLeaseIfNeeded(options?: {
+    force?: boolean;
+    timeoutMs?: number;
+  }): Promise<LicenseStatus | null> {
+    if (!(isTauriRuntime() || isOhosRuntime())) {
+      return null;
+    }
+    if (leaseCheckInFlight) {
+      return leaseCheckInFlight;
+    }
+    if (
+      !options?.force &&
+      leaseLastNetworkFailAt > 0 &&
+      Date.now() - leaseLastNetworkFailAt < LICENSE_LEASE_ERROR_BACKOFF_MS
+    ) {
+      return null;
+    }
+
+    const task = (async (): Promise<LicenseStatus | null> => {
+      let revokedStatus: LicenseStatus | null = null;
+      const outcome = await verifyOnlineLicenseLease({
+        force: options?.force,
+        timeoutMs: options?.timeoutMs,
+        onRevoked: async () => {
+          revokedStatus = await callBackend<LicenseStatus>("remove_license");
+        },
+      });
+      if (outcome.status === "offline") {
+        leaseLastNetworkFailAt = Date.now();
+      } else if (outcome.status !== "skipped") {
+        leaseLastNetworkFailAt = 0;
+      }
+      return revokedStatus;
+    })();
+
+    leaseCheckInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (leaseCheckInFlight === task) {
+        leaseCheckInFlight = null;
+      }
+    }
   },
 
   async activateLicense(licenseKey: string): Promise<LicenseStatus> {
@@ -1575,7 +1634,7 @@ export const bridge = {
             deviceId,
             deviceName: `ArcShell (${platform})-${deviceId.slice(-6)}`,
             platform,
-            appVersion: "0.9.1",
+            appVersion: APP_VERSION,
           }),
         });
         const json = (await resp.json().catch(() => ({}))) as {
@@ -1584,28 +1643,26 @@ export const bridge = {
           data?: { signedToken?: string; licenseCode?: string };
         };
         if (!resp.ok || json.code !== "00000" || !json.data?.signedToken) {
-          throw new Error(json.message || `激活码验证失败 (HTTP ${resp.status})`);
+          throw new Error(
+            json.message ||
+              translate("bridge.license.verifyFailed", getActiveLocale(), { status: resp.status })
+          );
         }
         resolvedKey = json.data.signedToken;
-        try {
-          localStorage.setItem(
-            "arcshell_online_license_v1",
-            JSON.stringify({ licenseCode: json.data.licenseCode || trimmed, deviceId }),
-          );
-        } catch {
-          // ignore
-        }
+        writeStoredOnlineLicense({
+          licenseCode: json.data.licenseCode || trimmed,
+          deviceId,
+        });
       }
       return callBackend<LicenseStatus>("activate_license", { licenseKey: resolvedKey });
     }
-    throw new Error("商业授权激活仅在桌面端或鸿蒙客户端中可用");
+    throw new Error(translate("bridge.license.desktopOnly", getActiveLocale()));
   },
 
   async removeLicense(): Promise<LicenseStatus> {
     try {
-      const rawSaved = localStorage.getItem("arcshell_online_license_v1");
-      if (rawSaved) {
-        const saved = JSON.parse(rawSaved) as { licenseCode?: string; deviceId?: string };
+      const saved = readStoredOnlineLicense();
+      if (saved) {
         if (saved.licenseCode && saved.deviceId) {
           await fetch("https://fwpt.cn/api/v1/inquiry/license/deactivate", {
             method: "POST",
@@ -1617,7 +1674,7 @@ export const bridge = {
             }),
           }).catch(() => {});
         }
-        localStorage.removeItem("arcshell_online_license_v1");
+        clearStoredOnlineLicense();
       }
     } catch {
       // ignore

@@ -1,8 +1,10 @@
-//! ArcShell 原生版本检查模块（参考小悦笔记 XyNote 架构）。
+//! ArcShell native update checker.
 //!
-//! 优先从国内镜像 `https://fwpt.cn/downloads/arcshell/latest.json?t=<unix_secs>` 拉取版本信息，
-//! 若镜像不可达或未报告更新则回退/交叉核验 GitHub Releases API，绕过 WebView CORS/CSP 限制，
-//! 并按当前平台、架构、便携/安装形态与 Linux 发行版自动匹配直链安装包。
+//! Queries the authoritative primary feed `https://fwpt.cn/downloads/arcshell/latest.json?t=<unix_secs>`
+//! directly from Rust (bypassing WebView CORS/CSP limits) and matches the installer asset for the
+//! current OS, CPU architecture, portable/installed mode, and Linux distribution.
+//! Any GitHub Releases fallback is strictly opt-in (`ARCSHELL_UPDATER_GITHUB_FALLBACK=1`) because
+//! the upstream repository may be private and return unauthenticated 404 responses.
 
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -496,13 +498,27 @@ fn fetch_json_text(
     match resp {
         Ok(r) => r
             .into_string()
-            .map_err(|e| format!("读取更新信息失败：{e}")),
+            .map_err(|e| format!("UPDATE_ERR_READ:{e}")),
         Err(ureq::Error::Status(403, _)) | Err(ureq::Error::Status(429, _)) => {
-            Err("检查太频繁，请稍后再试".to_string())
+            Err("UPDATE_ERR_RATE_LIMITED".to_string())
         }
-        Err(ureq::Error::Status(code, _)) => Err(format!("更新服务器返回错误（{code}）")),
-        Err(_) => Err("连不上更新服务器，请检查网络后再试".to_string()),
+        Err(ureq::Error::Status(code, _)) => Err(format!("UPDATE_ERR_HTTP:{code}")),
+        Err(_) => Err("UPDATE_ERR_NETWORK".to_string()),
     }
+}
+
+fn parse_bool_flag(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        )
+    })
+}
+
+fn github_fallback_enabled() -> bool {
+    let val = std::env::var("ARCSHELL_UPDATER_GITHUB_FALLBACK").ok();
+    parse_bool_flag(val.as_deref())
 }
 
 pub fn check(channel: &str, prefer_portable: bool) -> Result<UpdateCheckResult, String> {
@@ -519,65 +535,62 @@ pub fn check(channel: &str, prefer_portable: bool) -> Result<UpdateCheckResult, 
         .build();
 
     let manifest_url = cache_busted_url(DOMESTIC_MANIFEST_URL, now_secs);
-    let mut primary_err: Option<String> = None;
-    let domestic = match fetch_json_text(&agent, &manifest_url, current, "application/json") {
-        Ok(text) => serde_json::from_str::<DomesticManifest>(text.trim_start_matches('\u{feff}'))
+    let primary_err: String = match fetch_json_text(&agent, &manifest_url, current, "application/json") {
+        Ok(text) => {
+            if let Some(res) = serde_json::from_str::<DomesticManifest>(
+                text.trim_start_matches('\u{feff}'),
+            )
             .ok()
-            .and_then(|m| parse_domestic_manifest(m, current, ch, prefer_portable)),
-        Err(e) => {
-            primary_err = Some(e);
-            None
-        }
-    };
-
-    // If domestic mirror already found an update, return immediately (fast path for Mainland China).
-    if let Some(ref res) = domestic {
-        if res.has_update {
-            return Ok(res.clone());
-        }
-    }
-
-    // Cross-check GitHub Releases if mirror failed or reported no newer version.
-    let gh_result: Option<UpdateCheckResult> = if ch == "beta" {
-        fetch_json_text(
-            &agent,
-            GITHUB_RELEASES_ALL_API,
-            current,
-            "application/vnd.github+json",
-        )
-        .ok()
-        .and_then(|text| {
-            serde_json::from_str::<Vec<GithubRelease>>(text.trim_start_matches('\u{feff}')).ok()
-        })
-        .and_then(|list| list.into_iter().find(|r| !r.draft))
-        .and_then(|r| parse_github_release(r, current, "beta", prefer_portable))
-    } else {
-        fetch_json_text(
-            &agent,
-            GITHUB_RELEASES_API,
-            current,
-            "application/vnd.github+json",
-        )
-        .ok()
-        .and_then(|text| {
-            serde_json::from_str::<GithubRelease>(text.trim_start_matches('\u{feff}')).ok()
-        })
-        .filter(|r| !r.draft)
-        .and_then(|r| parse_github_release(r, current, "stable", prefer_portable))
-    };
-
-    match (domestic, gh_result) {
-        (Some(dom), Some(gh)) => {
-            if compare_semver(&gh.latest_version, &dom.latest_version) > 0 {
-                Ok(gh)
-            } else {
-                Ok(dom)
+            .and_then(|m| parse_domestic_manifest(m, current, ch, prefer_portable))
+            {
+                // Primary fwpt.cn manifest succeeded: return immediately whether up-to-date or not.
+                return Ok(res);
             }
+            "UPDATE_ERR_INVALID_PAYLOAD".to_string()
         }
-        (Some(dom), None) => Ok(dom),
-        (None, Some(gh)) => Ok(gh),
-        (None, None) => Err(primary_err.unwrap_or_else(|| "检查更新失败，请稍后重试".to_string())),
+        Err(e) => e,
+    };
+
+    // Guarded opt-in fallback to GitHub Releases only if explicitly enabled and primary feed failed.
+    if github_fallback_enabled() {
+        let gh_agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(4))
+            .timeout(Duration::from_secs(8))
+            .build();
+        let gh_result: Option<UpdateCheckResult> = if ch == "beta" {
+            fetch_json_text(
+                &gh_agent,
+                GITHUB_RELEASES_ALL_API,
+                current,
+                "application/vnd.github+json",
+            )
+            .ok()
+            .and_then(|text| {
+                serde_json::from_str::<Vec<GithubRelease>>(text.trim_start_matches('\u{feff}')).ok()
+            })
+            .and_then(|list| list.into_iter().find(|r| !r.draft))
+            .and_then(|r| parse_github_release(r, current, "beta", prefer_portable))
+        } else {
+            fetch_json_text(
+                &gh_agent,
+                GITHUB_RELEASES_API,
+                current,
+                "application/vnd.github+json",
+            )
+            .ok()
+            .and_then(|text| {
+                serde_json::from_str::<GithubRelease>(text.trim_start_matches('\u{feff}')).ok()
+            })
+            .filter(|r| !r.draft)
+            .and_then(|r| parse_github_release(r, current, "stable", prefer_portable))
+        };
+
+        if let Some(gh) = gh_result {
+            return Ok(gh);
+        }
     }
+
+    Err(primary_err)
 }
 
 #[cfg(test)]
@@ -638,5 +651,39 @@ mod tests {
             cache_busted_url("https://fwpt.cn/downloads/arcshell/latest.json", 123),
             "https://fwpt.cn/downloads/arcshell/latest.json?t=123"
         );
+    }
+
+    #[test]
+    fn github_fallback_flag_is_opt_in() {
+        assert!(!parse_bool_flag(None));
+        assert!(!parse_bool_flag(Some("")));
+        assert!(!parse_bool_flag(Some("0")));
+        assert!(!parse_bool_flag(Some("false")));
+        assert!(parse_bool_flag(Some("1")));
+        assert!(parse_bool_flag(Some("true")));
+        assert!(parse_bool_flag(Some("YES")));
+    }
+
+    #[test]
+    fn domestic_manifest_parses_primary_feed_cleanly() {
+        let raw = r#"{
+            "version": "0.9.2",
+            "minSupportedVersion": "0.4.0",
+            "releaseUrl": "https://fwpt.cn/arcshell.html#download",
+            "notes": "Primary feed release",
+            "assets": []
+        }"#;
+        let parsed: DomesticManifest = serde_json::from_str(raw).unwrap();
+        let up_to_date = parse_domestic_manifest(parsed.clone(), "0.9.2", "stable", false).unwrap();
+        assert!(!up_to_date.has_update);
+        assert_eq!(up_to_date.source, "fwpt");
+        assert_eq!(
+            up_to_date.release_url,
+            "https://fwpt.cn/arcshell.html#download"
+        );
+
+        let outdated = parse_domestic_manifest(parsed, "0.9.1", "stable", false).unwrap();
+        assert!(outdated.has_update);
+        assert_eq!(outdated.latest_version, "0.9.2");
     }
 }

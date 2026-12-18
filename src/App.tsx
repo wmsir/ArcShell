@@ -25,6 +25,7 @@ import {
   isOhosTouchDevice,
   isTauriRuntime,
 } from "./lib/bridge";
+import { APP_VERSION } from "./lib/appVersion";
 import {
   checkForUpdates,
   formatAssetSize,
@@ -465,7 +466,7 @@ export const App: React.FC = () => {
       return;
     }
     updateCheckedRef.current = true;
-    const currentVer = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.8.1";
+    const currentVer = APP_VERSION;
     const channel = settings.updateChannel === "beta" ? "beta" : "stable";
     let cancelled = false;
     let retryTimer: number | null = null;

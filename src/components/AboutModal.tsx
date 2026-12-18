@@ -18,12 +18,15 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { APP_VERSION } from "../lib/appVersion";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import {
   checkForUpdates,
   DOMESTIC_DOWNLOAD_PAGE,
   formatAssetSize,
   getCachedUpdateResult,
+  localizeUpdaterError,
   subscribeUpdateResult,
   type UpdateCheckResult,
 } from "../lib/updater";
@@ -39,6 +42,7 @@ const COMMERCIAL_LICENSE_URL =
   "https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md";
 
 export const AboutModal: React.FC = () => {
+  const { locale, t } = useI18n();
   const {
     aboutOpen,
     setAboutOpen,
@@ -70,8 +74,7 @@ export const AboutModal: React.FC = () => {
 
   const isOhos = isOhosRuntime();
   const isDesktop = isTauriRuntime();
-  const currentVersion =
-    meta?.version || (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.1");
+  const currentVersion = meta?.version || APP_VERSION;
   const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
   const autoCheck = settings.checkUpdates !== false;
 
@@ -86,14 +89,33 @@ export const AboutModal: React.FC = () => {
       setLegalDocTab(null);
       return;
     }
+    let disposed = false;
+    let unsubLicense: (() => void) | null = null;
     void bridge
       .getAppMeta()
-      .then((m) => setMeta(m))
+      .then((m) => {
+        if (!disposed) setMeta(m);
+      })
       .catch(() => {});
     void bridge
       .getLicenseStatus()
-      .then((st) => setLicenseStatus(st))
+      .then((st) => {
+        if (!disposed) setLicenseStatus(st);
+      })
       .catch(() => {});
+    void bridge
+      .subscribeLicenseUpdated((st) => {
+        if (!disposed) setLicenseStatus(st);
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unsubLicense = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unsubLicense?.();
+    };
   }, [aboutOpen]);
 
   useEffect(() => {
@@ -110,6 +132,8 @@ export const AboutModal: React.FC = () => {
 
   if (!aboutOpen) return null;
 
+  const formatError = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
   const handleCheckUpdate = async () => {
     setChecking(true);
     setUpdateError(null);
@@ -117,14 +141,17 @@ export const AboutModal: React.FC = () => {
       const res = await checkForUpdates(currentVersion, channel);
       setUpdateResult(res);
       if (res.hasUpdate) {
-        toast.info(`发现新版本 v${res.latestVersion}（来源：${res.source === "fwpt" ? "fwpt.cn 国内镜像" : "GitHub Releases"}）`);
+        const source =
+          res.source === "fwpt" ? t("about.update.sourceFwpt") : t("about.update.sourceGithub");
+        toast.info(t("about.update.newVersionToast", { version: res.latestVersion, source }));
       } else {
-        toast.success(`当前已是最新版本 (v${res.currentVersion})`);
+        toast.success(t("about.update.upToDate", { version: res.currentVersion }));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setUpdateError(`检查更新失败：${msg}`);
-      toast.error(`检查更新失败：${msg}`);
+      const msg = localizeUpdaterError(err, locale);
+      const formatted = t("about.update.checkFailed", { error: msg });
+      setUpdateError(formatted);
+      toast.error(formatted);
     } finally {
       setChecking(false);
     }
@@ -141,10 +168,10 @@ export const AboutModal: React.FC = () => {
         [{ name: "Diagnostics Report", extensions: ["txt", "log"] }]
       );
       if (saved) {
-        toast.success(`已导出脱敏诊断报告 → ${saved}`);
+        toast.success(t("about.diag.exportedToast", { path: saved }));
       }
     } catch (err) {
-      toast.error(`导出诊断报告失败：${String(err)}`);
+      toast.error(t("about.diag.exportFailed", { error: formatError(err) }));
     } finally {
       setExportingDiag(false);
     }
@@ -153,7 +180,7 @@ export const AboutModal: React.FC = () => {
   const handleActivateLicense = async (raw?: string) => {
     const token = (raw ?? licenseDraft).trim();
     if (!token) {
-      toast.error("请先粘贴或导入 Ed25519 商业授权码");
+      toast.error(t("about.license.emptyError"));
       return;
     }
     setActivatingLic(true);
@@ -162,9 +189,9 @@ export const AboutModal: React.FC = () => {
       setLicenseStatus(next);
       setLicenseDraft("");
       setShowLicBox(false);
-      toast.success(next.message || "商业授权已激活");
+      toast.success(t("about.license.activatedToast"));
     } catch (err) {
-      toast.error(`授权激活失败：${String(err)}`);
+      toast.error(t("about.license.activateFailed", { error: formatError(err) }));
     } finally {
       setActivatingLic(false);
     }
@@ -174,44 +201,68 @@ export const AboutModal: React.FC = () => {
     try {
       const next = await bridge.removeLicense();
       setLicenseStatus(next);
-      toast.info("已移除本地商业授权文件，恢复为个人非商业版");
+      toast.info(t("about.license.removedToast"));
     } catch (err) {
-      toast.error(`移除授权失败：${String(err)}`);
+      toast.error(t("about.license.removeFailed", { error: formatError(err) }));
     }
   };
 
+  const activeEditionLabel =
+    licenseStatus?.edition === "enterprise"
+      ? t("about.license.badgeEnterprise")
+      : licenseStatus?.edition === "team"
+      ? t("about.license.badgeTeam")
+      : t("about.license.badgePro");
+
   const licenseBadge = (() => {
     if (licenseStatus?.state === "active" && licenseStatus.commercialAllowed) {
-      const label =
-        licenseStatus.edition === "enterprise"
-          ? "企业商业授权"
-          : licenseStatus.edition === "team"
-          ? "团队商业版"
-          : "个人商业 Pro 版";
       return {
-        text: label,
+        text: activeEditionLabel,
         cls: "bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]",
       };
     }
     if (licenseStatus?.state === "expired") {
       return {
-        text: "商业授权已到期",
+        text: t("about.license.badgeExpired"),
         cls: "bg-[var(--sig-crimson)]/12 border-[var(--sig-crimson)]/40 text-[var(--sig-crimson)]",
       };
     }
     return {
-      text: "个人非商业免费版（商用需付费）",
+      text: t("about.license.badgeFree"),
       cls: "bg-[var(--sig-emerald)]/12 border-[var(--sig-emerald)]/30 text-[var(--sig-emerald)]",
     };
   })();
 
+  const licenseSummaryText = (() => {
+    if (!licenseStatus || licenseStatus.state === "community_noncommercial") {
+      return t("about.license.defaultMessage");
+    }
+    if (licenseStatus.state === "active") {
+      const licensee = licenseStatus.licensee || "-";
+      return licenseStatus.daysRemaining == null
+        ? t("about.license.activeSummaryPerpetual", {
+            edition: activeEditionLabel,
+            licensee,
+          })
+        : t("about.license.activeSummaryDays", {
+            edition: activeEditionLabel,
+            licensee,
+            days: licenseStatus.daysRemaining,
+          });
+    }
+    if (licenseStatus.state === "expired") {
+      return t("about.license.expiredMessage");
+    }
+    return licenseStatus.message || t("about.license.defaultMessage");
+  })();
+
   const modeLabel = isOhos
-    ? "HarmonyOS 原生端"
+    ? t("about.mode.ohos")
     : !isDesktop
-    ? "浏览器演示预览"
+    ? t("about.mode.browser")
     : meta?.portable
-    ? "绿色便携模式 (<exe>/config)"
-    : "标准安装版 (系统 AppData)";
+    ? t("about.mode.portable")
+    : t("about.mode.installed");
 
   return (
     <>
@@ -227,7 +278,7 @@ export const AboutModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <Info className="w-4 h-4 text-[var(--accent)]" />
             <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-              关于 ArcShell · 版本更新与本地诊断
+              {t("about.title")}
             </h2>
           </div>
           <button
@@ -254,7 +305,7 @@ export const AboutModal: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-                  跨平台 SSH / Telnet 终端、SFTP 双栏文件传输与服务器实时监控工作台
+                  {t("about.tagline")}
                 </p>
               </div>
               <span className={`px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium whitespace-nowrap ${licenseBadge.cls}`}>
@@ -264,30 +315,37 @@ export const AboutModal: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
               <div>
-                应用标识：<code className="font-mono-code text-[var(--text-primary)]">{meta?.identifier || "cn.fwpt.arcshell"}</code>
+                {t("about.appIdLabel")}{" "}
+                <code className="font-mono-code text-[var(--text-primary)]">{meta?.identifier || "cn.fwpt.arcshell"}</code>
               </div>
               <div>
-                运行平台：<code className="font-mono-code text-[var(--text-primary)]">{meta ? `${meta.os} / ${meta.arch}` : "detecting..."}</code>
+                {t("about.platformLabel")}{" "}
+                <code className="font-mono-code text-[var(--text-primary)]">
+                  {meta ? `${meta.os} / ${meta.arch}` : t("about.platformDetecting")}
+                </code>
               </div>
               <div className="sm:col-span-2">
-                运行形态：<span className="text-[var(--text-primary)]">{modeLabel}</span>
+                {t("about.modeLabel")}{" "}
+                <span className="text-[var(--text-primary)]">{modeLabel}</span>
               </div>
               <div className="sm:col-span-2">
-                版权主体：<span className="text-[var(--text-primary)]">fwpt.cn（陕ICP备2026025219号-1）</span>
+                {t("about.copyrightLabel")}{" "}
+                <span className="text-[var(--text-primary)]">{t("about.copyrightValue")}</span>
               </div>
               <div className="sm:col-span-2 text-[10.5px] text-[var(--text-muted)]">
-                遵循 PolyForm Noncommercial 1.0.0 协议：个人非商业免费；企业内部运维、商业项目交付及 AI/MCP 插件商用须付费授权（
-                <code className="font-mono-code text-[var(--accent)]">admin@fwpt.cn</code>）
+                {t("about.licenseSummaryPrefix")}
+                <code className="font-mono-code text-[var(--accent)]">admin@fwpt.cn</code>
+                {t("about.licenseSummarySuffix")}
               </div>
             </div>
           </div>
 
-          {/* Commercial Ed25519 Offline License Section */}
+          {/* Commercial License Section (Online AS-/FWP- Suite Pass + Ed25519 Offline) */}
           <div className="p-3.5 rounded-[8px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                 <Award className="w-3.5 h-3.5 text-[var(--sig-amber)]" />
-                <span>商业授权与离线激活 (Ed25519)</span>
+                <span>{t("about.license.sectionTitle")}</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -295,7 +353,7 @@ export const AboutModal: React.FC = () => {
                   onClick={() => void bridge.openUrl(COMMERCIAL_LICENSE_URL)}
                   className="inline-flex items-center gap-0.5 text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
                 >
-                  <span>商用报价与条款</span>
+                  <span>{t("about.license.pricingLink")}</span>
                   <ExternalLink className="w-2.5 h-2.5" />
                 </button>
                 <button
@@ -304,36 +362,39 @@ export const AboutModal: React.FC = () => {
                   className="h-6 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] text-[11px] font-medium text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
                 >
                   <KeyRound className="w-3 h-3 text-[var(--accent)]" />
-                  <span>{showLicBox ? "收起激活框" : "导入/激活授权码"}</span>
+                  <span>{showLicBox ? t("about.license.hideBox") : t("about.license.openBox")}</span>
                 </button>
               </div>
             </div>
 
             <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-              {licenseStatus?.message ||
-                "当前为个人非商业免费版（PolyForm Noncommercial 1.0.0）；企业或商业用途请购买商业授权。"}
+              {licenseSummaryText}
             </div>
 
             {licenseStatus?.state === "active" && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 p-2.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--accent)]/30 text-[11px]">
                 <div>
-                  授权主体：<span className="font-semibold text-[var(--text-primary)]">{licenseStatus.licensee}</span>
+                  {t("about.license.licenseeLabel")}{" "}
+                  <span className="font-semibold text-[var(--text-primary)]">{licenseStatus.licensee}</span>
                 </div>
                 <div>
-                  授权编号：<code className="font-mono-code text-[var(--accent)]">{licenseStatus.licenseId}</code>
+                  {t("about.license.licenseIdLabel")}{" "}
+                  <code className="font-mono-code text-[var(--accent)]">{licenseStatus.licenseId}</code>
                 </div>
                 <div>
-                  席位规模：
+                  {t("about.license.seatsLabel")}{" "}
                   <span className="text-[var(--text-primary)]">
-                    {licenseStatus.seats === 0 ? "站点不限席位" : `${licenseStatus.seats ?? 1} 席位`}
+                    {licenseStatus.seats === 0
+                      ? t("about.license.seatsUnlimited")
+                      : t("about.license.seatsCount", { count: licenseStatus.seats ?? 1 })}
                   </span>
                 </div>
                 <div>
-                  有效期：
+                  {t("about.license.validityLabel")}{" "}
                   <span className="text-[var(--text-primary)]">
                     {licenseStatus.daysRemaining == null
-                      ? "永久授权"
-                      : `剩余 ${licenseStatus.daysRemaining} 天`}
+                      ? t("about.license.perpetual")
+                      : t("about.license.daysRemaining", { days: licenseStatus.daysRemaining })}
                   </span>
                 </div>
                 <div className="sm:col-span-2 pt-1 flex justify-end">
@@ -343,7 +404,7 @@ export const AboutModal: React.FC = () => {
                     className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
-                    <span>移除本地授权</span>
+                    <span>{t("about.license.removeBtn")}</span>
                   </button>
                 </div>
               </div>
@@ -351,9 +412,9 @@ export const AboutModal: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span>本机设备指纹：</span>
+                <span>{t("about.license.fingerprintLabel")}</span>
                 <code className="font-mono-code text-[var(--text-primary)]">
-                  {licenseStatus?.machineFingerprint || "computing..."}
+                  {licenseStatus?.machineFingerprint || t("about.license.fingerprintComputing")}
                 </code>
               </div>
               {licenseStatus?.machineFingerprint && (
@@ -361,23 +422,26 @@ export const AboutModal: React.FC = () => {
                   type="button"
                   onClick={() => {
                     void bridge.copyText(licenseStatus.machineFingerprint);
-                    toast.success("已复制本机设备指纹，可随采购邮件发送至 admin@fwpt.cn");
+                    toast.success(t("about.license.fingerprintCopied"));
                   }}
                   className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer shrink-0"
                 >
                   <Copy className="w-3 h-3" />
-                  <span>复制设备指纹</span>
+                  <span>{t("about.license.copyFingerprint")}</span>
                 </button>
               )}
             </div>
 
             {showLicBox && (
               <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
+                <p className="text-[10.5px] text-[var(--text-muted)]">
+                  {t("about.license.formatsHint")}
+                </p>
                 <textarea
                   rows={3}
                   value={licenseDraft}
                   onChange={(e) => setLicenseDraft(e.target.value)}
-                  placeholder="粘贴激活码（AS-XXXX-XXXX-XXXX-XXXX）或离线证书（ARCSHELL-LIC-V1.<payload>.<signature>）..."
+                  placeholder={t("about.license.placeholder")}
                   className="w-full p-2 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-strong)] font-mono-code text-[11px] text-[var(--text-primary)] outline-none resize-y"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -397,7 +461,9 @@ export const AboutModal: React.FC = () => {
                             setLicenseDraft(txt.trim());
                             return handleActivateLicense(txt.trim());
                           })
-                          .catch((err) => toast.error(`读取授权文件失败：${String(err)}`));
+                          .catch((err) =>
+                            toast.error(t("about.license.readFileFailed", { error: formatError(err) }))
+                          );
                       }}
                     />
                     <button
@@ -406,7 +472,7 @@ export const AboutModal: React.FC = () => {
                       className="h-7 px-2.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
                     >
                       <Upload className="w-3 h-3 text-[var(--accent)]" />
-                      <span>选择 .lic 授权文件</span>
+                      <span>{t("about.license.chooseFileBtn")}</span>
                     </button>
                   </div>
                   <button
@@ -415,7 +481,7 @@ export const AboutModal: React.FC = () => {
                     onClick={() => void handleActivateLicense()}
                     className="h-7 px-3.5 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 disabled:opacity-50 text-[11.5px] font-semibold cursor-pointer"
                   >
-                    {activatingLic ? "验签中..." : "立即离线激活"}
+                    {activatingLic ? t("about.license.activating") : t("about.license.activateBtn")}
                   </button>
                 </div>
               </div>
@@ -427,13 +493,13 @@ export const AboutModal: React.FC = () => {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                 <RefreshCw className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>版本更新（优先国内镜像 fwpt.cn，自动回退 GitHub）</span>
+                <span>{t("about.update.sectionTitle")}</span>
               </div>
             </div>
 
             {isOhos ? (
               <p className="text-[11.5px] text-[var(--text-secondary)]">
-                当前为 HarmonyOS 原生端，请通过华为应用市场官方渠道获取版本更新。
+                {t("about.update.ohosNote")}
               </p>
             ) : (
               <>
@@ -446,7 +512,7 @@ export const AboutModal: React.FC = () => {
                         onChange={(e) => void updateSettings({ checkUpdates: e.target.checked })}
                         className="accent-[var(--accent)]"
                       />
-                      <span>启动时检查更新</span>
+                      <span>{t("about.update.autoCheckLabel")}</span>
                     </label>
                     <select
                       value={channel}
@@ -457,8 +523,8 @@ export const AboutModal: React.FC = () => {
                       }
                       className="h-7 px-2 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] outline-none"
                     >
-                      <option value="stable">稳定通道 (stable)</option>
-                      <option value="beta">预览通道 (beta)</option>
+                      <option value="stable">{t("about.update.channelStable")}</option>
+                      <option value="beta">{t("about.update.channelBeta")}</option>
                     </select>
                   </div>
 
@@ -469,7 +535,7 @@ export const AboutModal: React.FC = () => {
                     className="h-7 px-3 rounded-[5px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 disabled:opacity-50 text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${checking ? "animate-spin" : ""}`} />
-                    <span>{checking ? "检查中..." : "检查更新"}</span>
+                    <span>{checking ? t("about.update.checking") : t("about.update.checkBtn")}</span>
                   </button>
                 </div>
 
@@ -499,10 +565,10 @@ export const AboutModal: React.FC = () => {
                           <CheckCircle2 className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
                         )}
                         {updateResult.mandatoryUpgrade
-                          ? `重要安全更新：建议立即升级至 v${updateResult.latestVersion}`
+                          ? t("about.update.mandatoryTitle", { version: updateResult.latestVersion })
                           : updateResult.hasUpdate
-                          ? `发现新版本：v${updateResult.latestVersion}`
-                          : `当前已是最新版本 (v${updateResult.currentVersion})`}
+                          ? t("about.update.availableTitle", { version: updateResult.latestVersion })
+                          : t("about.update.upToDate", { version: updateResult.currentVersion })}
                       </span>
                       <span className="text-[10.5px] font-mono-code text-[var(--text-muted)]">
                         {updateResult.source === "fwpt" ? "fwpt.cn" : "GitHub"} · {updateResult.channel}
@@ -523,7 +589,7 @@ export const AboutModal: React.FC = () => {
                           >
                             <Download className="w-3 h-3" />
                             <span>
-                              下载安装包
+                              {t("about.update.downloadBtn")}
                               {formatAssetSize(updateResult.assetSize)
                                 ? ` (${formatAssetSize(updateResult.assetSize)})`
                                 : ""}
@@ -536,7 +602,7 @@ export const AboutModal: React.FC = () => {
                           className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                         >
                           <ExternalLink className="w-3 h-3" />
-                          <span>打开发布页面</span>
+                          <span>{t("about.update.openReleaseBtn")}</span>
                         </button>
                       </div>
                     )}
@@ -550,14 +616,14 @@ export const AboutModal: React.FC = () => {
           <div className="p-3.5 rounded-[8px] bg-[var(--bg-void)] border border-[var(--border-hairline)] space-y-2.5">
             <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--sig-emerald)]" />
-              <span>本地诊断日志与崩溃记录（自动脱敏 · 绝不自动上传）</span>
+              <span>{t("about.diag.sectionTitle")}</span>
             </div>
             <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-              遇到连接失败或闪退时，可一键导出包含近期运行日志与崩溃堆栈的纯文本诊断报告。导出前系统已自动过滤密码、私钥 PEM、Bearer Token 与代理凭据。
+              {t("about.diag.description")}
             </p>
             {meta?.logsDir && (
               <div className="text-[10.5px] font-mono-code text-[var(--text-muted)] truncate">
-                日志目录：{meta.logsDir}
+                {t("about.diag.logsDirLabel")} {meta.logsDir}
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -568,7 +634,7 @@ export const AboutModal: React.FC = () => {
                 className="h-7 px-3 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] text-[11.5px] font-medium text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{exportingDiag ? "正在生成..." : "导出脱敏诊断包"}</span>
+                <span>{exportingDiag ? t("about.diag.exporting") : t("about.diag.exportBtn")}</span>
               </button>
               {isDesktop && (
                 <button
@@ -576,12 +642,14 @@ export const AboutModal: React.FC = () => {
                   onClick={() =>
                     void bridge
                       .openLogsDir()
-                      .catch((err) => toast.error(`打开日志目录失败：${String(err)}`))
+                      .catch((err) =>
+                        toast.error(t("about.diag.openLogsFailed", { error: formatError(err) }))
+                      )
                   }
                   className="h-7 px-3 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
-                  <span>打开日志目录</span>
+                  <span>{t("about.diag.openLogsBtn")}</span>
                 </button>
               )}
             </div>
@@ -595,25 +663,25 @@ export const AboutModal: React.FC = () => {
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
               <ExternalLink className="w-3 h-3" />
-              <span>产品官网</span>
+              <span>{t("about.links.website")}</span>
             </button>
             <button
               type="button"
-              aria-label="在软件内查看隐私政策"
+              aria-label={t("about.links.privacyAria")}
               onClick={() => setLegalDocTab("privacy")}
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
               <FileText className="w-3 h-3" />
-              <span>隐私政策</span>
+              <span>{t("about.links.privacy")}</span>
             </button>
             <button
               type="button"
-              aria-label="在软件内查看用户协议 (EULA)"
+              aria-label={t("about.links.termsAria")}
               onClick={() => setLegalDocTab("terms")}
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
               <FileText className="w-3 h-3" />
-              <span>用户协议 (EULA)</span>
+              <span>{t("about.links.terms")}</span>
             </button>
             <button
               type="button"
@@ -621,7 +689,7 @@ export const AboutModal: React.FC = () => {
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
               <ExternalLink className="w-3 h-3" />
-              <span>第三方开源声明</span>
+              <span>{t("about.links.notices")}</span>
             </button>
             <button
               type="button"
@@ -632,7 +700,7 @@ export const AboutModal: React.FC = () => {
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
               <MessageSquarePlus className="w-3 h-3" />
-              <span>意见反馈 / 官方工单</span>
+              <span>{t("about.links.feedback")}</span>
             </button>
           </div>
         </div>

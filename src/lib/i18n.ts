@@ -10,6 +10,7 @@ import {
   getPhrasesForLocale,
   isRtlLocale,
   normalizeLocale,
+  setActiveLocale,
   setHostInitialLocale,
   translate,
   type LocaleId,
@@ -26,10 +27,12 @@ export {
   formatLocaleDate,
   formatLocaleDateTime,
   formatLocaleNumber,
+  getActiveLocale,
   getLocaleMeta,
   isRtlLocale,
   matchLocaleTag,
   normalizeLocale,
+  setActiveLocale,
   setHostInitialLocale,
   translate,
   type LocaleId,
@@ -51,6 +54,7 @@ function getCompiled(loc: LocaleId): CompiledArcDict {
 export function applyArcShellLocale(rawLocale?: string | null): LocaleId {
   initArcDomObserver();
   const loc = normalizeLocale(rawLocale);
+  setActiveLocale(loc);
   if (typeof document !== "undefined" && document.documentElement) {
     const meta = getLocaleMeta(loc);
     document.documentElement.lang = meta.bcp47;
@@ -76,6 +80,7 @@ export function initArcShellHostLocale(hostRaw?: string | null, savedPref?: stri
 
 export function useI18n() {
   const locale: LocaleId = normalizeLocale(useAppStore((s) => s.settings.locale));
-  const t = (key: MessageKey): string => translate(key, locale);
+  const t = (key: MessageKey, params?: Record<string, string | number>): string =>
+    translate(key, locale, params);
   return { locale, t };
 }

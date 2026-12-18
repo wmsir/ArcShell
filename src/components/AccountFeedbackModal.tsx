@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { APP_VERSION } from "../lib/appVersion";
 import { bridge } from "../lib/bridge";
 import type { LegalDocTab } from "../lib/legalDocs";
 import { useAppStore } from "../store/useAppStore";
@@ -198,7 +199,7 @@ export const AccountFeedbackModal: React.FC = () => {
         diagnosticsSummary: includeDiag
           ? {
               app: "ArcShell",
-              version: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.9.1",
+              version: APP_VERSION,
               hostCount: hosts.length,
               userAgent: navigator.userAgent.slice(0, 120),
             }

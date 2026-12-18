@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getActiveLocale, translate } from "./i18nMessages";
 import type { UpdateChannel } from "../types";
 
 export const DOMESTIC_UPDATE_MANIFEST = "https://fwpt.cn/downloads/arcshell/latest.json";
@@ -245,6 +246,32 @@ function appendCacheBuster(url: string): string {
   return `${url}${sep}t=${Math.floor(Date.now() / 1000)}`;
 }
 
+export function localizeUpdaterError(err: unknown, locale?: string | null): string {
+  const loc = locale ?? getActiveLocale();
+  const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
+  if (!raw || raw === "UPDATE_ERR_GENERIC") {
+    return translate("updater.err.generic", loc);
+  }
+  if (raw === "UPDATE_ERR_RATE_LIMITED") {
+    return translate("updater.err.rateLimited", loc);
+  }
+  if (raw === "UPDATE_ERR_NETWORK") {
+    return translate("updater.err.network", loc);
+  }
+  if (raw === "UPDATE_ERR_INVALID_PAYLOAD" || raw === "Invalid release payload") {
+    return translate("updater.err.invalidPayload", loc);
+  }
+  if (raw.startsWith("UPDATE_ERR_HTTP:")) {
+    const code = raw.slice("UPDATE_ERR_HTTP:".length).trim() || "500";
+    return translate("updater.err.httpStatus", loc, { code });
+  }
+  if (raw.startsWith("UPDATE_ERR_READ:")) {
+    const error = raw.slice("UPDATE_ERR_READ:".length).trim() || "unknown";
+    return translate("updater.err.readFailed", loc, { error });
+  }
+  return raw;
+}
+
 async function fetchJsonWithTimeout<T>(
   url: string,
   headers: Record<string, string>,
@@ -259,10 +286,23 @@ async function fetchJsonWithTimeout<T>(
       cache: "no-store",
       signal: controller.signal,
     });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
+    if (resp.status === 403 || resp.status === 429) {
+      throw new Error("UPDATE_ERR_RATE_LIMITED");
     }
-    return (await resp.json()) as T;
+    if (!resp.ok) {
+      throw new Error(`UPDATE_ERR_HTTP:${resp.status}`);
+    }
+    try {
+      return (await resp.json()) as T;
+    } catch (parseErr) {
+      const detail = parseErr instanceof Error ? parseErr.message : String(parseErr);
+      throw new Error(`UPDATE_ERR_READ:${detail}`);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("UPDATE_ERR_")) {
+      throw err;
+    }
+    throw new Error("UPDATE_ERR_NETWORK");
   } finally {
     globalThis.clearTimeout(timer);
   }
@@ -278,7 +318,7 @@ function isTauriDesktop(): boolean {
 /**
  * Checks for updates via native Rust backend in Tauri desktop (immune to WebView CORS/CSP
  * and capable of matching exact platform/arch/portable installers), falling back to
- * cache-busted JS fetch in browser preview or Node test environments.
+ * cache-busted JS fetch against fwpt.cn in browser preview or Node test environments.
  */
 export async function checkForUpdates(
   currentVersion: string,
@@ -300,64 +340,17 @@ export async function checkForUpdates(
     return normalized;
   }
 
-  // 1. Primary: domestic mirror manifest on fwpt.cn (with cache-busting timestamp)
-  let domesticResult: UpdateCheckResult | null = null;
-  try {
-    const manifest = await fetchJsonWithTimeout<DomesticManifestPayload>(
-      appendCacheBuster(DOMESTIC_UPDATE_MANIFEST),
-      { Accept: "application/json" },
-      Math.min(timeoutMs, 5000)
-    );
-    domesticResult = parseDomesticManifest(manifest, currentVersion, channel);
-    if (domesticResult && domesticResult.hasUpdate) {
-      setCachedUpdateResult(domesticResult);
-      return domesticResult;
-    }
-  } catch {
-    // Fall through cleanly to GitHub Releases API
-  }
-
-  // 2. Fallback / cross-check: GitHub Releases API
-  let githubResult: UpdateCheckResult | null = null;
-  try {
-    if (channel === "beta") {
-      const releases = await fetchJsonWithTimeout<GithubReleasePayload[]>(
-        GITHUB_RELEASES_ALL_API,
-        { Accept: "application/vnd.github+json" },
-        timeoutMs
-      );
-      const candidate = (Array.isArray(releases) ? releases : []).find((r) => !r.draft);
-      if (candidate) {
-        githubResult = parseGithubRelease(candidate, currentVersion, "beta");
-      }
-    } else {
-      const data = await fetchJsonWithTimeout<GithubReleasePayload>(
-        GITHUB_RELEASES_API,
-        { Accept: "application/vnd.github+json" },
-        timeoutMs
-      );
-      githubResult = parseGithubRelease(data, currentVersion, "stable");
-    }
-  } catch {
-    // Keep domestic result if GitHub is unavailable
-  }
-
-  if (domesticResult && githubResult) {
-    const chosen =
-      compareSemver(githubResult.latestVersion, domesticResult.latestVersion) > 0
-        ? githubResult
-        : domesticResult;
-    setCachedUpdateResult(chosen);
-    return chosen;
-  }
+  // Primary authoritative manifest on fwpt.cn (with cache-busting timestamp)
+  const manifest = await fetchJsonWithTimeout<DomesticManifestPayload>(
+    appendCacheBuster(DOMESTIC_UPDATE_MANIFEST),
+    { Accept: "application/json" },
+    Math.min(timeoutMs, 6000)
+  );
+  const domesticResult = parseDomesticManifest(manifest, currentVersion, channel);
   if (domesticResult) {
     setCachedUpdateResult(domesticResult);
     return domesticResult;
   }
-  if (githubResult) {
-    setCachedUpdateResult(githubResult);
-    return githubResult;
-  }
 
-  throw new Error("Invalid release payload");
+  throw new Error("UPDATE_ERR_INVALID_PAYLOAD");
 }

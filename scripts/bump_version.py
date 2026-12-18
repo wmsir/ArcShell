@@ -2,7 +2,7 @@
 """
 Single-source version synchronization tool for ArcShell.
 
-Keeps all 9 version files in lockstep:
+Keeps all 10 version files in lockstep:
   1. Cargo.toml                                                      ([workspace.package] version)
   2. crates/arcshell-ohos/Cargo.toml                                 ([package] version — excluded from workspace)
   3. src-tauri/tauri.conf.json                                       (version)
@@ -12,6 +12,7 @@ Keeps all 9 version files in lockstep:
   7. harmonyos/AppScope/app.json5                                    (versionName & versionCode)
   8. harmonyos/entry/oh-package.json5                                (version)
   9. harmonyos/entry/src/main/cpp/types/libarcshell_ohos/oh-package.json5 (version)
+ 10. website/index.html                                              (hero version pill)
 
 Usage:
   python scripts/bump_version.py --check
@@ -94,6 +95,10 @@ def read_versions() -> dict[str, str]:
     napi_oh = napi_oh_path.read_text(encoding="utf-8")
     nv = re.search(r'"version"\s*:\s*"([^"]+)"', napi_oh)
     versions["harmonyos/.../libarcshell_ohos/oh-package.json5"] = nv.group(1) if nv else "<missing>"
+
+    website_html = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    wv = re.search(r'<div class="pill">v(\d+\.\d+\.\d+)\s*·', website_html)
+    versions["website/index.html"] = wv.group(1) if wv else "<missing>"
 
     return versions
 
@@ -244,7 +249,20 @@ def write_versions(new_version: str) -> int:
         raise RuntimeError("Failed to update version in libarcshell_ohos/oh-package.json5")
     napi_oh_path.write_text(napi_oh_text, encoding="utf-8", newline="\n")
 
-    print(f"Updated all 9 version files to v{new_version} (HarmonyOS versionCode={new_code}).")
+    # 10. website/index.html
+    website_path = ROOT / "website" / "index.html"
+    website_text = website_path.read_text(encoding="utf-8")
+    website_text, n = re.subn(
+        r'(<div class="pill">v)(\d+\.\d+\.\d+)(\s*·)',
+        rf"\g<1>{new_version}\g<3>",
+        website_text,
+        count=1,
+    )
+    if n != 1:
+        raise RuntimeError("Failed to update version pill in website/index.html")
+    website_path.write_text(website_text, encoding="utf-8", newline="\n")
+
+    print(f"Updated all 10 version files to v{new_version} (HarmonyOS versionCode={new_code}).")
     return check_versions()
 
 

@@ -113,6 +113,15 @@ export type MessageKey = keyof typeof enPkg.messages;
 
 const VALID_CODES = new Set<string>(SUPPORTED_LOCALES.map((l) => l.code));
 let hostInitialLocale: LocaleId | null = null;
+let currentActiveLocale: LocaleId | null = null;
+
+export function setActiveLocale(locale: LocaleId): void {
+  currentActiveLocale = locale;
+}
+
+export function getActiveLocale(): LocaleId {
+  return currentActiveLocale ?? detectSystemLocale();
+}
 
 export function isRtlLocale(locale: LocaleId): boolean {
   return locale === "ar";
@@ -212,9 +221,17 @@ export function normalizeLocale(raw?: string | null): LocaleId {
   return matchLocaleTag(clean) ?? FALLBACK_LOCALE;
 }
 
-export function translate(key: MessageKey, locale?: string | null): string {
+export function translate(
+  key: MessageKey,
+  locale?: string | null,
+  params?: Record<string, string | number>
+): string {
   const loc = normalizeLocale(locale);
-  return MESSAGES[loc]?.[key] ?? MESSAGES.en[key] ?? key;
+  const template = MESSAGES[loc]?.[key] ?? MESSAGES.en[key] ?? key;
+  if (!params) return template;
+  return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match
+  );
 }
 
 export function getPhrasesForLocale(locale: LocaleId): Record<string, string> {
