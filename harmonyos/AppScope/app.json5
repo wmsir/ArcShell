@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "cn.fwpt.arcshell",
     "vendor": "fwpt.cn",
-    "versionCode": 9001000,
-    "versionName": "0.9.1",
+    "versionCode": 9002000,
+    "versionName": "0.9.2",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
