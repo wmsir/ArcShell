@@ -93,7 +93,7 @@ export const PrivacyConsentModal: React.FC = () => {
             </li>
             <li>
               <strong>联网说明</strong>：除您主动发起的 SSH / Telnet / SFTP 连接外，桌面端仅在您允许检查更新时访问{" "}
-              <code className="font-mono-code">fwpt.cn</code> 或 GitHub Releases 公开版本元数据（可在设置或下方随时关闭，物理隔离内网建议关闭）。
+              <code className="font-mono-code">fwpt.cn</code> 官方更新通道公开版本元数据（可在设置或下方随时关闭，物理隔离内网建议关闭）。
             </li>
             <li>
               <strong>开源与商业授权边界</strong>：个人学习与非商业自用依据{" "}

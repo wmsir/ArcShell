@@ -140,7 +140,7 @@ export const TerminalStage: React.FC = () => {
                 <span className="text-[11px] font-mono-code text-[var(--text-secondary)]">
                   {isOhosRuntime()
                     ? "ArcShell · HarmonyOS Remote Workbench"
-                    : "ArcShell · Rust + Tauri 2.0 Remote Workbench"}
+                    : "ArcShell · Cross-Platform Secure Terminal Workbench"}
                 </span>
               </div>
               <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">

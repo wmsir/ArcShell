@@ -11,10 +11,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DOMESTIC_MANIFEST_URL: &str = "https://fwpt.cn/downloads/arcshell/latest.json";
 const DOMESTIC_DOWNLOAD_PAGE: &str = "https://fwpt.cn/arcshell.html";
-const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/wmsir/ArcShell/releases/latest";
-const GITHUB_RELEASES_ALL_API: &str =
-    "https://api.github.com/repos/wmsir/ArcShell/releases?per_page=10";
-const GITHUB_RELEASES_PAGE: &str = "https://github.com/wmsir/ArcShell/releases";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -72,24 +68,6 @@ struct DomesticManifest {
     published_at: Option<String>,
     #[serde(default, rename = "published_at")]
     published_at_snake: Option<String>,
-    #[serde(default)]
-    assets: Vec<RemoteAsset>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct GithubRelease {
-    #[serde(default)]
-    tag_name: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    html_url: Option<String>,
-    #[serde(default)]
-    body: Option<String>,
-    #[serde(default)]
-    published_at: Option<String>,
-    #[serde(default)]
-    draft: bool,
     #[serde(default)]
     assets: Vec<RemoteAsset>,
 }
@@ -193,10 +171,7 @@ pub fn compare_semver(a: &str, b: &str) -> i32 {
 pub fn sanitize_release_url(raw: Option<&str>, fallback: &str) -> String {
     if let Some(val) = raw {
         let trimmed = val.trim();
-        if trimmed.starts_with("https://fwpt.cn/")
-            || trimmed == "https://fwpt.cn"
-            || trimmed.starts_with("https://github.com/wmsir/ArcShell/")
-        {
+        if trimmed.starts_with("https://fwpt.cn/") || trimmed == "https://fwpt.cn" {
             return trimmed.to_string();
         }
     }
@@ -442,45 +417,6 @@ fn parse_domestic_manifest(
     })
 }
 
-fn parse_github_release(
-    data: GithubRelease,
-    current_version: &str,
-    channel: &str,
-    prefer_portable: bool,
-) -> Option<UpdateCheckResult> {
-    let raw_ver = data
-        .tag_name
-        .or_else(|| data.name.clone())
-        .unwrap_or_default();
-    let latest_version = normalize_version(&raw_ver);
-    if latest_version.is_empty() {
-        return None;
-    }
-    let current_norm = normalize_version(current_version);
-    let (asset_url, asset_name, asset_size) = pick_asset_fields(&data.assets, prefer_portable);
-
-    Some(UpdateCheckResult {
-        current_version: current_norm.clone(),
-        has_update: compare_semver(&latest_version, &current_norm) > 0,
-        mandatory_upgrade: false,
-        min_supported_version: None,
-        release_url: sanitize_release_url(data.html_url.as_deref(), GITHUB_RELEASES_PAGE),
-        release_name: data
-            .name
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("v{latest_version}")),
-        latest_version,
-        release_notes: data.body.unwrap_or_default().trim().to_string(),
-        published_at: data.published_at.unwrap_or_default().trim().to_string(),
-        source: "github".to_string(),
-        channel: channel.to_string(),
-        asset_url,
-        asset_name,
-        asset_size,
-    })
-}
-
 fn fetch_json_text(
     agent: &ureq::Agent,
     url: &str,
@@ -507,6 +443,7 @@ fn fetch_json_text(
     }
 }
 
+#[allow(dead_code)]
 fn parse_bool_flag(raw: Option<&str>) -> bool {
     raw.is_some_and(|v| {
         matches!(
@@ -516,9 +453,9 @@ fn parse_bool_flag(raw: Option<&str>) -> bool {
     })
 }
 
+#[allow(dead_code)]
 fn github_fallback_enabled() -> bool {
-    let val = std::env::var("ARCSHELL_UPDATER_GITHUB_FALLBACK").ok();
-    parse_bool_flag(val.as_deref())
+    false
 }
 
 pub fn check(channel: &str, prefer_portable: bool) -> Result<UpdateCheckResult, String> {
@@ -550,45 +487,6 @@ pub fn check(channel: &str, prefer_portable: bool) -> Result<UpdateCheckResult, 
         }
         Err(e) => e,
     };
-
-    // Guarded opt-in fallback to GitHub Releases only if explicitly enabled and primary feed failed.
-    if github_fallback_enabled() {
-        let gh_agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(4))
-            .timeout(Duration::from_secs(8))
-            .build();
-        let gh_result: Option<UpdateCheckResult> = if ch == "beta" {
-            fetch_json_text(
-                &gh_agent,
-                GITHUB_RELEASES_ALL_API,
-                current,
-                "application/vnd.github+json",
-            )
-            .ok()
-            .and_then(|text| {
-                serde_json::from_str::<Vec<GithubRelease>>(text.trim_start_matches('\u{feff}')).ok()
-            })
-            .and_then(|list| list.into_iter().find(|r| !r.draft))
-            .and_then(|r| parse_github_release(r, current, "beta", prefer_portable))
-        } else {
-            fetch_json_text(
-                &gh_agent,
-                GITHUB_RELEASES_API,
-                current,
-                "application/vnd.github+json",
-            )
-            .ok()
-            .and_then(|text| {
-                serde_json::from_str::<GithubRelease>(text.trim_start_matches('\u{feff}')).ok()
-            })
-            .filter(|r| !r.draft)
-            .and_then(|r| parse_github_release(r, current, "stable", prefer_portable))
-        };
-
-        if let Some(gh) = gh_result {
-            return Ok(gh);
-        }
-    }
 
     Err(primary_err)
 }

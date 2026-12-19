@@ -6,11 +6,8 @@ export const DOMESTIC_UPDATE_MANIFEST = "https://fwpt.cn/downloads/arcshell/late
 export const DOMESTIC_DOWNLOAD_PAGE = "https://fwpt.cn/arcshell.html";
 export const PRIVACY_POLICY_URL = "https://fwpt.cn/arcshell-privacy.html";
 export const TERMS_URL = "https://fwpt.cn/arcshell-terms.html";
-export const GITHUB_RELEASES_API = "https://api.github.com/repos/wmsir/ArcShell/releases/latest";
-export const GITHUB_RELEASES_ALL_API =
-  "https://api.github.com/repos/wmsir/ArcShell/releases?per_page=10";
-export const GITHUB_RELEASES_PAGE = "https://github.com/wmsir/ArcShell/releases";
-export const GITHUB_ISSUES_PAGE = "https://github.com/wmsir/ArcShell/issues";
+export const OFFICIAL_RELEASES_PAGE = "https://fwpt.cn/arcshell.html#download";
+export const OFFICIAL_SUPPORT_PAGE = "https://fwpt.cn/arcshell.html";
 export const CURRENT_PRIVACY_CONSENT_VERSION = "2026-12-07";
 
 const SKIPPED_VERSION_KEY = "arcshell.skippedUpdateVersion";
@@ -151,8 +148,7 @@ export function sanitizeReleaseUrl(
     const trimmed = raw.trim();
     if (
       trimmed.startsWith("https://fwpt.cn/") ||
-      trimmed === "https://fwpt.cn" ||
-      trimmed.startsWith("https://github.com/wmsir/ArcShell/")
+      trimmed === "https://fwpt.cn"
     ) {
       return trimmed;
     }
@@ -232,7 +228,7 @@ export function parseGithubRelease(
     hasUpdate: compareSemver(latestVersion, currentNorm) > 0,
     mandatoryUpgrade: false,
     minSupportedVersion: null,
-    releaseUrl: sanitizeReleaseUrl(data.html_url, GITHUB_RELEASES_PAGE),
+    releaseUrl: sanitizeReleaseUrl(data.html_url, DOMESTIC_DOWNLOAD_PAGE),
     releaseName: (data.name || `v${latestVersion}`).trim(),
     releaseNotes: (data.body || "").trim(),
     publishedAt: (data.published_at || "").trim(),

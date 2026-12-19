@@ -49,7 +49,6 @@
         "url": "https://fwpt.cn/arcshell.html"
       },
       "homepage": "https://fwpt.cn/arcshell.html",
-      "repository": "https://github.com/wmsir/ArcShell",
       "category": "devops",
       "labels": [
         "local-first",

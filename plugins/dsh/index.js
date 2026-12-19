@@ -15,7 +15,7 @@ import path from "node:path";
 
 export const name = "dsh-arcshell";
 export const ARCSHELL_DOWNLOAD_URL = "https://fwpt.cn/arcshell.html";
-export const ARCSHELL_RELEASES_URL = "https://github.com/wmsir/ArcShell/releases";
+export const ARCSHELL_RELEASES_URL = "https://fwpt.cn/arcshell.html#download";
 
 /**
  * Resolve the local `arcshell-mcp` executable across Windows, macOS, and Linux.

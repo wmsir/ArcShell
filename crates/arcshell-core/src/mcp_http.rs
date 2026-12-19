@@ -410,7 +410,7 @@ async fn handle_http_connection(
                 "authorization_servers": [format!("http://{host_hdr}")],
                 "bearer_methods_supported": ["header"],
                 "scopes_supported": ["arcshell:read", "arcshell:exec", "arcshell:sftp"],
-                "resource_documentation": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/security-model.md"
+                "resource_documentation": "https://fwpt.cn/arcshell.html#mcp"
             }),
         )
         .await?;

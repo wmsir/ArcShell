@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 const ARCSHELL_DOWNLOAD_URL: &str = "https://fwpt.cn/arcshell.html";
-const ARCSHELL_RELEASES_URL: &str = "https://github.com/wmsir/ArcShell/releases";
+const ARCSHELL_RELEASES_URL: &str = "https://fwpt.cn/arcshell.html#download";
 
 struct CliOptions {
     standalone: bool,

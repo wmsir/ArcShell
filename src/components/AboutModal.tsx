@@ -36,10 +36,8 @@ import { useShallow } from "zustand/react/shallow";
 import type { AppMeta, LicenseStatus, UpdateChannel } from "../types";
 import { LegalDocModal } from "./LegalDocModal";
 
-const THIRD_PARTY_NOTICES_URL =
-  "https://github.com/wmsir/ArcShell/blob/main/THIRD-PARTY-NOTICES.md";
-const COMMERCIAL_LICENSE_URL =
-  "https://github.com/wmsir/ArcShell/blob/main/COMMERCIAL-LICENSE.md";
+const THIRD_PARTY_NOTICES_URL = "https://fwpt.cn/arcshell-terms.html";
+const COMMERCIAL_LICENSE_URL = "https://fwpt.cn/arcshell.html#pricing";
 
 export const AboutModal: React.FC = () => {
   const { locale, t } = useI18n();
@@ -571,7 +569,7 @@ export const AboutModal: React.FC = () => {
                           : t("about.update.upToDate", { version: updateResult.currentVersion })}
                       </span>
                       <span className="text-[10.5px] font-mono-code text-[var(--text-muted)]">
-                        {updateResult.source === "fwpt" ? "fwpt.cn" : "GitHub"} · {updateResult.channel}
+                        {updateResult.source === "fwpt" ? "fwpt.cn" : t("about.update.sourceFwpt")} · {updateResult.channel}
                       </span>
                     </div>
                     {updateResult.releaseNotes && (
