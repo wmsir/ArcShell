@@ -2,8 +2,8 @@ import type { ITheme } from "@xterm/xterm";
 import type { TerminalThemeId, UiThemeId } from "../types";
 
 export const UI_THEMES: Array<{ id: UiThemeId; label: string; dot: string }> = [
-  { id: "light", label: "Nordic Paper (明亮)", dot: "#0284C7" },
-  { id: "obsidian", label: "Obsidian Slate", dot: "#38BDF8" },
+  { id: "light", label: "FWPT Gallery (明亮)", dot: "#004CCD" },
+  { id: "obsidian", label: "Obsidian Slate", dot: "#B4C5FF" },
   { id: "amber", label: "Midnight Amber", dot: "#F59E0B" },
 ];
 
@@ -11,11 +11,11 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   "arc-obsidian": {
     label: "Arc Obsidian",
     theme: {
-      background: "#0B0E14",
-      foreground: "#E6EDF7",
-      cursor: "#38BDF8",
-      cursorAccent: "#0B0E14",
-      selectionBackground: "rgba(56, 189, 248, 0.28)",
+      background: "#11131C",
+      foreground: "#E1E1EE",
+      cursor: "#B4C5FF",
+      cursorAccent: "#11131C",
+      selectionBackground: "rgba(15, 98, 254, 0.30)",
       black: "#151B26",
       red: "#F87171",
       green: "#34D399",
@@ -90,10 +90,10 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
     label: "Nord Light",
     theme: {
       background: "#FFFFFF",
-      foreground: "#0F172A",
-      cursor: "#0284C7",
+      foreground: "#191B24",
+      cursor: "#004CCD",
       cursorAccent: "#FFFFFF",
-      selectionBackground: "rgba(2, 132, 199, 0.20)",
+      selectionBackground: "rgba(0, 76, 205, 0.18)",
       black: "#334155",
       red: "#DC2626",
       green: "#059669",
