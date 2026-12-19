@@ -1,0 +1,51 @@
+﻿ArcShell End-User License Agreement (EULA) & Commercial License Notice
+======================================================================
+Effective Date: 2026-12-13
+Licensor: fwpt.cn (Shaanxi ICP No. 2026025219-1)
+Website: https://fwpt.cn/arcshell.html
+Privacy Policy: https://fwpt.cn/arcshell-privacy.html
+Online Terms: https://fwpt.cn/arcshell-terms.html
+Commercial Licensing & Support: admin@fwpt.cn
+
+1. License Scope (Noncommercial Free / Commercial Use Requires Paid License)
+   - Strictly noncommercial personal study, academic research, and nonprofit
+     use is permitted free of charge under the PolyForm Noncommercial License
+     1.0.0 (see LICENSE).
+   - ANY commercial use -- including internal operations or development by a
+     for-profit company, commercial project delivery, commercial use of
+     arcshell-mcp or official AI host plugins (DeepSeek Harness, WorkBuddy,
+     Claude Code, MCPB), OEM/white-labeling, or monetized redistribution --
+     REQUIRES PURCHASING A PAID COMMERCIAL LICENSE from the Licensor
+     (see COMMERCIAL-LICENSE.md, contact: admin@fwpt.cn).
+
+2. Seats, Activation & Transfer
+   - Paid commercial licenses support online activation codes (AS- / FWP-
+     Suite Pass) as well as pure offline Ed25519 signed keys
+     (ARCSHELL-LIC-V1...) under About -> Commercial License Activation.
+   - Named-user licenses are per individual across their own devices and are
+     non-transferable without prior written consent from the Licensor.
+
+3. Operational Risk & Limitation of Liability
+   - Remote SSH/Telnet commands, SFTP file operations, broadcast input, and
+     optional local MCP tool calls directly act on your target servers and
+     local files. Always verify target hosts and maintain backups.
+   - The software is provided "AS IS" without warranty of any kind. For paid
+     commercial licenses, aggregate liability is capped at the fees actually
+     paid for the current license term.
+
+4. Updates & 14-Day Refund Policy
+   - Minor/patch updates within the same major version are free.
+   - Within 14 calendar days of payment for a commercial order, a full refund
+     may be requested if a verified critical core defect on a supported OS
+     cannot be resolved within 7 business days.
+
+5. Privacy & Third-Party Notices
+   - Local-first architecture with zero credential upload and zero mandatory
+     telemetry.
+   - Update checks query only public metadata from fwpt.cn and can be
+     disabled in Settings for air-gapped environments.
+   - Full terms and notices: EULA.md, COMMERCIAL-LICENSE.md, LICENSE, and
+     THIRD-PARTY-NOTICES.md.
+
+6. Governing Law
+   - Governed by the laws of the People's Republic of China.

@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { APP_VERSION } from "../lib/appVersion";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
+import { localizeLicenseError } from "../lib/licenseLease";
 import {
   checkForUpdates,
   DOMESTIC_DOWNLOAD_PAGE,
@@ -189,7 +190,7 @@ export const AboutModal: React.FC = () => {
       setShowLicBox(false);
       toast.success(t("about.license.activatedToast"));
     } catch (err) {
-      toast.error(t("about.license.activateFailed", { error: formatError(err) }));
+      toast.error(t("about.license.activateFailed", { error: localizeLicenseError(err, locale) }));
     } finally {
       setActivatingLic(false);
     }
@@ -201,7 +202,7 @@ export const AboutModal: React.FC = () => {
       setLicenseStatus(next);
       toast.info(t("about.license.removedToast"));
     } catch (err) {
-      toast.error(t("about.license.removeFailed", { error: formatError(err) }));
+      toast.error(t("about.license.removeFailed", { error: localizeLicenseError(err, locale) }));
     }
   };
 
@@ -251,7 +252,9 @@ export const AboutModal: React.FC = () => {
     if (licenseStatus.state === "expired") {
       return t("about.license.expiredMessage");
     }
-    return licenseStatus.message || t("about.license.defaultMessage");
+    return licenseStatus.message
+      ? localizeLicenseError(licenseStatus.message, locale)
+      : t("about.license.defaultMessage");
   })();
 
   const modeLabel = isOhos

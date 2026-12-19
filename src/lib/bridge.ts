@@ -2510,7 +2510,7 @@ export const bridge = {
       knownHostsCount: (await bridge.listKnownHosts()).length,
       remoteUrl: "https://dav.example.com/ArcShell/arcshell-vault-e2ee.json",
       timestampSec: Math.floor(Date.now() / 1000),
-      message: "【Demo 模式】桌面/鸿蒙端将通过 Rust 代理直连 WebDAV 并端到端加密同步",
+      message: "【Demo 模式】桌面/鸿蒙端将通过本地安全代理直连 WebDAV 并端到端加密同步",
     };
   },
 

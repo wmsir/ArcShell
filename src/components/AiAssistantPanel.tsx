@@ -536,7 +536,7 @@ export const AiAssistantPanel: React.FC = () => {
               <div className="font-medium text-[var(--text-primary)] mb-1">
                 安全内嵌 AI 终端助手（BYOK）
               </div>
-              用自然语言生成 Shell 命令、抓取报错一键诊断。所有请求经 Rust 代理发出，发送前自动脱敏凭据，生成命令自动进行高危风险评级。
+              用自然语言生成 Shell 命令、抓取报错一键诊断。所有请求经本地安全代理发出，发送前自动脱敏凭据，生成命令自动进行高危风险评级。
             </div>
             <div className="space-y-1">
               <div className="text-[10.5px] text-[var(--text-muted)] px-0.5">快捷运维场景</div>

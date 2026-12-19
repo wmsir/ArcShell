@@ -1086,7 +1086,7 @@ export const HostModal: React.FC = () => {
               <div className="text-[10px] text-[var(--text-muted)]">
                 支持占位符 <code className="font-mono-code">{"{{password}}"}</code> /{" "}
                 <code className="font-mono-code">{"{{totp}}"}</code> /{" "}
-                <code className="font-mono-code">{"{{username}}"}</code>；勾选「密文」后响应内容仅在 Rust 密库加密保存。
+                <code className="font-mono-code">{"{{username}}"}</code>；勾选「密文」后响应内容仅在本地安全密库加密保存。
               </div>
             )}
 

@@ -1,15 +1,25 @@
 import type { ITheme } from "@xterm/xterm";
+import { translate, type MessageKey } from "./i18nMessages";
 import type { TerminalThemeId, UiThemeId } from "../types";
 
-export const UI_THEMES: Array<{ id: UiThemeId; label: string; dot: string }> = [
-  { id: "light", label: "FWPT Gallery (明亮)", dot: "#004CCD" },
-  { id: "obsidian", label: "Obsidian Slate", dot: "#B4C5FF" },
-  { id: "amber", label: "Midnight Amber", dot: "#F59E0B" },
+export const UI_THEMES: Array<{
+  id: UiThemeId;
+  label: string;
+  labelKey: MessageKey;
+  dot: string;
+}> = [
+  { id: "light", label: "Nordic Paper (Light)", labelKey: "theme.ui.light", dot: "#004CCD" },
+  { id: "obsidian", label: "Obsidian Slate", labelKey: "theme.ui.obsidian", dot: "#B4C5FF" },
+  { id: "amber", label: "Midnight Amber", labelKey: "theme.ui.amber", dot: "#F59E0B" },
 ];
 
-export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: ITheme }> = {
+export const TERMINAL_THEMES: Record<
+  TerminalThemeId,
+  { label: string; labelKey: MessageKey; theme: ITheme }
+> = {
   "arc-obsidian": {
     label: "Arc Obsidian",
+    labelKey: "theme.terminal.arc-obsidian",
     theme: {
       background: "#11131C",
       foreground: "#E1E1EE",
@@ -36,6 +46,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   },
   "tokyo-night": {
     label: "Tokyo Night",
+    labelKey: "theme.terminal.tokyo-night",
     theme: {
       background: "#1A1B26",
       foreground: "#C0CAF5",
@@ -62,6 +73,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   },
   "catppuccin-mocha": {
     label: "Catppuccin Mocha",
+    labelKey: "theme.terminal.catppuccin-mocha",
     theme: {
       background: "#1E1E2E",
       foreground: "#CDD6F4",
@@ -88,6 +100,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   },
   "nord-light": {
     label: "Nord Light",
+    labelKey: "theme.terminal.nord-light",
     theme: {
       background: "#FFFFFF",
       foreground: "#191B24",
@@ -114,6 +127,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   },
   dracula: {
     label: "Dracula",
+    labelKey: "theme.terminal.dracula",
     theme: {
       background: "#282A36",
       foreground: "#F8F8F2",
@@ -140,6 +154,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   },
   "one-dark": {
     label: "One Dark Pro",
+    labelKey: "theme.terminal.one-dark",
     theme: {
       background: "#21252B",
       foreground: "#ABB2BF",
@@ -166,6 +181,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   },
   "gruvbox-dark": {
     label: "Gruvbox Dark",
+    labelKey: "theme.terminal.gruvbox-dark",
     theme: {
       background: "#282828",
       foreground: "#EBDBB2",
@@ -192,6 +208,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
   },
   "solarized-dark": {
     label: "Solarized Dark",
+    labelKey: "theme.terminal.solarized-dark",
     theme: {
       background: "#002B36",
       foreground: "#839496",
@@ -217,3 +234,13 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, { label: string; theme: IT
     },
   },
 };
+
+export function getUiThemeLabel(id: UiThemeId, locale?: string | null): string {
+  const found = UI_THEMES.find((item) => item.id === id);
+  return found ? translate(found.labelKey, locale) : id;
+}
+
+export function getTerminalThemeLabel(id: TerminalThemeId, locale?: string | null): string {
+  const found = TERMINAL_THEMES[id];
+  return found ? translate(found.labelKey, locale) : id;
+}

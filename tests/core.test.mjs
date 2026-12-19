@@ -52,8 +52,8 @@ test("updater: release URL allowlist sanitizes untrusted URLs", () => {
     "https://fwpt.cn/arcshell.html#download"
   );
   assert.equal(
-    updater.sanitizeReleaseUrl("https://github.com/wmsir/ArcShell/releases/tag/v0.4.4"),
-    "https://github.com/wmsir/ArcShell/releases/tag/v0.4.4"
+    updater.sanitizeReleaseUrl("https://example.org/releases/tag/v0.4.4"),
+    updater.DOMESTIC_DOWNLOAD_PAGE
   );
   assert.equal(
     updater.sanitizeReleaseUrl("https://evil.example.com/arcshell.exe"),
@@ -75,7 +75,7 @@ test("updater: domestic manifest respects stable/beta and minSupportedVersion", 
     betaVersion: "0.5.0-beta.1",
     minSupportedVersion: "0.4.4",
     releaseUrl: "https://fwpt.cn/arcshell.html#download",
-    betaReleaseUrl: "https://github.com/wmsir/ArcShell/releases/tag/v0.5.0-beta.1",
+    betaReleaseUrl: "https://fwpt.cn/arcshell.html#beta",
     notes: "Security & diagnostics release",
     publishedAt: "2026-12-08T10:00:00Z",
   };
@@ -95,10 +95,7 @@ test("updater: domestic manifest respects stable/beta and minSupportedVersion", 
   assert.equal(beta.hasUpdate, true);
   assert.equal(beta.mandatoryUpgrade, false);
   assert.equal(beta.channel, "beta");
-  assert.equal(
-    beta.releaseUrl,
-    "https://github.com/wmsir/ArcShell/releases/tag/v0.5.0-beta.1"
-  );
+  assert.equal(beta.releaseUrl, "https://fwpt.cn/arcshell.html#beta");
 
   const upToDate = updater.parseDomesticManifest(manifest, "0.4.4", "stable");
   assert.ok(upToDate);
@@ -106,7 +103,7 @@ test("updater: domestic manifest respects stable/beta and minSupportedVersion", 
   assert.equal(upToDate.mandatoryUpgrade, false);
 });
 
-test("updater: github release parsing handles tag_name and untrusted html_url", () => {
+test("updater: release parser handles tag_name and untrusted html_url", () => {
   const parsed = updater.parseGithubRelease(
     {
       tag_name: "v0.4.5",
@@ -122,7 +119,7 @@ test("updater: github release parsing handles tag_name and untrusted html_url", 
   assert.equal(parsed.latestVersion, "0.4.5");
   assert.equal(parsed.hasUpdate, true);
   assert.equal(parsed.source, "github");
-  assert.equal(parsed.releaseUrl, updater.GITHUB_RELEASES_PAGE);
+  assert.equal(parsed.releaseUrl, updater.DOMESTIC_DOWNLOAD_PAGE);
 });
 
 test("format utilities: bytes, uptime, template variables, and path helpers", () => {
@@ -639,5 +636,154 @@ test("terminal flow control: resetPaneParserState clears pause on reconnect and 
   } finally {
     termReg.termRegistry.delete("flow-pane-3");
     termReg.setPaneFlowController(null);
+  }
+});
+
+test("themes i18n: UI themes, terminal schemes, and cursor labels localize cleanly across zh-CN, zh-TW, and en", () => {
+  assert.deepEqual(
+    themesLib.UI_THEMES.map((t) => t.id),
+    ["light", "obsidian", "amber"]
+  );
+  assert.equal(themesLib.getUiThemeLabel("light", "zh-CN"), "北欧纸白（明亮）");
+  assert.equal(themesLib.getUiThemeLabel("obsidian", "zh-CN"), "黑曜石板（深色）");
+  assert.equal(themesLib.getUiThemeLabel("amber", "zh-CN"), "午夜琥珀（暖暗）");
+  assert.equal(themesLib.getUiThemeLabel("light", "zh-TW"), "北歐紙白（明亮）");
+  assert.equal(themesLib.getUiThemeLabel("obsidian", "zh-TW"), "黑曜石板（深色）");
+  assert.equal(themesLib.getUiThemeLabel("amber", "zh-TW"), "午夜琥珀（暖暗）");
+  assert.equal(themesLib.getUiThemeLabel("light", "en"), "Nordic Paper (Light)");
+  assert.equal(themesLib.getUiThemeLabel("obsidian", "en"), "Obsidian Slate");
+  assert.equal(themesLib.getUiThemeLabel("amber", "en"), "Midnight Amber");
+
+  assert.equal(themesLib.getTerminalThemeLabel("arc-obsidian", "zh-CN"), "弧壳黑曜石");
+  assert.equal(themesLib.getTerminalThemeLabel("tokyo-night", "zh-CN"), "东京之夜");
+  assert.equal(themesLib.getTerminalThemeLabel("catppuccin-mocha", "zh-CN"), "摩卡可可");
+  assert.equal(themesLib.getTerminalThemeLabel("nord-light", "zh-CN"), "北欧浅白");
+  assert.equal(themesLib.getTerminalThemeLabel("dracula", "zh-CN"), "德古拉暗紫");
+  assert.equal(themesLib.getTerminalThemeLabel("one-dark", "zh-CN"), "暗夜专业版");
+  assert.equal(themesLib.getTerminalThemeLabel("gruvbox-dark", "zh-CN"), "暖棕暗色");
+  assert.equal(themesLib.getTerminalThemeLabel("solarized-dark", "zh-CN"), "日光深蓝");
+
+  assert.equal(themesLib.getTerminalThemeLabel("arc-obsidian", "zh-TW"), "弧殼黑曜石");
+  assert.equal(themesLib.getTerminalThemeLabel("nord-light", "zh-TW"), "北歐淺白");
+  assert.equal(themesLib.getTerminalThemeLabel("one-dark", "zh-TW"), "暗夜專業版");
+  assert.equal(themesLib.getTerminalThemeLabel("solarized-dark", "zh-TW"), "日光深藍");
+
+  assert.equal(themesLib.getTerminalThemeLabel("arc-obsidian", "en"), "Arc Obsidian");
+  assert.equal(themesLib.getTerminalThemeLabel("one-dark", "en"), "One Dark Pro");
+
+  assert.equal(i18nLib.translate("settings.cursor.bar", "zh-CN"), "竖线");
+  assert.equal(i18nLib.translate("settings.cursor.block", "zh-CN"), "方块");
+  assert.equal(i18nLib.translate("settings.cursor.underline", "zh-CN"), "下划线");
+  assert.equal(i18nLib.translate("settings.cursor.bar", "zh-TW"), "垂直線");
+  assert.equal(i18nLib.translate("settings.cursor.block", "zh-TW"), "方塊");
+  assert.equal(i18nLib.translate("settings.cursor.underline", "zh-TW"), "底線");
+  assert.equal(i18nLib.translate("settings.cursor.bar", "en"), "Bar");
+  assert.equal(i18nLib.translate("settings.cursor.block", "en"), "Block");
+  assert.equal(i18nLib.translate("settings.cursor.underline", "en"), "Underline");
+});
+
+test("legalDocs i18n & licenseErrors: localized privacy/EULA documents and structured license error mapping", () => {
+  const hanRe = /[\u3400-\u9fff]/;
+
+  const privCn = legalDocs.getArcShellLegalDoc("privacy", "zh-CN");
+  const privTw = legalDocs.getArcShellLegalDoc("privacy", "zh-TW");
+  const privEn = legalDocs.getArcShellLegalDoc("privacy", "en");
+  const privDe = legalDocs.getArcShellLegalDoc("privacy", "de");
+  assert.equal(privCn.title, legalDocs.ARCSHELL_PRIVACY_DOC.title);
+  assert.ok(privTw.title.includes("隱私權政策"));
+  assert.ok(privEn.title.includes("Privacy Policy"));
+  assert.equal(hanRe.test(JSON.stringify(privEn)), false, "English privacy doc must contain zero CJK Han");
+  assert.equal(privDe.title, privEn.title, "Non-zh locales fall back to complete English legal doc");
+
+  const termsCn = legalDocs.getArcShellLegalDoc("terms", "zh-CN");
+  const termsTw = legalDocs.getArcShellLegalDoc("terms", "zh-TW");
+  const termsEn = legalDocs.getArcShellLegalDoc("terms", "en");
+  assert.equal(termsCn.title, legalDocs.ARCSHELL_TERMS_DOC.title);
+  assert.ok(termsTw.title.includes("最終使用者授權合約"));
+  assert.ok(termsEn.title.includes("End-User License Agreement"));
+  assert.equal(hanRe.test(JSON.stringify(termsEn)), false, "English EULA doc must contain zero CJK Han");
+
+  // LegalDocModal and PrivacyConsentModal must not contain hardcoded CJK Han
+  for (const rel of ["src/components/LegalDocModal.tsx", "src/components/PrivacyConsentModal.tsx"]) {
+    const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    assert.equal(hanRe.test(src), false, `${rel} must use i18n keys instead of hardcoded CJK`);
+  }
+
+  // License error localization (both structured codes and legacy Chinese strings)
+  assert.equal(
+    licenseLease.localizeLicenseError("[LIC_ERR_SIG_INVALID] bad sig", "en"),
+    "Ed25519 signature verification failed: the license key is tampered or not officially issued."
+  );
+  assert.equal(
+    licenseLease.localizeLicenseError(
+      "[LIC_ERR_MACHINE_MISMATCH:AS-1111|AS-2222] mismatch",
+      "en"
+    ),
+    "Device fingerprint mismatch: this license is bound to AS-1111, but this device is AS-2222."
+  );
+  assert.equal(
+    licenseLease.localizeLicenseError(
+      "[LIC_ERR_LOCAL_FILE_INVALID] [LIC_ERR_CLOCK_SKEW] skew",
+      "zh-TW"
+    ),
+    "本機授權檔驗證未通過：系統時間異常：目前裝置時間早於授權簽發時間超過 24 小時，請校正系統時鐘後重試"
+  );
+  assert.equal(
+    licenseLease.localizeLicenseError("Ed25519 签名校验失败：授权码被篡改或非官方签发", "en"),
+    "Ed25519 signature verification failed: the license key is tampered or not officially issued."
+  );
+});
+
+test("NSIS multi-language installer license: UTF-8 BOM + CRLF EULA files and 18-language mapping", () => {
+  const tauriConf = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "src-tauri/tauri.conf.json"), "utf8")
+  );
+  assert.equal(tauriConf.bundle.windows.nsis.template, "./windows/installer.nsi");
+  assert.equal(tauriConf.app.security.csp.includes("api.github.com"), false);
+  assert.equal(/Rust|Tauri|React|ArkTS/i.test(tauriConf.bundle.longDescription), false);
+
+  const installerNsi = fs.readFileSync(
+    path.join(ROOT, "src-tauri/windows/installer.nsi"),
+    "utf8"
+  );
+  assert.equal(installerNsi.includes('!insertmacro MUI_PAGE_LICENSE "$(FWPT_LicenseData)"'), true);
+  assert.equal(installerNsi.includes('!include "${FWPT_WINDOWS_DIR}\\licenses.nsh"'), true);
+
+  const hooksBuf = fs.readFileSync(path.join(ROOT, "src-tauri/windows/hooks.nsh"));
+  assert.deepEqual([...hooksBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "hooks.nsh must be UTF-8 with BOM");
+  const hooksText = hooksBuf.subarray(3).toString("utf8");
+  assert.equal(hooksText.includes('!define FWPT_WINDOWS_DIR "${__FILEDIR__}"'), true);
+  assert.equal(hooksText.includes("!define /ifndef FWPT_LICENSE_LANGSTRING"), true);
+  assert.equal(hooksText.includes("MUI_LANGDLL_WINDOWTITLE"), true);
+  assert.equal(hooksText.includes("MUI_LANGDLL_INFO"), true);
+
+  const licensesNsh = fs.readFileSync(
+    path.join(ROOT, "src-tauri/windows/licenses.nsh"),
+    "utf8"
+  );
+  const langLines = licensesNsh
+    .split(/\r?\n/)
+    .filter((l) => l.trim().startsWith("LicenseLangString FWPT_LicenseData "));
+  assert.equal(langLines.length, tauriConf.bundle.windows.nsis.languages.length);
+  assert.equal(
+    licensesNsh.includes('${LANG_SIMPCHINESE} "${FWPT_WINDOWS_DIR}\\licenses\\EULA.zh-CN.txt"'),
+    true
+  );
+  assert.equal(
+    licensesNsh.includes('${LANG_TRADCHINESE} "${FWPT_WINDOWS_DIR}\\licenses\\EULA.zh-TW.txt"'),
+    true
+  );
+
+  for (const name of ["EULA.en.txt", "EULA.zh-CN.txt", "EULA.zh-TW.txt"]) {
+    const buf = fs.readFileSync(path.join(ROOT, "src-tauri/windows/licenses", name));
+    assert.deepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${name} must have UTF-8 BOM`);
+    const text = buf.subarray(3).toString("utf8");
+    assert.equal(text.includes("\r\n"), true, `${name} must use CRLF`);
+    assert.equal(/(?<!\r)\n/.test(text), false, `${name} must not contain bare LF`);
+    assert.equal(/github/i.test(text), false, `${name} must not mention GitHub`);
+    assert.equal(/WebView2|Tauri|Rust|React|ArkTS|xterm\.js/i.test(text), false, `${name} must not expose tech stack`);
+    if (name === "EULA.en.txt") {
+      assert.equal(/[\u3400-\u9fff]/.test(text), false, "EULA.en.txt must be pure English");
+    }
   }
 });

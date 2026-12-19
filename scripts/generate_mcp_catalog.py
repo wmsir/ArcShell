@@ -1460,13 +1460,8 @@ def build_dsh_package_json(version: str, server_spec: dict[str, Any]) -> str:
             "arcshell",
         ],
         "homepage": srv["homepage"],
-        "repository": {
-            "type": "git",
-            "url": "https://github.com/wmsir/ArcShell.git",
-            "directory": "plugins/dsh",
-        },
         "bugs": {
-            "url": "https://github.com/wmsir/ArcShell/issues",
+            "url": srv["homepage"],
         },
         "peerDependencies": {
             "@deepseek-ai/dsh-mcp-client": "*",
@@ -1566,7 +1561,6 @@ def build_dsh_market_index_json(version: str, server_spec: dict[str, Any]) -> st
                     "url": srv["homepage"],
                 },
                 "homepage": srv["homepage"],
-                "repository": "https://github.com/wmsir/ArcShell",
                 "category": "devops",
                 "labels": ["local-first", "auditable"],
                 "versions": [
@@ -1606,7 +1600,7 @@ def build_dsh_readme_md(version: str, server_spec: dict[str, Any], tools: list[d
         "",
         "## 前置条件",
         "",
-        f"1. 安装并启动 **ArcShell 桌面端**：{srv['homepage']}（或 [GitHub Releases](https://github.com/wmsir/ArcShell/releases)）。",
+        f"1. 安装并启动 **ArcShell 桌面端**：{srv['homepage']}。",
         "2. 在 ArcShell **设置 → AI / MCP** 中开启内嵌 MCP 服务，并在主机列表中保存你的服务器。",
         "3. 确保 `arcshell-mcp` 可执行文件已加入系统 `PATH`（或在插件配置中指定 `binaryPath` / `ARCSHELL_MCP_BIN` 环境变量）。",
         "",
@@ -1621,8 +1615,8 @@ def build_dsh_readme_md(version: str, server_spec: dict[str, Any], tools: list[d
         "### 方式 2：在 DSH Web UI 添加自定义插件索引（`dsh-market`）",
         "",
         "1. 打开 DSH **Settings → Experimental plugins**，开启 **Custom plugin indexes**。",
-        "2. 进入 **Discover** 页签，添加本仓库的 Format 1 索引 URL：",
-        "   `https://raw.githubusercontent.com/wmsir/ArcShell/main/plugins/dsh/dsh-market-index.json`",
+        "2. 进入 **Discover** 页签，添加官方 Format 1 索引 URL：",
+        "   `https://fwpt.cn/downloads/arcshell/dsh-market-index.json`",
         "3. 搜索并安装 **ArcShell 安全 SSH/SFTP 运维 (`dsh-arcshell`)**。",
         "",
         "### 方式 3：零安装声明式挂载（直接复用 DSH 内置 `@deepseek-ai/dsh-mcp-client`）",
@@ -1766,7 +1760,6 @@ def build_claude_plugin_json(version: str, server_spec: dict[str, Any]) -> str:
             "url": srv["homepage"],
         },
         "homepage": srv["homepage"],
-        "repository": "https://github.com/wmsir/ArcShell",
         "license": "PolyForm-Noncommercial-1.0.0",
         "keywords": [
             "ssh",
@@ -1884,10 +1877,6 @@ def build_mcpb_manifest_json(version: str, server_spec: dict[str, Any], tools: l
         },
         "homepage": srv["homepage"],
         "documentation": f"{srv['docs_base_url']}/mcp-reference.md",
-        "repository": {
-            "type": "git",
-            "url": "https://github.com/wmsir/ArcShell",
-        },
         "license": "PolyForm-Noncommercial-1.0.0",
         "server": {
             "type": "binary",

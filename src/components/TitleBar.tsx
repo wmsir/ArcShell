@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
 import { useI18n } from "../lib/i18n";
+import { getUiThemeLabel } from "../lib/themes";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import type { LocalShellOption } from "../types";
@@ -101,9 +102,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const [localShells, setLocalShells] = useState<LocalShellOption[]>([]);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const { t } = useI18n();
-  const [licenseBadge, setLicenseBadge] = useState<{ label: string; paid: boolean }>({
-    label: "非商业版",
+  const { locale, t } = useI18n();
+  const [licenseBadge, setLicenseBadge] = useState<{ tag: string | null; paid: boolean }>({
+    tag: null,
     paid: false,
   });
   const cancelRenameRef = useRef(false);
@@ -117,9 +118,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       if (st.state === "active" && st.commercialAllowed) {
         const tag =
           st.edition === "enterprise" ? "ENT" : st.edition === "team" ? "TEAM" : "PRO";
-        setLicenseBadge({ label: tag, paid: true });
+        setLicenseBadge({ tag, paid: true });
       } else {
-        setLicenseBadge({ label: "非商业版", paid: false });
+        setLicenseBadge({ tag: null, paid: false });
       }
     };
     void bridge.getLicenseStatus().then(applyStatus).catch(() => {});
@@ -262,7 +263,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               : "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-muted)] hover:border-[var(--sig-amber)]/50 hover:text-[var(--sig-amber)]"
           }`}
         >
-          {licenseBadge.label}
+          {licenseBadge.paid && licenseBadge.tag ? licenseBadge.tag : t("license.noncommercial")}
         </button>
       </div>
 
@@ -483,7 +484,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           type="button"
           onClick={() => void cycleUiTheme()}
           className="h-full px-2.5 flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-          title={`Theme (${settings.theme})`}
+          title={t("title.switchTheme", { theme: getUiThemeLabel(settings.theme, locale) })}
         >
           <SunMoon className="w-3.5 h-3.5" />
         </button>

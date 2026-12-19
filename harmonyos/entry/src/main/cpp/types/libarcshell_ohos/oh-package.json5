@@ -1,6 +1,6 @@
 {
   "name": "libarcshell_ohos.so",
   "types": "./index.d.ts",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "ArcShell Rust N-API core"
 }

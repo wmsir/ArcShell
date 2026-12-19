@@ -1,3 +1,5 @@
+import { normalizeLocale } from "./i18nMessages";
+
 export type LegalDocTab = "privacy" | "terms";
 
 export interface LegalDocTable {
@@ -271,3 +273,487 @@ export const LEGAL_DOCS: Record<LegalDocTab, LegalDocument> = {
   privacy: ARCSHELL_PRIVACY_DOC,
   terms: ARCSHELL_TERMS_DOC,
 };
+
+export const ARCSHELL_PRIVACY_DOC_ZH_TW: LegalDocument = {
+  id: "privacy",
+  tabLabel: "隱私權政策與資訊清單",
+  title: "ArcShell 隱私權政策與資訊清單",
+  version: "v2.2.0",
+  updatedAt: "2026年12月13日",
+  effectiveAt: "2026年12月13日",
+  summary:
+    "ArcShell 堅持 100% 本機優先原則：您的主機設定、加密金鑰庫、密碼、私鑰、已知主機指紋、指令片段與終端機工作階段內容均僅儲存於您的本機裝置，絕不上傳至官方伺服器；不整合任何第三方廣告或商業追蹤 SDK；公開版本檢查、匿名活躍度統計（預設關閉）、FWPT OneID 帳號／回饋、端對端加密 WebDAV 雲端同步與內建 AI 助手均為嚴格選用功能，隨時可關閉，支援純實體斷網運行。",
+  sections: [
+    {
+      id: "privacy-operator",
+      title: "一、營運主體與適用範圍",
+      paragraphs: [
+        "歡迎使用 ArcShell（應用程式識別碼：cn.fwpt.arcshell，以下簡稱「本軟體」）。本軟體由 fwpt.cn（主體備案號：陝ICP備2026025219號-1，聯絡信箱：admin@fwpt.cn）開發與營運。",
+        "本政策適用於 ArcShell 桌面端（Windows / macOS / Linux）、HarmonyOS 原生端及隨附本機命令列元件（如 arcshell-mcp）。完整條款已內建於用戶端，支援在無網路環境下隨時離線查閱。",
+      ],
+    },
+    {
+      id: "privacy-local-first",
+      title: "二、業務功能與本機資料處理說明（最小必要原則）",
+      bullets: [
+        "SSH / SFTP / Telnet 遠端連線與終端維運：僅於您主動發起連線時，由您的裝置直接與您設定的目標主機或跳板機通訊。終端輸入輸出、指令歷史、指令片段及 SFTP 檔案傳輸內容絕不經過 fwpt.cn 伺服器。",
+        "本機加密金鑰庫與系統鑰匙圈保護：您的主機清單、登入密碼、SSH 私鑰、密碼短語與已知主機指紋僅儲存於本機應用程式資料目錄（或攜帶版模式下的 <exe>/config 目錄），敏感憑證經本機金鑰庫加密並結合作業系統原生鑰匙圈（Windows 認證管理員 / macOS 鑰匙圈 / 系統安全憑證服務）保護，絕不向任何外部伺服器上傳。",
+        "選用本機 AI / MCP 橋接（預設關閉）：僅於您主動啟用本機 MCP 服務時監聽本機回環位址，並透過本機產生的 Bearer Token 進行存取驗證；任何經由 MCP 執行的操作均受您本機設定權限約束，絕不向官方伺服器回傳。",
+        "選用 FWPT OneID 帳號登入與工單回饋（完全自願）：使用核心終端與維運功能無需登入任何帳號。僅當您主動使用「帳號與回饋」功能時，應用程式才會與官方統一認證中心（fwpt.cn）通訊完成 OAuth PKCE 登入或提交您主動填寫的回饋內容；本機權杖經作業系統鑰匙圈／主金鑰庫加密持久化，登出即清除。",
+        "選用匿名版本活躍統計（預設關閉，須您同意並開啟）：僅於您已同意本隱私權政策且主動開啟「設定 → 匿名使用統計」開關後，應用程式才會低頻向 fwpt.cn 回報隨機產生的匿名裝置識別碼、作業系統平台／架構與目前應用程式版本號，用於評估多平台裝機分布。此統計絕不蒐集主機電腦名稱（HOSTNAME）、使用者名稱、伺服器位址、帳號憑證或終端內容；您可隨時在設定中一鍵關閉。",
+        "選用端對端加密雲端同步（WebDAV）與內建 AI 助手（BYOK）：雲端同步僅與您自行填寫的 WebDAV 伺服器通訊，資料離開本機前已經 Argon2id + AES-256-GCM 加密；內建 AI 助手僅於您主動發送提問時，將您的提問與遮罩後的上下文直連您自行設定的模型 API 服務商，不經 fwpt.cn 中轉。",
+        "選用公開版本檢查（可隨時關閉）：桌面端僅於您允許「啟動時檢查更新」或手動點擊「檢查更新」時，向官方主站 fwpt.cn 發起唯讀 HTTPS GET 請求以取得公開版本號與發行說明。該請求不攜帶帳號、裝置指紋、主機資訊或任何個人資料；實體隔離或涉密內網環境可於首次彈窗或「關於」視窗中一鍵關閉，實現 100% 純實體斷網運行。",
+        "本機遮罩診斷日誌（絕不自動上傳）：執行日誌與當機堆疊僅儲存於本機 logs/ 目錄。僅當您主動點擊「匯出遮罩診斷包」時才於本機產生純文字檔，且匯出前已自動遮罩過濾密碼、私鑰 PEM、Bearer Token 與代理憑證，絕不自動回報。",
+        "商業授權純離線驗章：商業授權採用 Ed25519 離線簽章驗證，無需聯網即可完成啟用與驗證；本機裝置指紋僅於本機計算，僅於您主動複製並寄送採購郵件時由您自行決定是否提供。",
+      ],
+    },
+    {
+      id: "privacy-collected-list",
+      title: "三、《已蒐集個人資訊清單》",
+      paragraphs: [
+        "核心 SSH / Telnet / 序列埠 / SFTP 維運功能無需註冊或登入官方帳號，不建立雲端使用者畫像，不強制開啟任何統計。以下清單完整說明本軟體於本機執行與各項選用聯網情境中涉及的資料項目：",
+      ],
+      table: {
+        headers: [
+          "資訊類別",
+          "具體內容",
+          "使用情境",
+          "處理目的",
+          "儲存位置",
+          "保存期限",
+          "是否上傳伺服器",
+        ],
+        rows: [
+          [
+            "主機與連線設定",
+            "主機位址、連接埠、使用者名稱、跳板機與分組標籤",
+            "建立 SSH / SFTP / Telnet 工作階段",
+            "方便使用者管理與連線目標伺服器",
+            "僅本機應用程式設定目錄／攜帶版目錄",
+            "直至使用者手動刪除或解除安裝清除",
+            "否（絕不上傳）",
+          ],
+          [
+            "認證憑證與金鑰庫",
+            "登入密碼、SSH 私鑰、密碼短語、代理憑證",
+            "主機身分驗證",
+            "完成使用者主動發起之加密認證",
+            "僅本機加密金鑰庫與系統鑰匙圈",
+            "直至使用者手動刪除或清空金鑰庫",
+            "否（絕不上傳）",
+          ],
+          [
+            "終端與維運資料",
+            "已知主機指紋、指令片段、介面偏好設定",
+            "終端安全驗證與日常操作",
+            "防止中間人攻擊並維持介面偏好",
+            "僅本機應用程式設定目錄",
+            "直至使用者手動清除",
+            "否（絕不上傳）",
+          ],
+          [
+            "本機診斷日誌",
+            "執行錯誤摘要與當機堆疊（已自動遮罩）",
+            "故障排查與手動匯出診斷包",
+            "協助定位本機連線或閃退問題",
+            "僅本機 logs/ 目錄",
+            "本機輪替保留，可隨時手動刪除",
+            "否（僅使用者手動匯出分享）",
+          ],
+          [
+            "商業授權資訊（選用）",
+            "Ed25519 離線授權憑證與本機裝置指紋",
+            "商業版離線啟用驗證",
+            "本機驗證商業授權有效性",
+            "僅本機授權檔案",
+            "直至使用者點擊「移除本機授權」",
+            "否（純本機離線驗章）",
+          ],
+          [
+            "公開版本檢查（選用）",
+            "唯讀 HTTP 請求（不含帳號／裝置 ID／主機資訊）",
+            "使用者啟用自動檢查更新或手動點擊檢查",
+            "取得最新公開版本號與更新說明",
+            "僅記憶體暫時解析，不寫入追蹤",
+            "單次請求結束後即釋放",
+            "僅唯讀取得公開中繼資料（可關閉）",
+          ],
+          [
+            "匿名版本活躍統計（預設關閉）",
+            "隨機匿名裝置 ID、OS／架構、應用程式版本號（不含主機名稱／使用者名稱／主機庫）",
+            "使用者同意隱私權政策且手動開啟「匿名使用統計」",
+            "統計多平台裝機分布以最佳化相容性與發版優先級",
+            "fwpt.cn 統計介面（無個人身分關聯）",
+            "按匿名統計週期留存，關閉開關後立即停止發送",
+            "僅使用者主動開啟後發送（預設否）",
+          ],
+          [
+            "FWPT OneID 帳號與工單回饋（選用）",
+            "使用者主動登入的 OAuth 權杖、帳號顯示名稱及主動提交的回饋文字",
+            "使用者主動點擊登入或提交問題回饋",
+            "關聯官方統一帳號並跟進使用者回饋與售後支援",
+            "本機加密金鑰庫（權杖）與 fwpt.cn 伺服器端（回饋）",
+            "登出即刪除本機權杖；回饋工單按售後週期保存",
+            "僅使用者主動登入／提交回饋時上傳",
+          ],
+        ],
+      },
+    },
+    {
+      id: "privacy-sdk-list",
+      title: "四、《第三方資訊共享與 SDK 清單》",
+      paragraphs: [
+        "本軟體嚴格遵守零追蹤原則，不向任何第三方出售、出租或共享您的資料：",
+      ],
+      table: {
+        headers: ["SDK / 第三方服務名稱", "所屬機構", "接入目的", "涉及個人資訊", "接入狀態"],
+        rows: [
+          ["第三方廣告 / 商業推廣 SDK", "無", "無", "無", "未接入（零廣告）"],
+          ["第三方資料統計 / 埋點 / 遙測 SDK", "無", "無", "無", "未接入（自研匿名統計預設關閉）"],
+          ["第三方當機自動上報 / 推播 SDK", "無", "無", "無", "未接入（僅本機日誌）"],
+        ],
+      },
+    },
+    {
+      id: "privacy-security",
+      title: "五、資料儲存與安全保護措施",
+      bullets: [
+        "本機加密隔離：金鑰庫憑證使用強加密演算法結合系統原生鑰匙圈保護，設定檔與日誌均隔離存放於使用者專屬應用程式目錄或攜帶版設定目錄。",
+        "敏感資訊防洩漏：診斷匯出流程內建規則與欄位遮罩過濾，自動屏蔽密碼、私鑰 PEM 內容、Bearer Token 及代理密碼。",
+        "最小網路攻擊面：未開啟更新檢查與匿名統計且未主動登入／同步／使用 AI 時，軟體除您主動發起的遠端主機連線外，不發起任何背景網路通訊。",
+      ],
+    },
+    {
+      id: "privacy-minors",
+      title: "六、未成年人保護",
+      paragraphs: [
+        "本軟體主要面向具備專業開發與系統維運能力的成年人提供服務。如未成年人於學習情境中使用本軟體，應於父母或其他法定監護人的閱讀、指導及同意下使用。本軟體本身不蒐集任何個人身分識別資訊。",
+      ],
+    },
+    {
+      id: "privacy-rights-contact",
+      title: "七、您的權利與聯絡方式",
+      bullets: [
+        "查閱、匯出與刪除權：您擁有對本機全部主機設定、指令片段、授權檔案與日誌的完全控制權，可隨時於軟體內或本機設定目錄中查閱、備份匯出或徹底刪除。",
+        "撤回同意與關閉聯網：您可隨時於「關於」或「設定」視窗關閉「啟動時檢查更新」與「匿名使用統計」，於「帳號與回饋」中登出清除本機權杖，或於解除安裝軟體時一併刪除本機應用程式資料目錄以徹底清除全部本機資料。",
+        "隱私與合規聯絡：如您對本政策有任何疑問、建議或合規諮詢，請寄信至 admin@fwpt.cn。營運方 fwpt.cn（陝ICP備2026025219號-1）承諾於 15 個工作日內完成核實與回覆。",
+      ],
+    },
+  ],
+};
+
+export const ARCSHELL_TERMS_DOC_ZH_TW: LegalDocument = {
+  id: "terms",
+  tabLabel: "使用者條款 (EULA)",
+  title: "ArcShell 最終使用者授權合約 (EULA)",
+  version: "v1.3",
+  updatedAt: "2026年12月13日",
+  effectiveAt: "2026年12月13日",
+  summary:
+    "ArcShell 依據 PolyForm Noncommercial 1.0.0 對個人學習與非商業自用免費開放；企業內部維運、研發與生產及商業用途須事先取得書面商業授權。終端機指令與檔案操作直接作用於您的目標主機，請務必合規維運並妥善保管憑證。",
+  sections: [
+    {
+      id: "terms-scope",
+      title: "一、軟體定位與使用範圍",
+      paragraphs: [
+        "本最終使用者授權合約（以下簡稱「本合約」）由您與 ArcShell 營運方 fwpt.cn（主體備案號：陝ICP備2026025219號-1）共同締結。下載、安裝或使用 ArcShell（含桌面端、HarmonyOS 原生端及 arcshell-mcp 命令列元件）即表示您已充分閱讀並同意接受本合約全部條款。",
+        "ArcShell 是一款本機優先的跨平台 SSH / Telnet 終端機、SFTP 雙欄檔案傳輸、通道轉發與伺服器即時監控工作台。",
+      ],
+    },
+    {
+      id: "terms-license",
+      title: "二、非商業免費邊界與企業商業授權",
+      bullets: [
+        "個人學習與非商業免費使用（PolyForm Noncommercial 1.0.0）：個人學習、學術研究、非營利機構及嚴格無商業目的之個人自用，可依據 PolyForm Noncommercial License 1.0.0 免費使用本軟體。",
+        "企業商業授權要求：任何營利性組織或個人將本軟體（含桌面端、鴻蒙端及 arcshell-mcp 外掛／CLI）用於企業內部維運、研發與生產、商業專案交付、客戶技術支援、OEM／白標整合或對外付費服務者，須事先向 fwpt.cn 取得書面商業授權。",
+        "席位與轉讓規範：商業單一使用者席位按「具名自然人」計費，同一受授權自然人可於其本人使用之多台裝置安裝，但不得多人共用同一席位。未經書面許可，不得出租、轉售、擅自轉讓商業授權，亦不得拆解繞過離線授權驗章機制或刪除版權標示。",
+      ],
+    },
+    {
+      id: "terms-upgrade-refund",
+      title: "三、版本升級與品質退款說明",
+      bullets: [
+        "升級政策：同一主版本號內的缺陷修復、安全修補與常規最佳化對有效商業授權使用者免費提供；跨主版本升級按對應商業授權維護期政策執行，維護期滿後已購版本仍可繼續按原條款使用。",
+        "14 日品質退款保障：自商業訂單付款之日起 14 個日曆日內，若因本軟體自身重大缺陷導致於受支援作業系統無法安裝、啟動或核心 SSH/SFTP 功能無法運作，且經技術支援（admin@fwpt.cn）核實後於 7 個工作日內無法提供有效修復或規避方案者，您可憑訂單編號與付款憑證申請 100% 全額退款（已開立發票者須先配合辦理退票或作廢折讓）。",
+      ],
+    },
+    {
+      id: "terms-oss",
+      title: "四、隱私保護與第三方開源元件聲明",
+      paragraphs: [
+        "本軟體遵循本機優先、零憑證上傳原則，詳細資訊請參閱內建《ArcShell 隱私權政策與資訊清單》。",
+        "本軟體整合了多項第三方開源元件，其版權均歸各自原權利人所有並嚴格遵循對應原始開源授權條款，完整版權歸屬清單隨官方安裝套件內之 THIRD-PARTY-NOTICES.md 提供。",
+      ],
+      crossRef: {
+        label: "切換至《ArcShell 隱私權政策與資訊清單》",
+        targetTab: "privacy",
+      },
+    },
+    {
+      id: "terms-ops-duty",
+      title: "五、使用者合規維運責任",
+      bullets: [
+        "您透過終端機執行指令、多窗格廣播輸入、SFTP 上傳／刪除／覆寫檔案、終止遠端程序或啟用本機 MCP 自動化時，所有操作均直接作用於您所連線的目標伺服器或本機目錄。",
+        "您承諾僅對依法擁有合法管理權限的伺服器與網路裝置使用本軟體，嚴禁將本軟體用於未獲授權的入侵探測、越權存取、資料竊取、惡意破壞或其他違反法律法規的行為。",
+        "您應妥善保管裝置解鎖權限、主金鑰庫密碼、SSH 私鑰、MCP Bearer Token 及備份檔案，並於對生產環境執行高風險操作前自行完成充分測試與備份。",
+      ],
+    },
+    {
+      id: "terms-disclaimer",
+      title: "六、免責聲明、準據法與聯絡方式",
+      paragraphs: [
+        "本軟體按「現狀（AS IS）」提供，在適用法律允許的最大範圍內，不附帶任何明示或默示的特定用途適用性或絕對零缺陷保證。因使用者誤操作、指令誤發、目標伺服器異常、憑證保管不善或不可抗力引起的間接損失、業務中斷或資料遺失，營運方不承擔賠償責任；針對已購商業授權使用者，營運方累計賠償責任上限不超過該使用者就當前授權週期實際支付之授權費用。",
+        "本合約之訂立、履行、解釋與爭議解決均適用中華人民共和國法律。商業授權採購、技術支援或合約諮詢請聯絡：admin@fwpt.cn（營運主體：fwpt.cn，主體備案號：陝ICP備2026025219號-1）。",
+      ],
+    },
+  ],
+};
+
+export const ARCSHELL_PRIVACY_DOC_EN: LegalDocument = {
+  id: "privacy",
+  tabLabel: "Privacy Policy & Data Inventory",
+  title: "ArcShell Privacy Policy & Data Inventory",
+  version: "v2.2.0",
+  updatedAt: "December 13, 2026",
+  effectiveAt: "December 13, 2026",
+  summary:
+    "ArcShell is built on a 100% local-first architecture: your host profiles, encrypted vault, passwords, private keys, known host fingerprints, command snippets, and terminal session contents stay strictly on your local device and are never uploaded to official servers. No third-party ad or commercial tracking SDKs are included. Public update checks, anonymous usage metrics (off by default), FWPT OneID sign-in/feedback, end-to-end encrypted WebDAV sync, and the built-in AI assistant are strictly optional and can be disabled at any time for fully air-gapped operation.",
+  sections: [
+    {
+      id: "privacy-operator",
+      title: "1. Operator & Scope",
+      paragraphs: [
+        "Welcome to ArcShell (App ID: cn.fwpt.arcshell, hereinafter \"the Software\"). The Software is developed and operated by fwpt.cn (Shaanxi ICP No. 2026025219-1, contact: admin@fwpt.cn).",
+        "This policy applies to the ArcShell desktop clients (Windows / macOS / Linux), the HarmonyOS client, and bundled local CLI tools (such as arcshell-mcp). The full text is bundled inside the client for offline review at any time.",
+      ],
+    },
+    {
+      id: "privacy-local-first",
+      title: "2. Features & Local Data Handling (Data Minimization)",
+      bullets: [
+        "SSH / SFTP / Telnet Remote Operations: Connections are initiated strictly by you directly between your device and your configured target hosts or jump hosts. Terminal I/O, command history, snippets, and SFTP file transfers never pass through fwpt.cn servers.",
+        "Local Encrypted Vault & OS Keychain Protection: Your host inventory, passwords, SSH private keys, passphrases, and known host keys are stored exclusively in your local app data directory (or <exe>/config in portable mode). Sensitive credentials are encrypted locally and protected by the OS keychain (Windows Credential Manager / macOS Keychain / Linux Secret Service) and are never uploaded.",
+        "Optional Local AI / MCP Bridge (Off by Default): When explicitly enabled, the local MCP server binds only to loopback and verifies calls using a locally generated Bearer Token. All MCP actions remain subject to your local approval policies and are never sent to fwpt.cn.",
+        "Optional FWPT OneID Account & Feedback Tickets (Entirely Voluntary): Core terminal and ops features require no account. Only when you explicitly open Account & Feedback does the client communicate with fwpt.cn for OAuth PKCE sign-in or to submit feedback you write. Local tokens are stored encrypted in the OS keychain/vault and cleared upon sign-out.",
+        "Optional Anonymous Usage Metrics (Off by Default, Opt-In Only): Only after you accept this policy and manually toggle Settings -> Anonymous Usage Metrics will the app occasionally send a randomly generated anonymous device ID, OS/architecture, and app version to fwpt.cn to understand platform distribution. It never collects hostnames, usernames, server addresses, credentials, or terminal output, and can be disabled in one click.",
+        "Optional E2EE Cloud Sync (WebDAV) & Built-in AI Assistant (BYOK): Cloud sync communicates solely with your own configured WebDAV server, encrypting data locally with Argon2id + AES-256-GCM before transmission. The built-in AI assistant sends your prompts and auto-redacted terminal context directly to the model API provider you configure, without proxying through fwpt.cn.",
+        "Optional Public Update Checks (Disableable Anytime): When startup checks are enabled or you click Check for Updates, the desktop client performs a read-only HTTPS GET request to fwpt.cn for public version metadata and release notes. No account, device fingerprint, host list, or personal data is included. Air-gapped environments can disable update checks during onboarding or in About.",
+        "Local Redacted Diagnostics (Never Auto-Uploaded): Rolling logs and crash traces stay in the local logs/ directory. Plain-text diagnostic reports are generated locally only when you click Export Redacted Diagnostics, with passwords, private key PEMs, Bearer tokens, and proxy credentials automatically scrubbed.",
+        "Pure Offline Commercial License Verification: Commercial licenses use offline Ed25519 signature verification with zero network requirement. Your device fingerprint is computed locally and shared only if you choose to copy and include it in an ordering email.",
+      ],
+    },
+    {
+      id: "privacy-collected-list",
+      title: "3. Data & Personal Information Inventory",
+      paragraphs: [
+        "Core SSH / Telnet / Serial / SFTP features require no registration or sign-in, build no cloud user profile, and enforce no analytics. The table below details every data item handled locally or in optional network features:",
+      ],
+      table: {
+        headers: [
+          "Category",
+          "Contents",
+          "Scenario",
+          "Purpose",
+          "Storage Location",
+          "Retention",
+          "Uploaded to Server?",
+        ],
+        rows: [
+          [
+            "Host & Connection Profiles",
+            "Hostnames, ports, usernames, jump hosts, groups & tags",
+            "Establishing SSH / SFTP / Telnet sessions",
+            "Manage and connect to your target servers",
+            "Local app config dir / portable dir only",
+            "Until manually deleted or uninstalled",
+            "No (never uploaded)",
+          ],
+          [
+            "Credentials & Vault",
+            "Passwords, SSH private keys, passphrases, proxy credentials",
+            "Server authentication",
+            "Complete encrypted authentication you initiate",
+            "Local encrypted vault & OS keychain only",
+            "Until manually deleted or vault cleared",
+            "No (never uploaded)",
+          ],
+          [
+            "Terminal & Ops Preferences",
+            "Known host fingerprints, command snippets, UI settings",
+            "Host key verification & daily workflow",
+            "Prevent MITM attacks and keep preferences",
+            "Local app config dir only",
+            "Until manually cleared",
+            "No (never uploaded)",
+          ],
+          [
+            "Local Diagnostic Logs",
+            "Error summaries & crash traces (auto-redacted)",
+            "Troubleshooting & manual report export",
+            "Diagnose local connection or crash issues",
+            "Local logs/ directory only",
+            "Local rolling retention; deletable anytime",
+            "No (manual export only)",
+          ],
+          [
+            "Commercial License (Optional)",
+            "Ed25519 offline certificate & local device fingerprint",
+            "Commercial license activation",
+            "Verify commercial license validity locally",
+            "Local license file only",
+            "Until Remove Local License is clicked",
+            "No (offline verification)",
+          ],
+          [
+            "Public Update Check (Optional)",
+            "Read-only HTTPS request (no account, device ID, or host data)",
+            "Auto-check enabled or manual Check for Updates",
+            "Fetch latest public version & release notes",
+            "In-memory only; never stored for tracking",
+            "Released immediately after request",
+            "Read-only metadata fetch (can be disabled)",
+          ],
+          [
+            "Anonymous Metrics (Off by Default)",
+            "Random anonymous ID, OS/arch, app version (no hostnames/users/hosts)",
+            "User consents and manually enables Anonymous Usage Metrics",
+            "Measure platform distribution to prioritize compatibility",
+            "fwpt.cn metrics endpoint (no personal identity)",
+            "Retained per anonymous metrics window; stops immediately when turned off",
+            "Only if manually opted in (default: No)",
+          ],
+          [
+            "FWPT OneID & Tickets (Optional)",
+            "OAuth token, display name, and feedback text you submit",
+            "User voluntarily signs in or submits feedback",
+            "Link official account and deliver support replies",
+            "Local encrypted vault (token) & fwpt.cn (tickets)",
+            "Local token cleared on sign-out; tickets kept per support cycle",
+            "Only when you sign in or submit feedback",
+          ],
+        ],
+      },
+    },
+    {
+      id: "privacy-sdk-list",
+      title: "4. Third-Party Sharing & SDK Disclosure",
+      paragraphs: [
+        "ArcShell follows a strict zero-tracking policy and never sells, rents, or shares your data with third parties:",
+      ],
+      table: {
+        headers: ["SDK / Third-Party Service", "Provider", "Purpose", "Personal Data Involved", "Status"],
+        rows: [
+          ["Third-party Advertising / Marketing SDKs", "None", "None", "None", "Not integrated (Zero ads)"],
+          ["Third-party Analytics / Telemetry SDKs", "None", "None", "None", "Not integrated (First-party opt-in off by default)"],
+          ["Third-party Auto Crash-Reporting / Push SDKs", "None", "None", "None", "Not integrated (Local logs only)"],
+        ],
+      },
+    },
+    {
+      id: "privacy-security",
+      title: "5. Data Storage & Security Safeguards",
+      bullets: [
+        "Local Encryption & Isolation: Vault secrets are protected with strong encryption bound to the OS keychain; configs and logs stay isolated in user-private or portable folders.",
+        "Sensitive Data Redaction: Diagnostic exports automatically strip passwords, private key PEM blocks, Bearer tokens, and proxy secrets before saving.",
+        "Minimal Network Footprint: With update checks and anonymous metrics disabled and without voluntary sign-in/sync/AI actions, the app makes zero background network connections beyond servers you explicitly connect to.",
+      ],
+    },
+    {
+      id: "privacy-minors",
+      title: "6. Protection of Minors",
+      paragraphs: [
+        "The Software is intended primarily for adult developers and system administrators. If used by minors for educational study, it should be used with the guidance and consent of a parent or legal guardian. The Software does not collect personally identifiable information.",
+      ],
+    },
+    {
+      id: "privacy-rights-contact",
+      title: "7. Your Rights & Contact",
+      bullets: [
+        "Access, Export & Deletion: You retain complete control over all host profiles, snippets, license files, and logs on your device and may inspect, export, or permanently delete them at any time.",
+        "Withdraw Consent & Go Offline: You may disable startup update checks and anonymous metrics at any time in About or Settings, sign out in Account & Feedback to erase local tokens, or remove the local app data directory on uninstall.",
+        "Privacy & Compliance Contact: For questions, suggestions, or compliance inquiries, email admin@fwpt.cn. The operator fwpt.cn (Shaanxi ICP No. 2026025219-1) will verify and respond within 15 business days.",
+      ],
+    },
+  ],
+};
+
+export const ARCSHELL_TERMS_DOC_EN: LegalDocument = {
+  id: "terms",
+  tabLabel: "Terms of Use (EULA)",
+  title: "ArcShell End-User License Agreement (EULA)",
+  version: "v1.3",
+  updatedAt: "December 13, 2026",
+  effectiveAt: "December 13, 2026",
+  summary:
+    "ArcShell is free for personal learning and strictly non-commercial use under PolyForm Noncommercial 1.0.0. Internal enterprise operations, R&D production, and all commercial uses require a written Commercial License. Terminal commands and file operations directly affect your target hosts; always operate safely and safeguard your credentials.",
+  sections: [
+    {
+      id: "terms-scope",
+      title: "1. Software Scope & Acceptance",
+      paragraphs: [
+        "This End-User License Agreement (\"Agreement\") is entered into between you and the operator of ArcShell, fwpt.cn (Shaanxi ICP No. 2026025219-1). By downloading, installing, or using ArcShell (including desktop clients, the HarmonyOS client, and the arcshell-mcp CLI), you agree to be bound by all terms of this Agreement.",
+        "ArcShell is a local-first cross-platform SSH / Telnet terminal, dual-pane SFTP file manager, port-forwarding tunnel manager, and real-time server telemetry workbench.",
+      ],
+    },
+    {
+      id: "terms-license",
+      title: "2. Non-Commercial Free Scope & Commercial Licensing",
+      bullets: [
+        "Personal & Non-Commercial Free Use (PolyForm Noncommercial 1.0.0): Strictly non-commercial personal learning, academic research, nonprofit use, and non-commercial personal operation are permitted free of charge under the PolyForm Noncommercial License 1.0.0.",
+        "Commercial License Requirement: Any for-profit organization or individual using the Software (including desktop/HarmonyOS clients and arcshell-mcp plugins/CLI) for internal operations, software development, commercial project delivery, client support, OEM/white-labeling, or paid services must obtain a written Commercial License from fwpt.cn in advance.",
+        "Seats & Transfer Restrictions: Named-user commercial seats are licensed per individual across their own work devices and may not be shared by multiple people. Without written consent, you may not rent, resell, transfer a license, bypass offline signature verification, or remove copyright notices.",
+      ],
+    },
+    {
+      id: "terms-upgrade-refund",
+      title: "3. Upgrades & 14-Day Refund Policy",
+      bullets: [
+        "Upgrade Policy: Bug fixes, security patches, and minor enhancements within the same major version are free for valid commercial licensees. Cross-major upgrades follow the maintenance term of your license, and purchased versions remain usable under their original terms after maintenance expires.",
+        "14-Day Quality Refund Guarantee: Within 14 calendar days of commercial order payment, if a verified critical defect in the Software prevents installation, startup, or core SSH/SFTP operation on a supported OS baseline and technical support (admin@fwpt.cn) cannot provide a fix or viable workaround within 7 business days, you may request a 100% refund with your order ID and payment receipt (subject to invoice cancellation where applicable).",
+      ],
+    },
+    {
+      id: "terms-oss",
+      title: "4. Privacy & Third-Party Open-Source Notices",
+      paragraphs: [
+        "The Software adheres to a local-first, zero-credential-upload model. Please review the built-in ArcShell Privacy Policy & Data Inventory for complete details.",
+        "The Software incorporates third-party open-source components whose copyrights belong to their respective owners under their original open-source licenses. The complete notice list is provided in THIRD-PARTY-NOTICES.md inside the official distribution.",
+      ],
+      crossRef: {
+        label: "Switch to ArcShell Privacy Policy & Data Inventory",
+        targetTab: "privacy",
+      },
+    },
+    {
+      id: "terms-ops-duty",
+      title: "5. User Operational Responsibilities",
+      bullets: [
+        "All terminal commands, multi-pane broadcast inputs, SFTP uploads/deletions/overwrites, remote process terminations, and optional local MCP automations act directly on the target servers or local directories you connect to.",
+        "You warrant that you will use the Software only on servers and network devices you are legally authorized to administer, and never for unauthorized intrusion, privilege abuse, data theft, or other unlawful acts.",
+        "You are responsible for safeguarding device unlock credentials, vault passphrases, SSH private keys, MCP Bearer tokens, and backups, and for testing and backing up production environments before executing high-risk actions.",
+      ],
+    },
+    {
+      id: "terms-disclaimer",
+      title: "6. Disclaimer, Governing Law & Contact",
+      paragraphs: [
+        "The Software is provided \"AS IS\" without warranty of any kind, express or implied, to the fullest extent permitted by applicable law. The operator is not liable for indirect damages, business interruption, or data loss arising from user error, misdirected commands, target server failures, poor credential security, or force majeure. For paid commercial licensees, aggregate liability is capped at the license fees actually paid for the current license term.",
+        "This Agreement is governed by the laws of the People's Republic of China. For commercial licensing, support, or legal inquiries, contact admin@fwpt.cn (Operator: fwpt.cn, Shaanxi ICP No. 2026025219-1).",
+      ],
+    },
+  ],
+};
+
+export function getArcShellLegalDoc(
+  kind: LegalDocTab,
+  locale?: string | null
+): LegalDocument {
+  const loc = normalizeLocale(locale);
+  if (loc === "zh-CN") {
+    return kind === "privacy" ? ARCSHELL_PRIVACY_DOC : ARCSHELL_TERMS_DOC;
+  }
+  if (loc === "zh-TW") {
+    return kind === "privacy" ? ARCSHELL_PRIVACY_DOC_ZH_TW : ARCSHELL_TERMS_DOC_ZH_TW;
+  }
+  return kind === "privacy" ? ARCSHELL_PRIVACY_DOC_EN : ARCSHELL_TERMS_DOC_EN;
+}

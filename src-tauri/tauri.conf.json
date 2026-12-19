@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ArcShell",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "identifier": "cn.fwpt.arcshell",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://fwpt.cn https://api.github.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://fwpt.cn; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     }
   },
   "bundle": {
@@ -39,7 +39,7 @@
     "licenseFile": "../EULA.txt",
     "category": "DeveloperTool",
     "shortDescription": "Cross-platform SSH / Telnet terminal, dual-pane SFTP workbench, and live server telemetry monitor.",
-    "longDescription": "ArcShell is a native cross-platform remote operations workbench built with Rust, Tauri v2, React, and HarmonyOS ArkTS, featuring SSH/Telnet terminals, dual-pane SFTP file transfer, port forwarding tunnels, live server telemetry, and local AI/MCP integration.",
+    "longDescription": "ArcShell is a native cross-platform remote operations workbench for Windows, macOS, Linux, and HarmonyOS, featuring SSH/Telnet terminals, dual-pane SFTP file transfer, port forwarding tunnels, live server telemetry, and local AI/MCP integration.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -85,6 +85,7 @@
           "TradChinese": "nsis/TradChinese.nsh"
         },
         "installerHooks": "windows/hooks.nsh",
+        "template": "./windows/installer.nsi",
         "installMode": "both",
         "installerIcon": "icons/icon.ico",
         "sidebarImage": "nsis/sidebar.bmp",

@@ -36,7 +36,7 @@
 
 - **同主版本免费升级**：同一主版本号内的缺陷修复、安全补丁与常规优化对有效商业授权用户免费提供。
 - **跨主版本升级**：含 1 年升级维护期的商业授权在维护期内可免费升级至新主版本；维护期满后，已购版本仍可按对应授权条款继续使用，后续跨主版本升级享受老客户续费折扣。
-- **更新通道**：桌面端支持通过国内镜像站（`fwpt.cn`）与 GitHub Releases 检查稳定版（`stable`）或预览测试版（`beta`）更新提示，企业离线环境可在设置中一键关闭更新检查；鸿蒙版通过华为应用市场官方渠道分发与更新。
+- **更新通道**：桌面端支持通过官方分发站（`fwpt.cn`）检查稳定版（`stable`）或预览测试版（`beta`）更新提示，企业离线环境可在设置中一键关闭更新检查；鸿蒙版通过华为应用市场官方渠道分发与更新。
 
 ---
 
@@ -50,8 +50,8 @@
 
 ## 五、隐私保护与第三方开源声明（Privacy & Third-Party Notices）
 
-- **隐私保护**：单机模式下，您的主机配置、密钥库、已知主机指纹、命令片段与本地日志全部保存在本地设备，**零密码/私钥上传、零遥测追踪**。桌面端仅在您主动启用“自动检查更新”时请求 `fwpt.cn` 或 GitHub Releases 的公开版本元数据；故障诊断包仅在您主动点击「导出脱敏诊断包」时于本地生成，已内置敏感字段脱敏且绝不自动上传。详情见 [隐私政策](https://fwpt.cn/arcshell-privacy.html)。
-- **第三方开源组件**：本软件集成的 Rust Crates 与前端 npm 开源组件版权归各自权利人所有，完整清单见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。
+- **隐私保护**：单机模式下，您的主机配置、密钥库、已知主机指纹、命令片段与本地日志全部保存在本地设备，**零密码/私钥上传、零遥测追踪**。桌面端仅在您主动启用“自动检查更新”时请求 `fwpt.cn` 的公开版本元数据；故障诊断包仅在您主动点击「导出脱敏诊断包」时于本地生成，已内置敏感字段脱敏且绝不自动上传。详情见 [隐私政策](https://fwpt.cn/arcshell-privacy.html)。
+- **第三方开源组件**：本软件集成的第三方开源组件版权归各自权利人所有，完整清单见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。
 
 ---
 
@@ -68,5 +68,5 @@ ArcShell is developed and operated by **fwpt.cn**.
 - **License & Seats**: Personal/academic/nonprofit noncommercial use is free under [PolyForm Noncommercial License 1.0.0](./LICENSE). Commercial, enterprise, OEM, or paid service use requires a written Commercial License ([COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md)). Named-user seats cover one individual across their own devices and are non-transferable without written consent.
 - **Operational Risk & Liability Cap**: SSH/Telnet commands, broadcast input, SFTP edits/deletions, and optional local MCP automation directly affect your target hosts and files. You are responsible for credentials, backups, and access controls. The software is provided "AS IS"; aggregate liability for commercial licensees is capped at the fees paid for the current term.
 - **Upgrades & Refunds**: Same-major updates are free; 14-day full refund applies to verified critical defects on supported OS baselines unresolved within 7 business days.
-- **Privacy & Notices**: Local-first storage with zero credential upload or telemetry; desktop update checks query only public release metadata (`fwpt.cn` / GitHub Releases) and can be disabled. Privacy Policy: https://fwpt.cn/arcshell-privacy.html. Third-party notices: [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md).
+- **Privacy & Notices**: Local-first storage with zero credential upload or telemetry; desktop update checks query only public release metadata (`fwpt.cn`) and can be disabled. Privacy Policy: https://fwpt.cn/arcshell-privacy.html. Third-party notices: [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md).
 - **Governing Law**: Laws of the People's Republic of China. Contact: `admin@fwpt.cn`.

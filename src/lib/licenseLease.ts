@@ -1,3 +1,5 @@
+import { getActiveLocale, translate } from "./i18nMessages";
+
 export const ONLINE_LICENSE_STORAGE_KEY = "arcshell_online_license_v1";
 export const LICENSE_LEASE_LAST_CHECK_KEY = "arcshell_license_lease_checked_at_v1";
 export const LICENSE_VERIFY_ENDPOINT = "https://fwpt.cn/api/v1/inquiry/license/verify";
@@ -201,4 +203,82 @@ export async function verifyOnlineLicenseLease(
   } finally {
     globalThis.clearTimeout(timer);
   }
+}
+
+/**
+ * Translates structured `[LIC_ERR_*]` backend license verification errors (and legacy
+ * Chinese backend error messages) into the active UI locale across all 17 languages.
+ */
+export function localizeLicenseError(err: unknown, locale?: string | null): string {
+  const loc = locale ?? getActiveLocale();
+  const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
+  if (!raw) return translate("license.err.invalidFormat", loc);
+
+  const localWrap = raw.match(/^\[LIC_ERR_LOCAL_FILE_INVALID\]\s*([\s\S]*)$/);
+  if (localWrap) {
+    const inner = localizeLicenseError(localWrap[1], loc);
+    return translate("license.err.localFileInvalid", loc, { detail: inner });
+  }
+  const legacyLocalWrap = raw.match(/^本地授权文件校验未通过[:：]\s*([\s\S]*)$/);
+  if (legacyLocalWrap) {
+    const inner = localizeLicenseError(legacyLocalWrap[1], loc);
+    return translate("license.err.localFileInvalid", loc, { detail: inner });
+  }
+
+  if (raw.includes("[LIC_ERR_MISSING_PAYLOAD]") || raw.includes("缺少载荷段")) {
+    return translate("license.err.missingPayload", loc);
+  }
+  if (raw.includes("[LIC_ERR_MISSING_SIG]") || raw.includes("缺少 Ed25519 签名段")) {
+    return translate("license.err.missingSignature", loc);
+  }
+  if (raw.includes("[LIC_ERR_INVALID_FORMAT]") || raw.includes("授权码格式无效")) {
+    return translate("license.err.invalidFormat", loc);
+  }
+  if (raw.includes("[LIC_ERR_SIG_DECODE]") || raw.includes("Base64URL 解码失败")) {
+    return translate("license.err.sigDecode", loc);
+  }
+  if (raw.includes("[LIC_ERR_SIG_LENGTH]") || raw.includes("签名长度错误")) {
+    return translate("license.err.sigLength", loc);
+  }
+  if (raw.includes("[LIC_ERR_SIG_INVALID]") || raw.includes("签名校验失败")) {
+    return translate("license.err.sigInvalid", loc);
+  }
+  if (raw.includes("[LIC_ERR_PAYLOAD_DECODE]") || raw.includes("载荷解码失败")) {
+    return translate("license.err.payloadDecode", loc);
+  }
+  if (raw.includes("[LIC_ERR_PAYLOAD_JSON]") || raw.includes("JSON 解析失败")) {
+    return translate("license.err.payloadJson", loc);
+  }
+  if (raw.includes("[LIC_ERR_MISSING_FIELDS]") || raw.includes("缺少授权编号")) {
+    return translate("license.err.missingFields", loc);
+  }
+  const revokedCode =
+    raw.match(/\[LIC_ERR_REVOKED:([^\]]+)\]/) || raw.match(/授权编号\s*(\S+)\s*已被吊销/);
+  if (revokedCode) {
+    return translate("license.err.revoked", loc, { id: revokedCode[1].trim() });
+  }
+  const editionCode =
+    raw.match(/\[LIC_ERR_UNKNOWN_EDITION:([^\]]+)\]/) || raw.match(/未知商业授权版本[:：]\s*'([^']*)'/);
+  if (editionCode) {
+    return translate("license.err.unknownEdition", loc, { edition: editionCode[1].trim() });
+  }
+  const fpCode =
+    raw.match(/\[LIC_ERR_MACHINE_MISMATCH:([^|\]]+)\|([^\]]+)\]/) ||
+    raw.match(/该授权仅限设备\s*(\S+)[，,]\s*当前设备为\s*(\S+)/);
+  if (fpCode) {
+    return translate("license.err.machineMismatch", loc, {
+      expected: fpCode[1].trim(),
+      actual: fpCode[2].trim(),
+    });
+  }
+  if (raw.includes("[LIC_ERR_CLOCK_SKEW]") || raw.includes("系统时间异常")) {
+    return translate("license.err.clockSkew", loc);
+  }
+  if (raw.includes("[LIC_ERR_EXPIRED]") || raw.includes("已到期")) {
+    return translate("license.err.expired", loc);
+  }
+  if (raw.includes("[LIC_ERR_PUBKEY_CONFIG]") || raw.includes("授权公钥配置异常")) {
+    return translate("license.err.pubkeyConfig", loc);
+  }
+  return raw;
 }

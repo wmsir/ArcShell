@@ -17,7 +17,9 @@ import { TunnelsPanel } from "./components/TunnelsPanel";
 import {
   applyArcShellLocale,
   initArcShellHostLocale,
+  useI18n,
 } from "./lib/i18n";
+import { getUiThemeLabel } from "./lib/themes";
 import {
   bridge,
   getOhosPlatformInfo,
@@ -102,6 +104,7 @@ const BatchExecModal = lazy(() =>
 );
 
 export const App: React.FC = () => {
+  const { locale, t } = useI18n();
   const {
     bootstrap,
     syncActiveBackendSessions,
@@ -940,7 +943,7 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => void cycleUiTheme()}
               className="h-full px-2.5 flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-              title={`切换界面主题 (当前: ${settings.theme})`}
+              title={t("title.switchTheme", { theme: getUiThemeLabel(settings.theme, locale) })}
             >
               <SunMoon className="w-3.5 h-3.5" />
             </button>

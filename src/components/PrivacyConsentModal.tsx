@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { FileText, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { bridge, isNativeRuntime, isOhosRuntime } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import type { LegalDocTab } from "../lib/legalDocs";
 import { CURRENT_PRIVACY_CONSENT_VERSION } from "../lib/updater";
 import { useAppStore } from "../store/useAppStore";
@@ -18,7 +19,21 @@ export function isPrivacyConsentStored(): boolean {
   }
 }
 
+function renderRichTokens(
+  template: string,
+  renderers: Record<string, React.ReactNode>
+): React.ReactNode[] {
+  return template.split(/(\{[a-zA-Z0-9_.]+\})/g).map((part, idx) => {
+    const match = part.match(/^\{([a-zA-Z0-9_.]+)\}$/);
+    if (match && Object.prototype.hasOwnProperty.call(renderers, match[1])) {
+      return <React.Fragment key={idx}>{renderers[match[1]]}</React.Fragment>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 export const PrivacyConsentModal: React.FC = () => {
+  const { t } = useI18n();
   const {
     initialized,
     settings,
@@ -56,7 +71,7 @@ export const PrivacyConsentModal: React.FC = () => {
         checkUpdates: isOhos ? false : allowUpdateCheck,
       });
     } catch (err) {
-      toast.error(`保存协议同意状态失败：${String(err)}`);
+      toast.error(t("consent.saveFailed", { error: String(err) }));
     } finally {
       setSubmitting(false);
     }
@@ -66,7 +81,7 @@ export const PrivacyConsentModal: React.FC = () => {
     if (isNativeRuntime()) {
       void bridge.closeWindow();
     } else {
-      toast.info("您可随时关闭此预览标签页；继续使用前需先同意用户协议与隐私政策。");
+      toast.info(t("consent.webDeclineHint"));
     }
   };
 
@@ -77,27 +92,34 @@ export const PrivacyConsentModal: React.FC = () => {
         <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-center gap-2">
           <ShieldCheck className="w-4.5 h-4.5 text-[var(--sig-emerald)] shrink-0" />
           <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-            欢迎使用 ArcShell · 隐私保护与用户协议提示
+            {t("consent.title")}
           </h2>
         </div>
 
         <div className="p-5 space-y-3.5 text-[12px] text-[var(--text-secondary)] leading-relaxed">
           <p className="text-[var(--text-primary)]">
-            感谢使用由 <strong>fwpt.cn</strong> 研发的{" "}
-            <strong>ArcShell</strong> 跨平台运维工作台。在开始使用前，请确认以下隐私与授权说明：
+            {renderRichTokens(t("consent.intro"), {
+              operator: <strong>fwpt.cn</strong>,
+              app: <strong>ArcShell</strong>,
+            })}
           </p>
 
           <ul className="list-disc pl-4 space-y-1.5 text-[11.5px]">
             <li>
-              <strong>本地优先、零凭据上传</strong>：您的主机配置、加密密库、已知指纹、命令片段与本地诊断日志仅保存在您的本地设备，<strong>绝不上传任何密码、私钥或终端会话内容</strong>，且不采集用户行为遥测。
+              <strong>{t("consent.bulletLocalTitle")}</strong>:{" "}
+              {t("consent.bulletLocalBody")}
             </li>
             <li>
-              <strong>联网说明</strong>：除您主动发起的 SSH / Telnet / SFTP 连接外，桌面端仅在您允许检查更新时访问{" "}
-              <code className="font-mono-code">fwpt.cn</code> 官方更新通道公开版本元数据（可在设置或下方随时关闭，物理隔离内网建议关闭）。
+              <strong>{t("consent.bulletNetTitle")}</strong>:{" "}
+              {renderRichTokens(t("consent.bulletNetBody"), {
+                domain: <code className="font-mono-code">fwpt.cn</code>,
+              })}
             </li>
             <li>
-              <strong>开源与商业授权边界</strong>：个人学习与非商业自用依据{" "}
-              <code className="font-mono-code">PolyForm Noncommercial 1.0.0</code> 免费使用；企业内部运维/研发及商业用途须先取得书面商业授权。
+              <strong>{t("consent.bulletLicTitle")}</strong>:{" "}
+              {renderRichTokens(t("consent.bulletLicBody"), {
+                license: <code className="font-mono-code">PolyForm Noncommercial 1.0.0</code>,
+              })}
             </li>
           </ul>
 
@@ -110,7 +132,7 @@ export const PrivacyConsentModal: React.FC = () => {
                 className="mt-0.5 accent-[var(--accent)]"
               />
               <span className="text-[var(--text-primary)]">
-                允许桌面端启动时检查公开版本更新（优先访问国内镜像 fwpt.cn，无任何个人数据上报）
+                {t("consent.allowUpdateCheck")}
               </span>
             </label>
           )}
@@ -118,21 +140,21 @@ export const PrivacyConsentModal: React.FC = () => {
           <div className="flex flex-wrap items-center gap-4 pt-1 text-[11.5px]">
             <button
               type="button"
-              aria-label="在软件内阅读 ArcShell 隐私政策"
+              aria-label={t("consent.readPrivacy")}
               onClick={() => setLegalDocTab("privacy")}
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
               <FileText className="w-3 h-3" />
-              <span>阅读《ArcShell 隐私政策》</span>
+              <span>{t("consent.readPrivacy")}</span>
             </button>
             <button
               type="button"
-              aria-label="在软件内阅读最终用户许可协议 (EULA)"
+              aria-label={t("consent.readTerms")}
               onClick={() => setLegalDocTab("terms")}
               className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
             >
               <FileText className="w-3 h-3" />
-              <span>阅读《最终用户许可协议 (EULA)》</span>
+              <span>{t("consent.readTerms")}</span>
             </button>
           </div>
         </div>
@@ -143,7 +165,7 @@ export const PrivacyConsentModal: React.FC = () => {
             onClick={handleDecline}
             className="h-8 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
-            {isNativeRuntime() ? "不同意并退出" : "暂不同意"}
+            {isNativeRuntime() ? t("consent.declineExit") : t("consent.declineLater")}
           </button>
           <button
             type="button"
@@ -151,7 +173,7 @@ export const PrivacyConsentModal: React.FC = () => {
             onClick={() => void handleAccept()}
             className="h-8 px-4 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 disabled:opacity-50 text-[12px] font-medium cursor-pointer"
           >
-            {submitting ? "保存中..." : "同意并继续使用"}
+            {submitting ? t("consent.saving") : t("consent.accept")}
           </button>
         </div>
       </div>

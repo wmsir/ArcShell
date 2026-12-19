@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, FileText, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { bridge } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import {
-  LEGAL_DOCS,
-  LEGAL_ICP,
+  getArcShellLegalDoc,
   LEGAL_OPERATOR,
   LEGAL_SUPPORT_EMAIL,
   type LegalDocTab,
@@ -16,6 +16,7 @@ export interface LegalDocModalProps {
 }
 
 export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClose }) => {
+  const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<LegalDocTab>(initialTab);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -48,7 +49,7 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
     };
   }, [onClose]);
 
-  const doc = LEGAL_DOCS[activeTab];
+  const doc = getArcShellLegalDoc(activeTab, locale);
 
   const handleJumpToSection = (sectionId: string) => {
     const container = bodyRef.current;
@@ -66,12 +67,12 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
       try {
         await navigator.clipboard.writeText(LEGAL_SUPPORT_EMAIL);
       } catch {
-        toast.info(`联系邮箱：${LEGAL_SUPPORT_EMAIL}`);
+        toast.info(t("legal.contactEmailToast", { email: LEGAL_SUPPORT_EMAIL }));
         return;
       }
     }
     setCopiedEmail(true);
-    toast.success(`已复制邮箱：${LEGAL_SUPPORT_EMAIL}`);
+    toast.success(t("legal.copiedToast", { email: LEGAL_SUPPORT_EMAIL }));
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
     }
@@ -108,7 +109,7 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
           </div>
           <button
             type="button"
-            aria-label="关闭法律文档窗口"
+            aria-label={t("legal.closeAria")}
             onClick={onClose}
             className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
           >
@@ -122,7 +123,7 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
             <div className="inline-flex items-center gap-1 p-0.5 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
               <button
                 type="button"
-                aria-label="查看 ArcShell 隐私政策"
+                aria-label={t("legal.tabPrivacyAria")}
                 aria-pressed={activeTab === "privacy"}
                 onClick={() => setActiveTab("privacy")}
                 className={`h-7 px-3 rounded-[5px] text-[12px] font-medium transition-colors cursor-pointer ${
@@ -131,11 +132,11 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                隐私政策
+                {t("legal.tabPrivacy")}
               </button>
               <button
                 type="button"
-                aria-label="查看 ArcShell 用户协议 (EULA)"
+                aria-label={t("legal.tabTermsAria")}
                 aria-pressed={activeTab === "terms"}
                 onClick={() => setActiveTab("terms")}
                 className={`h-7 px-3 rounded-[5px] text-[12px] font-medium transition-colors cursor-pointer ${
@@ -144,11 +145,11 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                用户协议 (EULA)
+                {t("legal.tabTerms")}
               </button>
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
-              更新与生效日期：{doc.updatedAt} · 内置离线全文
+              {t("legal.metaDate", { date: doc.updatedAt })}
             </div>
           </div>
 
@@ -157,7 +158,7 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
               <button
                 key={sec.id}
                 type="button"
-                aria-label={`跳转到${sec.title}`}
+                aria-label={t("legal.jumpAria", { title: sec.title })}
                 onClick={() => handleJumpToSection(sec.id)}
                 className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
               >
@@ -257,11 +258,11 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
         <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)] select-text">
             <span>
-              {LEGAL_OPERATOR} · {LEGAL_ICP} · {LEGAL_SUPPORT_EMAIL}
+              {LEGAL_OPERATOR} · {t("legal.icp")} · {LEGAL_SUPPORT_EMAIL}
             </span>
             <button
               type="button"
-              aria-label="复制联系邮箱 admin@fwpt.cn"
+              aria-label={t("legal.copyEmailAria", { email: LEGAL_SUPPORT_EMAIL })}
               onClick={() => void handleCopyEmail()}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] text-[var(--text-primary)] cursor-pointer"
             >
@@ -270,16 +271,16 @@ export const LegalDocModal: React.FC<LegalDocModalProps> = ({ initialTab, onClos
               ) : (
                 <Copy className="w-3 h-3 text-[var(--accent)]" />
               )}
-              <span>{copiedEmail ? "已复制邮箱" : "复制邮箱"}</span>
+              <span>{copiedEmail ? t("legal.copiedEmail") : t("legal.copyEmail")}</span>
             </button>
           </div>
           <button
             type="button"
-            aria-label="关闭法律文档窗口"
+            aria-label={t("legal.closeAria")}
             onClick={onClose}
             className="h-7 px-4 rounded-[6px] bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-110 text-[12px] font-medium cursor-pointer"
           >
-            我知道了
+            {t("legal.gotIt")}
           </button>
         </div>
       </div>

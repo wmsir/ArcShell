@@ -41,9 +41,9 @@ export const MCP_SERVER_META = {
     "2026-07-28"
   ],
   "homepage": "https://fwpt.cn/arcshell.html",
-  "docsBaseUrl": "https://fwpt.cn/arcshell.html#mcp",
-  "referenceUrl": "https://fwpt.cn/arcshell.html#mcp",
-  "securityModelUrl": "https://fwpt.cn/arcshell.html#mcp"
+  "docsBaseUrl": "https://github.com/wmsir/ArcShell/blob/main/docs",
+  "referenceUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp-reference.md",
+  "securityModelUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/security-model.md"
 } as const;
 
 export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
@@ -69,7 +69,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to list saved hosts"
     },
     "docsMd": "mcp/zh/tools/list_hosts.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/list_hosts.md",
     "requiredParams": [],
     "params": {
       "group": "Optional exact group name filter, e.g. \"Prod\" or \"Dev\".",
@@ -98,7 +98,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to list active SSH sessions"
     },
     "docsMd": "mcp/zh/tools/list_sessions.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/list_sessions.md",
     "requiredParams": [],
     "params": {}
   },
@@ -124,7 +124,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to connect via SSH to {host}"
     },
     "docsMd": "mcp/zh/tools/ssh_connect.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_connect.md",
     "requiredParams": [],
     "params": {
       "host_id": "Saved ArcShell host ID returned by list_hosts.",
@@ -153,7 +153,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to disconnect SSH session on {host}"
     },
     "docsMd": "mcp/zh/tools/ssh_disconnect.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_disconnect.md",
     "requiredParams": [
       "session_id"
     ],
@@ -183,7 +183,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to run a command on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/ssh_exec.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_exec.md",
     "requiredParams": [
       "command"
     ],
@@ -218,7 +218,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to execute a script on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/ssh_exec_script.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/ssh_exec_script.md",
     "requiredParams": [],
     "params": {
       "session_id": "Active SSH session ID (optional if host_name or host_id is provided).",
@@ -254,7 +254,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to list saved command snippets"
     },
     "docsMd": "mcp/zh/tools/list_snippets.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/list_snippets.md",
     "requiredParams": [],
     "params": {
       "category": "Optional case-insensitive category filter, e.g. \"Docker\" or \"System\".",
@@ -283,7 +283,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to run snippet on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/run_snippet.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/run_snippet.md",
     "requiredParams": [],
     "params": {
       "session_id": "Active SSH session ID (optional if host_name or host_id is provided).",
@@ -317,7 +317,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to list directory on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/sftp_list_dir.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_list_dir.md",
     "requiredParams": [
       "session_id"
     ],
@@ -348,7 +348,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to read file on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/sftp_read_file.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_read_file.md",
     "requiredParams": [
       "session_id",
       "remote_path"
@@ -380,7 +380,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to write file on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/sftp_write_file.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_write_file.md",
     "requiredParams": [
       "session_id",
       "remote_path",
@@ -414,7 +414,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to upload local files to {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/sftp_upload.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_upload.md",
     "requiredParams": [
       "session_id",
       "local_paths",
@@ -448,7 +448,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to download from {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/sftp_download.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_download.md",
     "requiredParams": [
       "session_id",
       "remote_path",
@@ -483,7 +483,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested remote SFTP mutation on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/sftp_manage.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_manage.md",
     "requiredParams": [
       "session_id",
       "action",
@@ -520,7 +520,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested to rollback file on {host}: {summary}"
     },
     "docsMd": "mcp/zh/tools/sftp_rollback.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/sftp_rollback.md",
     "requiredParams": [
       "session_id",
       "backup_path",
@@ -554,7 +554,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested live server telemetry on {host}"
     },
     "docsMd": "mcp/zh/tools/server_telemetry.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/server_telemetry.md",
     "requiredParams": [
       "session_id"
     ],
@@ -584,7 +584,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested a read-only health diagnosis on {host}"
     },
     "docsMd": "mcp/zh/tools/diagnose_host.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/diagnose_host.md",
     "requiredParams": [],
     "params": {
       "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
@@ -614,7 +614,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested read-only Docker container status on {host}"
     },
     "docsMd": "mcp/zh/tools/docker_inspect.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/docker_inspect.md",
     "requiredParams": [],
     "params": {
       "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
@@ -643,7 +643,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested read-only systemd service status on {host}"
     },
     "docsMd": "mcp/zh/tools/systemd_list.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/systemd_list.md",
     "requiredParams": [],
     "params": {
       "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",
@@ -673,7 +673,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogItem[] = [
       "en": "AI ({client}) requested read-only crontab job listing on {host}"
     },
     "docsMd": "mcp/zh/tools/crontab_list.md",
-    "docsUrl": "https://fwpt.cn/arcshell.html#mcp",
+    "docsUrl": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp/zh/tools/crontab_list.md",
     "requiredParams": [],
     "params": {
       "session_id": "Active SSH session ID returned by ssh_connect or list_sessions.",

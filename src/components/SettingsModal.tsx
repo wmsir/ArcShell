@@ -44,7 +44,12 @@ import {
   MCP_CLIENT_PRESETS,
   type McpClientPresetId,
 } from "../lib/mcpPresets";
-import { TERMINAL_THEMES, UI_THEMES } from "../lib/themes";
+import {
+  getTerminalThemeLabel,
+  getUiThemeLabel,
+  TERMINAL_THEMES,
+  UI_THEMES,
+} from "../lib/themes";
 import { resolveScrollbackLines } from "../lib/terminalRegistry";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
@@ -560,22 +565,22 @@ export const SettingsModal: React.FC = () => {
 
               <div>
                 <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1.5">
-                  工作台界面主题
+                  {t("settings.uiTheme")}
                 </label>
                 <div className="grid grid-cols-3 gap-2">
-                  {UI_THEMES.map((t) => (
+                  {UI_THEMES.map((item) => (
                     <button
-                      key={t.id}
+                      key={item.id}
                       type="button"
-                      onClick={() => void updateSettings({ theme: t.id as UiThemeId })}
+                      onClick={() => void updateSettings({ theme: item.id as UiThemeId })}
                       className={`h-9 px-2.5 rounded-[6px] border text-[12px] flex items-center gap-2 cursor-pointer ${
-                        settings.theme === t.id
+                        settings.theme === item.id
                           ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)] font-medium"
                           : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
                       }`}
                     >
-                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: t.dot }} />
-                      <span className="truncate">{t.label}</span>
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.dot }} />
+                      <span className="truncate">{getUiThemeLabel(item.id, locale)}</span>
                     </button>
                   ))}
                 </div>
@@ -583,7 +588,7 @@ export const SettingsModal: React.FC = () => {
 
               <div>
                 <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1.5">
-                  终端配色方案 (xterm.js)
+                  {t("settings.terminalColorScheme")}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   {(Object.keys(TERMINAL_THEMES) as TerminalThemeId[]).map((tid) => (
@@ -597,7 +602,7 @@ export const SettingsModal: React.FC = () => {
                           : "bg-[var(--bg-void)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
                       }`}
                     >
-                      <span>{TERMINAL_THEMES[tid].label}</span>
+                      <span>{getTerminalThemeLabel(tid, locale)}</span>
                       <span
                         className="w-4 h-4 rounded border border-[var(--border-strong)]"
                         style={{ backgroundColor: TERMINAL_THEMES[tid].theme.background }}
@@ -627,7 +632,7 @@ export const SettingsModal: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
-                    光标样式
+                    {t("settings.cursorStyle")}
                   </label>
                   <select
                     value={settings.cursorStyle}
@@ -638,9 +643,9 @@ export const SettingsModal: React.FC = () => {
                     }
                     className="w-full h-8 px-2 rounded-[5px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
                   >
-                    <option value="bar">竖线 (Bar)</option>
-                    <option value="block">方块 (Block)</option>
-                    <option value="underline">下划线 (Underline)</option>
+                    <option value="bar">{t("settings.cursor.bar")}</option>
+                    <option value="block">{t("settings.cursor.block")}</option>
+                    <option value="underline">{t("settings.cursor.underline")}</option>
                   </select>
                 </div>
                 <div>

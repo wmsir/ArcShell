@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import { APP_VERSION } from "../lib/appVersion";
 import { bridge } from "../lib/bridge";
+import { useI18n } from "../lib/i18n";
 import type { LegalDocTab } from "../lib/legalDocs";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
@@ -35,7 +36,21 @@ const STATUS_LABEL: Record<string, string> = {
   closed: "已关闭",
 };
 
+function renderInlineTokens(
+  template: string,
+  renderers: Record<string, React.ReactNode>
+): React.ReactNode[] {
+  return template.split(/(\{[a-zA-Z0-9_.]+\})/g).map((part, idx) => {
+    const match = part.match(/^\{([a-zA-Z0-9_.]+)\}$/);
+    if (match && Object.prototype.hasOwnProperty.call(renderers, match[1])) {
+      return <React.Fragment key={idx}>{renderers[match[1]]}</React.Fragment>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 export const AccountFeedbackModal: React.FC = () => {
+  const { t } = useI18n();
   const {
     feedbackModalOpen,
     setFeedbackModalOpen,
@@ -259,8 +274,13 @@ export const AccountFeedbackModal: React.FC = () => {
           {!account.loggedIn ? (
             <div className="space-y-3">
               <div className="p-3 rounded-[8px] bg-[var(--bg-void)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
-                请先登录 <strong className="text-[var(--text-primary)]">FWPT 统一通行证</strong>
-                （与 fwpt.cn 门户及全套客户端互通）后再提交意见建议或接收官方工单回复。ArcShell 主机与密库仍 100% 保持本地隔离，绝不随账号上传。
+                {renderInlineTokens(t("account.loginBanner"), {
+                  passport: (
+                    <strong className="text-[var(--text-primary)]">
+                      {t("account.passportName")}
+                    </strong>
+                  ),
+                })}
               </div>
 
               <div className="flex gap-2">
@@ -328,22 +348,26 @@ export const AccountFeedbackModal: React.FC = () => {
                 </div>
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    登录即同意{" "}
-                    <button
-                      type="button"
-                      onClick={() => setLegalDocTab("terms")}
-                      className="text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      服务条款
-                    </button>{" "}
-                    与{" "}
-                    <button
-                      type="button"
-                      onClick={() => setLegalDocTab("privacy")}
-                      className="text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      隐私政策
-                    </button>
+                    {renderInlineTokens(t("account.agreeNotice"), {
+                      terms: (
+                        <button
+                          type="button"
+                          onClick={() => setLegalDocTab("terms")}
+                          className="text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          {t("account.termsLink")}
+                        </button>
+                      ),
+                      privacy: (
+                        <button
+                          type="button"
+                          onClick={() => setLegalDocTab("privacy")}
+                          className="text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          {t("account.privacyLink")}
+                        </button>
+                      ),
+                    })}
                   </span>
                   <button
                     type="submit"

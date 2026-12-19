@@ -104,10 +104,10 @@ fn desktop_not_running_message(installed: bool, detail: Option<&str>) -> String 
     };
     match detail.map(str::trim).filter(|s| !s.is_empty()) {
         Some(extra) => format!(
-            "[ARCSHELL_DESKTOP_NOT_RUNNING] {base} ({extra}) Download ArcShell: {ARCSHELL_DOWNLOAD_URL} (GitHub: {ARCSHELL_RELEASES_URL})"
+            "[ARCSHELL_DESKTOP_NOT_RUNNING] {base} ({extra}) Download ArcShell: {ARCSHELL_DOWNLOAD_URL}"
         ),
         None => format!(
-            "[ARCSHELL_DESKTOP_NOT_RUNNING] {base} Download ArcShell: {ARCSHELL_DOWNLOAD_URL} (GitHub: {ARCSHELL_RELEASES_URL})"
+            "[ARCSHELL_DESKTOP_NOT_RUNNING] {base} Download ArcShell: {ARCSHELL_DOWNLOAD_URL}"
         ),
     }
 }

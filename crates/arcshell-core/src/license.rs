@@ -256,37 +256,37 @@ pub fn verify_license_token_full(
     let prefix = parts.next().unwrap_or("");
     let payload_b64 = parts
         .next()
-        .ok_or_else(|| anyhow!("授权码格式无效：缺少载荷段（应以 {LICENSE_TOKEN_PREFIX}. 开头）"))?;
+        .ok_or_else(|| anyhow!("[LIC_ERR_MISSING_PAYLOAD] Invalid license key format: missing payload segment (must start with {LICENSE_TOKEN_PREFIX}.)"))?;
     let sig_b64 = parts
         .next()
-        .ok_or_else(|| anyhow!("授权码格式无效：缺少 Ed25519 签名段"))?;
+        .ok_or_else(|| anyhow!("[LIC_ERR_MISSING_SIG] Invalid license key format: missing Ed25519 signature segment"))?;
     if parts.next().is_some() || prefix != LICENSE_TOKEN_PREFIX {
         return Err(anyhow!(
-            "授权码格式无效：必须为 {LICENSE_TOKEN_PREFIX}.<payload>.<signature>"
+            "[LIC_ERR_INVALID_FORMAT] Invalid license key format: expected {LICENSE_TOKEN_PREFIX}.<payload>.<signature>"
         ));
     }
 
     let sig_bytes = URL_SAFE_NO_PAD
         .decode(sig_b64)
-        .map_err(|e| anyhow!("授权码签名 Base64URL 解码失败: {e}"))?;
+        .map_err(|e| anyhow!("[LIC_ERR_SIG_DECODE] Failed to decode license signature (Base64URL): {e}"))?;
     if sig_bytes.len() != 64 {
-        return Err(anyhow!("授权码 Ed25519 签名长度错误（应为 64 字节）"));
+        return Err(anyhow!("[LIC_ERR_SIG_LENGTH] Invalid Ed25519 signature length (expected 64 bytes)"));
     }
 
     let signed_msg = format!("{LICENSE_TOKEN_PREFIX}.{payload_b64}");
     let verifier = UnparsedPublicKey::new(&ED25519, pubkey_bytes);
     verifier
         .verify(signed_msg.as_bytes(), &sig_bytes)
-        .map_err(|_| anyhow!("Ed25519 签名校验失败：授权码被篡改或非官方签发"))?;
+        .map_err(|_| anyhow!("[LIC_ERR_SIG_INVALID] Ed25519 signature verification failed: tampered or unofficial license key"))?;
 
     let payload_bytes = URL_SAFE_NO_PAD
         .decode(payload_b64)
-        .map_err(|e| anyhow!("授权码载荷解码失败: {e}"))?;
+        .map_err(|e| anyhow!("[LIC_ERR_PAYLOAD_DECODE] Failed to decode license payload: {e}"))?;
     let payload: CommercialLicensePayload = serde_json::from_slice(&payload_bytes)
-        .map_err(|e| anyhow!("授权码 JSON 解析失败: {e}"))?;
+        .map_err(|e| anyhow!("[LIC_ERR_PAYLOAD_JSON] Failed to parse license payload JSON: {e}"))?;
 
     if payload.license_id.trim().is_empty() || payload.licensee.trim().is_empty() {
-        return Err(anyhow!("授权码缺少授权编号或被授权主体信息"));
+        return Err(anyhow!("[LIC_ERR_MISSING_FIELDS] License key is missing required license_id or licensee"));
     }
 
     if is_revoked_id(&payload.license_id, revoked_ids)
@@ -296,14 +296,19 @@ pub fn verify_license_token_full(
             .is_some_and(|oid| is_revoked_id(oid, revoked_ids))
     {
         return Err(anyhow!(
-            "授权编号 {} 已被吊销（如有疑问请联系 {COMMERCIAL_CONTACT_EMAIL}）",
+            "[LIC_ERR_REVOKED:{}] License {} has been revoked (contact {COMMERCIAL_CONTACT_EMAIL})",
+            payload.license_id,
             payload.license_id
         ));
     }
 
     let edition = normalize_edition(&payload.edition);
     if !matches!(edition.as_str(), "pro" | "team" | "enterprise") {
-        return Err(anyhow!("未知商业授权版本：'{}'", payload.edition));
+        return Err(anyhow!(
+            "[LIC_ERR_UNKNOWN_EDITION:{}] Unknown commercial license edition: '{}'",
+            payload.edition,
+            payload.edition
+        ));
     }
 
     let bound_to_this_machine = match payload
@@ -318,7 +323,7 @@ pub fn verify_license_token_full(
                 .any(|fp| expected_fp.eq_ignore_ascii_case(fp))
             {
                 return Err(anyhow!(
-                    "设备指纹不匹配：该授权仅限设备 {expected_fp}，当前设备为 {primary_fp}"
+                    "[LIC_ERR_MACHINE_MISMATCH:{expected_fp}|{primary_fp}] Device fingerprint mismatch: bound to {expected_fp}, current device is {primary_fp}"
                 ));
             }
             true
@@ -328,7 +333,7 @@ pub fn verify_license_token_full(
 
     if payload.issued_at > 0 && now_ts + 86_400 < payload.issued_at {
         return Err(anyhow!(
-            "系统时间异常：当前设备时间早于授权签发时间超过 24 小时，请校准系统时钟后重试"
+            "[LIC_ERR_CLOCK_SKEW] System clock error: device time is more than 24 hours earlier than license issue time"
         ));
     }
 
@@ -346,22 +351,25 @@ pub fn verify_license_token_full(
 
     let state = if expired { "expired" } else { "active" }.to_string();
     let edition_label = match edition.as_str() {
-        "enterprise" => "企业站点授权",
-        "team" => "团队商业版",
-        _ => "个人商业 Pro 版",
+        "enterprise" => "Enterprise License",
+        "team" => "Team Commercial",
+        _ => "Personal Commercial Pro",
     };
     let message = if expired {
         format!(
-            "{edition_label}已到期（被授权方：{}）。继续商用请联系 {COMMERCIAL_CONTACT_EMAIL} 续期。",
+            "[LIC_ERR_EXPIRED] {edition_label} expired (licensed to: {}). Contact {COMMERCIAL_CONTACT_EMAIL} to renew.",
             payload.licensee
         )
     } else {
         match days_remaining {
             Some(days) => format!(
-                "已激活 {edition_label}（被授权方：{}，剩余 {days} 天）",
+                "Activated {edition_label} (licensed to: {}, {days} days remaining)",
                 payload.licensee
             ),
-            None => format!("已激活 {edition_label}（被授权方：{}，永久授权）", payload.licensee),
+            None => format!(
+                "Activated {edition_label} (licensed to: {}, perpetual)",
+                payload.licensee
+            ),
         }
     };
 
@@ -405,7 +413,7 @@ pub fn community_status(machine_fp: String) -> LicenseStatus {
         machine_fingerprint: machine_fp,
         bound_to_this_machine: false,
         message: format!(
-            "当前为个人非商业免费版（PolyForm Noncommercial 1.0.0）；企业内部运维或任何商业用途须付费购买商业授权（{COMMERCIAL_CONTACT_EMAIL}）。"
+            "Personal Non-Commercial Free Edition (PolyForm Noncommercial 1.0.0); commercial use requires a paid license ({COMMERCIAL_CONTACT_EMAIL})."
         ),
     }
 }
@@ -438,7 +446,7 @@ pub fn load_license_status(data_dir: &Path) -> LicenseStatus {
                 features: Vec::new(),
                 machine_fingerprint: machine_fp,
                 bound_to_this_machine: false,
-                message: format!("授权公钥配置异常：{err}"),
+                message: format!("[LIC_ERR_PUBKEY_CONFIG] License public key configuration error: {err}"),
             };
         }
     };
@@ -466,7 +474,7 @@ pub fn load_license_status(data_dir: &Path) -> LicenseStatus {
             features: Vec::new(),
             machine_fingerprint: machine_fp,
             bound_to_this_machine: false,
-            message: format!("本地授权文件校验未通过：{err}"),
+            message: format!("[LIC_ERR_LOCAL_FILE_INVALID] {err}"),
         },
     }
 }
