@@ -1,0 +1,3 @@
+# Preserve exact UTF-8 BOM + CRLF bytes for NSIS LicenseLangString files on Linux/macOS/Windows CI
+src-tauri/windows/licenses/*.txt -text
+src-tauri/windows/hooks.nsh -text
