@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARCSHELL_DOWNLOAD_URL = "https://fwpt.cn/arcshell.html";
-export const ARCSHELL_RELEASES_URL = "https://github.com/wmsir/ArcShell/releases";
+export const ARCSHELL_RELEASES_URL = "https://fwpt.cn/arcshell.html#download";
 
 function detectArcShellBinary(explicitBinary, env = process.env, platform = process.platform) {
   const exe = platform === "win32" ? "arcshell-mcp.exe" : "arcshell-mcp";

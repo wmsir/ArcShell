@@ -82,7 +82,7 @@ def main() -> int:
     base_url = (
         args.base_url.rstrip("/")
         if args.base_url
-        else f"https://github.com/wmsir/ArcShell/releases/download/v{version}"
+        else "https://fwpt.cn/downloads/arcshell"
     )
 
     platforms: dict[str, dict[str, object]] = {}
@@ -113,7 +113,7 @@ def main() -> int:
                 )
 
     published_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    release_url = f"https://github.com/wmsir/ArcShell/releases/tag/v{version}"
+    release_url = "https://fwpt.cn/arcshell.html#download"
     notes = args.notes or f"ArcShell v{version} multi-platform release."
     manifest = {
         "version": version,

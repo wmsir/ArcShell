@@ -237,7 +237,12 @@
     "license.err.clockSkew": "خطأ في ساعة النظام: وقت الجهاز متأخر بأكثر من 24 ساعة عن تاريخ إصدار الترخيص. يرجى مزامنة ساعة النظام والمحاولة مجددًا.",
     "license.err.expired": "انتهت صلاحية هذا الترخيص التجاري. تواصل مع admin@fwpt.cn للتجديد.",
     "license.err.pubkeyConfig": "خطأ في إعداد المفتاح العام للترخيص.",
-    "license.err.localFileInvalid": "فشل التحقق من ملف الترخيص المحلي: {detail}"
+    "license.err.localFileInvalid": "فشل التحقق من ملف الترخيص المحلي: {detail}",
+    "about.update.sourceOfficial": "المصدر الرسمي",
+    "about.license.confirmRemove": "تأكيد الإزالة",
+    "about.license.removing": "جارٍ الإزالة...",
+    "about.license.cancel": "إلغاء",
+    "about.license.confirmRemoveHint": "هل تريد إزالة الترخيص المحلي والعودة إلى الإصدار الشخصي غير التجاري؟"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# تقرير الفحص الدفعي لمجموعة ArcShell",

@@ -237,7 +237,12 @@
     "license.err.clockSkew": "系统时间异常：当前设备时间早于授权签发时间超过 24 小时，请校准系统时钟后重试",
     "license.err.expired": "商业授权已到期，继续商用请联系 admin@fwpt.cn 续期。",
     "license.err.pubkeyConfig": "授权公钥配置异常",
-    "license.err.localFileInvalid": "本地授权文件校验未通过：{detail}"
+    "license.err.localFileInvalid": "本地授权文件校验未通过：{detail}",
+    "about.update.sourceOfficial": "官方源",
+    "about.license.confirmRemove": "确认移除",
+    "about.license.removing": "移除中...",
+    "about.license.cancel": "取消",
+    "about.license.confirmRemoveHint": "确定移除本地授权并恢复为个人非商业版？"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell 集群批量巡检报告",

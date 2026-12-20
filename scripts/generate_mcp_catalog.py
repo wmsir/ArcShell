@@ -635,6 +635,14 @@ def build_rust_catalog_json(server_spec: dict[str, Any], tools: list[dict[str, A
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
 
+def _docs_link(docs_base: str, anchor: str, fallback_path: str) -> str:
+    clean = docs_base.rstrip("/")
+    if "#" in clean:
+        page = clean.split("#", 1)[0]
+        return f"{page}#{anchor}"
+    return f"{clean}/{fallback_path.lstrip('/')}"
+
+
 def build_ts_catalog(server_spec: dict[str, Any], tools: list[dict[str, Any]]) -> str:
     srv = server_spec["server"]
     docs_base = srv["docs_base_url"].rstrip("/")
@@ -665,7 +673,7 @@ def build_ts_catalog(server_spec: dict[str, Any], tools: list[dict[str, Any]]) -
                     "en": tool["human"]["approval"]["en"],
                 },
                 "docsMd": docs_md,
-                "docsUrl": f"{docs_base}/{docs_md}",
+                "docsUrl": _docs_link(docs_base, f"mcp-tool-{tool['name']}", docs_md),
                 "requiredParams": tool["agent"]["required"],
                 "params": tool["agent"]["params"],
             }
@@ -694,8 +702,8 @@ def build_ts_catalog(server_spec: dict[str, Any], tools: list[dict[str, Any]]) -
         "supportedProtocolVersions": srv["supported_protocol_versions"],
         "homepage": srv["homepage"],
         "docsBaseUrl": docs_base,
-        "referenceUrl": f"{docs_base}/mcp-reference.md",
-        "securityModelUrl": f"{docs_base}/mcp/security-model.md",
+        "referenceUrl": _docs_link(docs_base, "mcp-reference", "mcp-reference.md"),
+        "securityModelUrl": _docs_link(docs_base, "mcp-security", "mcp/security-model.md"),
     }
 
     return (
@@ -1173,6 +1181,11 @@ def build_llms_txt(server_spec: dict[str, Any], tools: list[dict[str, Any]]) -> 
     srv = server_spec["server"]
     base = srv["docs_base_url"].rstrip("/")
     repo_base = base[:-5] if base.endswith("/docs") else base
+    skill_url = (
+        _docs_link(base, "mcp-skill", "skills/arcshell-ops/SKILL.md")
+        if "#" in base
+        else f"{repo_base}/skills/arcshell-ops/SKILL.md"
+    )
 
     lines = [
         "# ArcShell MCP",
@@ -1183,24 +1196,28 @@ def build_llms_txt(server_spec: dict[str, Any], tools: list[dict[str, Any]]) -> 
         "",
         "## Overview & Setup",
         "",
-        f"- [MCP Reference & Quickstart]({base}/mcp-reference.md): Streamable HTTP & Stdio setup, {len(tools)} tools overview, built-in prompts, and error codes.",
-        f"- [MCP Security Model]({base}/mcp/security-model.md): Credential isolation, risk engine, approval scopes, output redaction, and hash-chained audit.",
-        f"- [Full Single-File Reference for LLMs]({base}/llms-full.txt): Complete self-contained Markdown reference of server instructions, security rules, all {len(tools)} tools, and {len(server_spec['prompts'])} runbook prompts.",
-        f"- [Agent Skill Package (arcshell-ops)]({repo_base}/skills/arcshell-ops/SKILL.md): Drop-in Agent Skill for Claude Code, Cursor, Codex, Trae, and Antigravity.",
+        f"- [MCP Reference & Quickstart]({_docs_link(base, 'mcp-reference', 'mcp-reference.md')}): Streamable HTTP & Stdio setup, {len(tools)} tools overview, built-in prompts, and error codes.",
+        f"- [MCP Security Model]({_docs_link(base, 'mcp-security', 'mcp/security-model.md')}): Credential isolation, risk engine, approval scopes, output redaction, and hash-chained audit.",
+        f"- [Full Single-File Reference for LLMs]({_docs_link(base, 'mcp-llms-full', 'llms-full.txt')}): Complete self-contained Markdown reference of server instructions, security rules, all {len(tools)} tools, and {len(server_spec['prompts'])} runbook prompts.",
+        f"- [Agent Skill Package (arcshell-ops)]({skill_url}): Drop-in Agent Skill for Claude Code, Cursor, Codex, Trae, and Antigravity.",
         "",
         "## Tool References (English)",
         "",
     ]
     for tool in tools:
+        tool_name = tool["name"]
         ro = "read-only" if tool["annotations"]["readOnlyHint"] else f"risk={tool['risk']}"
+        en_url = _docs_link(base, f"mcp-tool-{tool_name}", f"mcp/en/tools/{tool_name}.md")
         lines.append(
-            f"- [{tool['name']}]({base}/mcp/en/tools/{tool['name']}.md): {tool['title']['en']} ({ro})."
+            f"- [{tool_name}]({en_url}): {tool['title']['en']} ({ro})."
         )
 
     lines.extend(["", "## Tool References (Chinese / 中文)", ""])
     for tool in tools:
+        tool_name = tool["name"]
+        zh_url = _docs_link(base, f"mcp-tool-{tool_name}", f"mcp/zh/tools/{tool_name}.md")
         lines.append(
-            f"- [{tool['name']} — {tool['title']['zh']}]({base}/mcp/zh/tools/{tool['name']}.md): {tool['human']['summary']['zh']}"
+            f"- [{tool_name} — {tool['title']['zh']}]({zh_url}): {tool['human']['summary']['zh']}"
         )
 
     lines.append("")
@@ -1876,7 +1893,7 @@ def build_mcpb_manifest_json(version: str, server_spec: dict[str, Any], tools: l
             "url": srv["homepage"],
         },
         "homepage": srv["homepage"],
-        "documentation": f"{srv['docs_base_url']}/mcp-reference.md",
+        "documentation": _docs_link(srv["docs_base_url"], "mcp-reference", "mcp-reference.md"),
         "license": "PolyForm-Noncommercial-1.0.0",
         "server": {
             "type": "binary",

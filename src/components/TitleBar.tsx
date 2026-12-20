@@ -160,7 +160,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         duration: 8000,
         action: {
           label: "了解商业授权",
-          onClick: () => setAboutOpen(true),
+          onClick: () => setAboutOpen(true, { expandLicense: true }),
         },
       }
     );
@@ -251,7 +251,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </span>
         <button
           type="button"
-          onClick={() => setAboutOpen(true)}
+          onClick={() => setAboutOpen(true, { expandLicense: true })}
           title={
             licenseBadge.paid
               ? "已激活商业授权（点击查看授权详情）"

@@ -10,6 +10,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Square,
   Terminal,
   Trash2,
   X,
@@ -166,6 +167,20 @@ export const AiAssistantPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [confirmCmd, setConfirmCmd] = useState<string | null>(null);
+  const abortCtrlRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortCtrlRef.current?.abort();
+      abortCtrlRef.current = null;
+    };
+  }, []);
+
+  const handleStopStream = () => {
+    if (!abortCtrlRef.current) return;
+    abortCtrlRef.current.abort();
+    abortCtrlRef.current = null;
+  };
 
   const aiCfg = useMemo(
     () => ({
@@ -284,6 +299,8 @@ export const AiAssistantPanel: React.FC = () => {
     setLoading(true);
     setConfirmCmd(null);
 
+    const ctrl = new AbortController();
+    abortCtrlRef.current = ctrl;
     const streamMsgId = `a-${Date.now()}`;
     setMessages([...nextMessages, { id: streamMsgId, role: "assistant", content: "" }]);
     try {
@@ -301,11 +318,14 @@ export const AiAssistantPanel: React.FC = () => {
           history,
         },
         (delta) => {
+          if (ctrl.signal.aborted) return;
           setMessages((prev) =>
             prev.map((m) => (m.id === streamMsgId ? { ...m, content: m.content + delta } : m))
           );
-        }
+        },
+        ctrl.signal
       );
+      if (ctrl.signal.aborted) return;
       setMessages((prev) =>
         prev.map((m) =>
           m.id === streamMsgId
@@ -322,15 +342,31 @@ export const AiAssistantPanel: React.FC = () => {
       );
       setAttachedContext("");
     } catch (err) {
-      const msg = String(err);
-      toast.error(msg);
-      if (msg.includes("API Key")) {
-        setConfigOpen(true);
+      const isAbort =
+        ctrl.signal.aborted || (err instanceof DOMException && err.name === "AbortError");
+      if (isAbort) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === streamMsgId
+              ? { ...m, content: m.content ? `${m.content}\n\n（已停止生成）` : "（已停止生成）" }
+              : m
+          )
+        );
+        toast.info("已停止 AI 生成");
+      } else {
+        const msg = String(err);
+        toast.error(msg);
+        if (msg.includes("API Key")) {
+          setConfigOpen(true);
+        }
+        setMessages((prev) =>
+          prev.map((m) => (m.id === streamMsgId ? { ...m, content: `请求失败：${msg}` } : m))
+        );
       }
-      setMessages((prev) =>
-        prev.map((m) => (m.id === streamMsgId ? { ...m, content: `请求失败：${msg}` } : m))
-      );
     } finally {
+      if (abortCtrlRef.current === ctrl) {
+        abortCtrlRef.current = null;
+      }
       setLoading(false);
     }
   };
@@ -674,9 +710,19 @@ export const AiAssistantPanel: React.FC = () => {
           ))
         )}
         {loading && (
-          <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)] px-1">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--sig-violet)]" />
-            <span>正在分析并生成安全指令...</span>
+          <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-secondary)] px-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--sig-violet)] shrink-0" />
+              <span className="truncate">正在分析并生成安全指令...</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleStopStream}
+              className="h-6 px-2 rounded bg-[var(--sig-crimson)]/15 border border-[var(--sig-crimson)]/40 text-[var(--sig-crimson)] hover:bg-[var(--sig-crimson)]/25 text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              <span>停止</span>
+            </button>
           </div>
         )}
       </div>
@@ -718,15 +764,26 @@ export const AiAssistantPanel: React.FC = () => {
         />
         <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
           <span>Enter 发送 · Shift+Enter 换行</span>
-          <button
-            type="button"
-            disabled={loading || !prompt.trim()}
-            onClick={() => void handleSend()}
-            className="h-7 px-3 rounded-[5px] bg-[var(--sig-violet)] text-[var(--accent-fg)] text-[11.5px] font-semibold flex items-center gap-1 disabled:opacity-45 cursor-pointer hover:brightness-110"
-          >
-            <Send className="w-3 h-3" />
-            <span>发送</span>
-          </button>
+          {loading ? (
+            <button
+              type="button"
+              onClick={handleStopStream}
+              className="h-7 px-3 rounded-[5px] bg-[var(--sig-crimson)] text-white text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>停止生成</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!prompt.trim()}
+              onClick={() => void handleSend()}
+              className="h-7 px-3 rounded-[5px] bg-[var(--sig-violet)] text-[var(--accent-fg)] text-[11.5px] font-semibold flex items-center gap-1 disabled:opacity-45 cursor-pointer hover:brightness-110"
+            >
+              <Send className="w-3 h-3" />
+              <span>发送</span>
+            </button>
+          )}
         </div>
       </div>
     </aside>

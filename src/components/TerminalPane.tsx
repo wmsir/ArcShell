@@ -124,6 +124,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   );
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [selPill, setSelPill] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [retryingOpen, setRetryingOpen] = useState(false);
 
   useEffect(() => {
     if (!selPill) return;
@@ -251,6 +253,32 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     toast.info("已重置终端状态");
   }, [paneId]);
 
+  const handleRetryOpenShell = useCallback(async () => {
+    const rec = termRegistry.get(paneId);
+    if (!rec || retryingOpen) return;
+    setRetryingOpen(true);
+    setOpenError(null);
+    const sessMeta = useAppStore.getState().sessions[sessionId];
+    try {
+      await bridge.openShellPane(
+        kind,
+        sessionId,
+        paneId,
+        rec.term.cols || 96,
+        rec.term.rows || 28,
+        sessMeta?.protocol ?? "ssh",
+        sessMeta?.hostLabel,
+        sessMeta?.localShell
+      );
+      rec.term.focus();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setOpenError(msg || "终端会话启动失败");
+    } finally {
+      setRetryingOpen(false);
+    }
+  }, [kind, paneId, retryingOpen, sessionId]);
+
   // Create or re-attach persistent xterm instance
   useEffect(() => {
     const mount = containerRef.current;
@@ -337,10 +365,14 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     // Bind custom key handler on every mount so split/reorder remounts use fresh closures
     rec.term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
-      // Let Alt+C / Alt+Q / Alt+L / Alt+N / Alt+F / Alt+Z / Alt+1..9 bubble to App global shortcuts
+      // Match App.tsx !inTerminal policy: bubble Alt+1..9 and Alt+Shift+(C/Q/L/N/F/Z);
+      // forward plain Alt+F/C/L/N/Q/Z natively to the SSH PTY.
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const k = e.key.toLowerCase();
-        if (k === "c" || k === "q" || k === "l" || k === "n" || k === "f" || k === "z" || /^[1-9]$/.test(k)) {
+        if (
+          /^[1-9]$/.test(k) ||
+          (e.shiftKey && (k === "c" || k === "q" || k === "l" || k === "n" || k === "f" || k === "z"))
+        ) {
           return false;
         }
       }
@@ -348,12 +380,14 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (!mod) return true;
 
       const key = e.key.toLowerCase();
-      // Let global shortcuts (Ctrl+K, Ctrl+I, Ctrl+Shift+B, Ctrl+/, Ctrl+Tab, Ctrl+Shift+T, font zoom Ctrl+=/+/-/0) bubble to window
+      // Match App.tsx !inTerminal policy: bubble Shift-qualified global shortcuts (Ctrl+Shift+P/K/I/B/T/?),
+      // Ctrl+Tab, and font zoom Ctrl+=/+/-/0; forward plain Ctrl+K, Ctrl+I, and Ctrl+/ to SSH PTY.
       if (
         e.key === "Tab" ||
-        (key === "t" && e.shiftKey) ||
-        (key === "b" && e.shiftKey) ||
-        (!e.altKey && (key === "k" || key === "i" || key === "/" || key === "=" || key === "+" || key === "-" || key === "0"))
+        (!e.altKey &&
+          e.shiftKey &&
+          (key === "p" || key === "k" || key === "i" || key === "b" || key === "t" || e.key === "?" || key === "/")) ||
+        (!e.altKey && (key === "=" || key === "+" || key === "-" || key === "0"))
       ) {
         return false;
       }
@@ -388,7 +422,32 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     mount.innerHTML = "";
     mount.appendChild(rec.hostEl);
 
+    let effectDisposed = false;
     const sessMeta = useAppStore.getState().sessions[sessionId];
+    const openShellWithErrorHandling = (targetRec: typeof rec) => {
+      setOpenError(null);
+      void bridge
+        .openShellPane(
+          kind,
+          sessionId,
+          paneId,
+          targetRec.term.cols || 96,
+          targetRec.term.rows || 28,
+          sessMeta?.protocol ?? "ssh",
+          sessMeta?.hostLabel,
+          sessMeta?.localShell
+        )
+        .then(() => {
+          if (!effectDisposed) setOpenError(null);
+        })
+        .catch((err) => {
+          if (effectDisposed) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          setOpenError(msg || "终端会话启动失败");
+          targetRec.term.write(`\r\n\x1b[31m[ArcShell] 打开终端失败: ${msg}\x1b[0m\r\n`);
+        });
+    };
+
     if (!rec.opened) {
       rec.term.open(rec.hostEl);
       rec.opened = true;
@@ -399,16 +458,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       } catch {
         // ignore initial zero-size frame
       }
-      void bridge.openShellPane(
-        kind,
-        sessionId,
-        paneId,
-        rec.term.cols || 96,
-        rec.term.rows || 28,
-        sessMeta?.protocol ?? "ssh",
-        sessMeta?.hostLabel,
-        sessMeta?.localShell
-      );
+      openShellWithErrorHandling(rec);
     } else if (rec.openedSessionId !== sessionId || rec.reconnectNonce !== reconnectNonce) {
       rec.openedSessionId = sessionId;
       rec.reconnectNonce = reconnectNonce;
@@ -419,16 +469,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       } catch {
         // ignore
       }
-      void bridge.openShellPane(
-        kind,
-        sessionId,
-        paneId,
-        rec.term.cols || 96,
-        rec.term.rows || 28,
-        sessMeta?.protocol ?? "ssh",
-        sessMeta?.hostLabel,
-        sessMeta?.localShell
-      );
+      openShellWithErrorHandling(rec);
     } else {
       try {
         rec.fit.fit();
@@ -517,6 +558,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     rec.hostEl.addEventListener("paste", onPasteCapture, true);
 
     let resizeRaf: number | null = null;
+    let resizeIpcTimer: number | null = null;
+    let lastSentCols = rec.term.cols;
+    let lastSentRows = rec.term.rows;
     const observer = new ResizeObserver(() => {
       if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
       resizeRaf = requestAnimationFrame(() => {
@@ -525,7 +569,19 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         if (!current) return;
         try {
           current.fit.fit();
-          void bridge.resizeShellPane(kind, paneId, current.term.cols, current.term.rows);
+          const cols = current.term.cols;
+          const rows = current.term.rows;
+          if (resizeIpcTimer !== null) window.clearTimeout(resizeIpcTimer);
+          resizeIpcTimer = window.setTimeout(() => {
+            resizeIpcTimer = null;
+            const latest = termRegistry.get(paneId);
+            const finalCols = latest?.term.cols ?? cols;
+            const finalRows = latest?.term.rows ?? rows;
+            if (finalCols === lastSentCols && finalRows === lastSentRows) return;
+            lastSentCols = finalCols;
+            lastSentRows = finalRows;
+            void bridge.resizeShellPane(kind, paneId, finalCols, finalRows).catch(() => {});
+          }, 100);
         } catch {
           // ignore resize errors when hidden
         }
@@ -534,7 +590,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     observer.observe(mount);
 
     return () => {
+      effectDisposed = true;
       if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+      if (resizeIpcTimer !== null) window.clearTimeout(resizeIpcTimer);
       if (copyTimer) clearTimeout(copyTimer);
       onDataDisposable.dispose();
       onSelDisposable.dispose();
@@ -999,6 +1057,49 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </div>
         );
       })()}
+
+      {/* Shell Open Error Banner with Retry */}
+      {openError && (
+        <div
+          role="alert"
+          className="px-3 py-1.5 bg-[var(--sig-crimson)]/12 border-b border-[var(--sig-crimson)]/35 flex items-center justify-between gap-2 text-[11.5px] shrink-0"
+        >
+          <span className="text-[var(--sig-crimson)] truncate">
+            打开终端会话失败：{openError}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={retryingOpen}
+              onClick={() => void handleRetryOpenShell()}
+              className="h-6 px-2 rounded bg-[var(--sig-crimson)] text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+            >
+              <RotateCw className={`w-3 h-3 ${retryingOpen ? "animate-spin" : ""}`} />
+              <span>{retryingOpen ? "重试中..." : "重试"}</span>
+            </button>
+            {kind === "ssh" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenError(null);
+                  void reconnectPane(tabId, paneId);
+                }}
+                className="h-6 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent)] text-[11px] cursor-pointer"
+              >
+                重新连接
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setOpenError(null)}
+              aria-label="关闭错误提示"
+              className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* xterm.js Canvas Mount */}
       <div

@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Systemuhrfehler: Die Gerätezeit liegt mehr als 24 Stunden vor dem Ausstellungszeitpunkt der Lizenz. Bitte synchronisieren Sie die Systemuhr.",
     "license.err.expired": "Diese kommerzielle Lizenz ist abgelaufen. Kontaktieren Sie admin@fwpt.cn zur Verlängerung.",
     "license.err.pubkeyConfig": "Fehler in der Konfiguration des öffentlichen Lizenzschlüssels.",
-    "license.err.localFileInvalid": "Prüfung der lokalen Lizenzdatei fehlgeschlagen: {detail}"
+    "license.err.localFileInvalid": "Prüfung der lokalen Lizenzdatei fehlgeschlagen: {detail}",
+    "about.update.sourceOfficial": "Offizielle Quelle",
+    "about.license.confirmRemove": "Entfernen bestätigen",
+    "about.license.removing": "Wird entfernt...",
+    "about.license.cancel": "Abbrechen",
+    "about.license.confirmRemoveHint": "Lokale Lizenz entfernen und zur kostenlosen persönlichen Edition zurückkehren?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell Cluster-Stapelprüfbericht",

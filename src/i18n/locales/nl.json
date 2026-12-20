@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Systeemklokfout: de apparaattijd loopt meer dan 24 uur achter op de uitgiftedatum van de licentie. Synchroniseer de systeemklok en probeer opnieuw.",
     "license.err.expired": "Deze commerciële licentie is verlopen. Neem contact op met admin@fwpt.cn om te verlengen.",
     "license.err.pubkeyConfig": "Configuratiefout voor openbare licentiesleutel.",
-    "license.err.localFileInvalid": "Verificatie van lokaal licentiebestand mislukt: {detail}"
+    "license.err.localFileInvalid": "Verificatie van lokaal licentiebestand mislukt: {detail}",
+    "about.update.sourceOfficial": "Officiële bron",
+    "about.license.confirmRemove": "Verwijderen bevestigen",
+    "about.license.removing": "Verwijderen...",
+    "about.license.cancel": "Annuleren",
+    "about.license.confirmRemoveHint": "Lokale licentie verwijderen en terugkeren naar de persoonlijke niet-commerciële editie?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell-rapport voor batchinspectie van cluster",

@@ -237,7 +237,12 @@
     "license.err.clockSkew": "시스템 시계 오류: 현재 장치 시간이 라이선스 발급 시간보다 24시간 이상 이전입니다. 시스템 시계를 동기화한 후 다시 시도하세요.",
     "license.err.expired": "상업용 라이선스가 만료되었습니다. 갱신하려면 admin@fwpt.cn으로 문의하세요.",
     "license.err.pubkeyConfig": "라이선스 공개 키 구성 오류입니다.",
-    "license.err.localFileInvalid": "로컬 라이선스 파일 검증 실패: {detail}"
+    "license.err.localFileInvalid": "로컬 라이선스 파일 검증 실패: {detail}",
+    "about.update.sourceOfficial": "공식 소스",
+    "about.license.confirmRemove": "제거 확인",
+    "about.license.removing": "제거 중...",
+    "about.license.cancel": "취소",
+    "about.license.confirmRemoveHint": "로컬 라이선스를 제거하고 개인 비상업용 버전으로 되돌릴까요?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell 클러스터 일괄 점검 보고서",

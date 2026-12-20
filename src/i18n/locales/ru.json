@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Ошибка системных часов: время на устройстве отстаёт от даты выдачи лицензии более чем на 24 часа. Синхронизируйте часы и повторите попытку.",
     "license.err.expired": "Срок действия коммерческой лицензии истёк. Для продления обратитесь на admin@fwpt.cn.",
     "license.err.pubkeyConfig": "Ошибка конфигурации открытого ключа лицензии.",
-    "license.err.localFileInvalid": "Не удалось проверить локальный файл лицензии: {detail}"
+    "license.err.localFileInvalid": "Не удалось проверить локальный файл лицензии: {detail}",
+    "about.update.sourceOfficial": "Официальный источник",
+    "about.license.confirmRemove": "Подтвердить удаление",
+    "about.license.removing": "Удаление...",
+    "about.license.cancel": "Отмена",
+    "about.license.confirmRemoveHint": "Удалить локальную лицензию и вернуться к персональной некоммерческой версии?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# Отчёт пакетной проверки кластера ArcShell",

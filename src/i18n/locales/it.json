@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Errore orologio di sistema: l'ora del dispositivo è indietro di oltre 24 ore rispetto all'emissione della licenza. Sincronizza l'orologio e riprova.",
     "license.err.expired": "Questa licenza commerciale è scaduta. Contatta admin@fwpt.cn per il rinnovo.",
     "license.err.pubkeyConfig": "Errore di configurazione della chiave pubblica della licenza.",
-    "license.err.localFileInvalid": "Verifica del file di licenza locale non riuscita: {detail}"
+    "license.err.localFileInvalid": "Verifica del file di licenza locale non riuscita: {detail}",
+    "about.update.sourceOfficial": "Fonte ufficiale",
+    "about.license.confirmRemove": "Conferma rimozione",
+    "about.license.removing": "Rimozione...",
+    "about.license.cancel": "Annulla",
+    "about.license.confirmRemoveHint": "Rimuovere la licenza locale e tornare all'edizione personale non commerciale?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# Report ispezione batch cluster ArcShell",

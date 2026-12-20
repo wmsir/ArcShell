@@ -226,6 +226,13 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
 
   // Split & Dock geometry
   const stageRef = useRef<HTMLDivElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const localScrollRef = useRef<HTMLDivElement>(null);
+  const remoteScrollRef = useRef<HTMLDivElement>(null);
+  const [localScrollTop, setLocalScrollTop] = useState(0);
+  const [remoteScrollTop, setRemoteScrollTop] = useState(0);
+  const [localViewportH, setLocalViewportH] = useState(520);
+  const [remoteViewportH, setRemoteViewportH] = useState(520);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [dockHeight, setDockHeight] = useState(190);
@@ -986,9 +993,85 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
     }
   };
 
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = localScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (el.clientHeight > 0) setLocalViewportH(el.clientHeight);
+    });
+    ro.observe(el);
+    if (el.clientHeight > 0) setLocalViewportH(el.clientHeight);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = remoteScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (el.clientHeight > 0) setRemoteViewportH(el.clientHeight);
+    });
+    ro.observe(el);
+    if (el.clientHeight > 0) setRemoteViewportH(el.clientHeight);
+    return () => ro.disconnect();
+  }, [sessionId]);
+
+  useEffect(() => {
+    setLocalScrollTop(0);
+    if (localScrollRef.current) localScrollRef.current.scrollTop = 0;
+  }, [localDirPath]);
+
+  useEffect(() => {
+    setRemoteScrollTop(0);
+    if (remoteScrollRef.current) remoteScrollRef.current.scrollTop = 0;
+  }, [remotePath, sessionId]);
+
+  const SFTP_ROW_HEIGHT = 27;
+  const SFTP_VIRTUAL_THRESHOLD = 120;
+  const SFTP_OVERSCAN = 14;
+
+  const localWindow = useMemo(() => {
+    const total = visibleLocal.length;
+    if (total <= SFTP_VIRTUAL_THRESHOLD) {
+      return { start: 0, end: total, topPad: 0, bottomPad: 0 };
+    }
+    const start = Math.max(0, Math.floor(localScrollTop / SFTP_ROW_HEIGHT) - SFTP_OVERSCAN);
+    const visibleCount = Math.ceil(localViewportH / SFTP_ROW_HEIGHT) + SFTP_OVERSCAN * 2;
+    const end = Math.min(total, start + visibleCount);
+    return {
+      start,
+      end,
+      topPad: start * SFTP_ROW_HEIGHT,
+      bottomPad: Math.max(0, (total - end) * SFTP_ROW_HEIGHT),
+    };
+  }, [visibleLocal.length, localScrollTop, localViewportH]);
+
+  const remoteWindow = useMemo(() => {
+    const total = visibleRemote.length;
+    if (total <= SFTP_VIRTUAL_THRESHOLD) {
+      return { start: 0, end: total, topPad: 0, bottomPad: 0 };
+    }
+    const start = Math.max(0, Math.floor(remoteScrollTop / SFTP_ROW_HEIGHT) - SFTP_OVERSCAN);
+    const visibleCount = Math.ceil(remoteViewportH / SFTP_ROW_HEIGHT) + SFTP_OVERSCAN * 2;
+    const end = Math.min(total, start + visibleCount);
+    return {
+      start,
+      end,
+      topPad: start * SFTP_ROW_HEIGHT,
+      bottomPad: Math.max(0, (total - end) * SFTP_ROW_HEIGHT),
+    };
+  }, [visibleRemote.length, remoteScrollTop, remoteViewportH]);
+
   // Resize vertical split between Local & Remote
   const handleSplitPointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
+    dragCleanupRef.current?.();
     setDraggingSplit(true);
     const onMove = (ev: PointerEvent) => {
       const box = stageRef.current?.getBoundingClientRect();
@@ -996,18 +1079,25 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
       const ratio = (ev.clientX - box.left) / box.width;
       setSplitRatio(Math.max(0.25, Math.min(0.75, ratio)));
     };
-    const onUp = () => {
+    const cleanup = () => {
       setDraggingSplit(false);
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   };
 
   // Resize bottom queue dock
   const handleDockPointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
+    dragCleanupRef.current?.();
     setDraggingDock(true);
     const startY = e.clientY;
     const startH = dockHeight;
@@ -1015,13 +1105,19 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
       const delta = startY - ev.clientY;
       setDockHeight(Math.max(110, Math.min(420, startH + delta)));
     };
-    const onUp = () => {
+    const cleanup = () => {
       setDraggingDock(false);
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   };
 
   const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -1648,7 +1744,15 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
           )}
 
           {/* Local Table */}
-          <div className="flex-1 min-h-0 overflow-auto tabular-nums">
+          <div
+            ref={localScrollRef}
+            onScroll={(e) => {
+              if (visibleLocal.length > SFTP_VIRTUAL_THRESHOLD) {
+                setLocalScrollTop(e.currentTarget.scrollTop);
+              }
+            }}
+            className="flex-1 min-h-0 overflow-auto tabular-nums"
+          >
             <table className="w-full text-[11.5px] border-collapse">
               <thead className="sticky top-0 z-10 bg-[var(--bg-elevated)] border-b border-[var(--border-hairline)] text-[10.5px] text-[var(--text-secondary)]">
                 <tr>
@@ -1696,13 +1800,20 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]/60">
-                {visibleLocal.map((entry, idx) => {
+                {localWindow.topPad > 0 && (
+                  <tr aria-hidden="true" style={{ height: localWindow.topPad }}>
+                    <td colSpan={5} style={{ padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {visibleLocal.slice(localWindow.start, localWindow.end).map((entry, offset) => {
+                  const idx = localWindow.start + offset;
                   const selected = localSelectedSet.has(entry.path);
                   const diff = localDiffMap.get(entry.path);
                   const ext = entry.isDir ? "文件夹" : entry.name.split(".").pop() || "文件";
                   return (
                     <tr
                       key={entry.path}
+                      style={{ height: SFTP_ROW_HEIGHT }}
                       draggable
                       onDragStart={(e) => {
                         const batch = localSelectedSet.has(entry.path)
@@ -1778,6 +1889,11 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                     </tr>
                   );
                 })}
+                {localWindow.bottomPad > 0 && (
+                  <tr aria-hidden="true" style={{ height: localWindow.bottomPad }}>
+                    <td colSpan={5} style={{ padding: 0, border: 0 }} />
+                  </tr>
+                )}
                 {visibleLocal.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-[var(--text-muted)]">
@@ -2125,7 +2241,15 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
               )}
 
               {/* Remote Table */}
-              <div className="flex-1 min-h-0 overflow-auto tabular-nums">
+              <div
+                ref={remoteScrollRef}
+                onScroll={(e) => {
+                  if (visibleRemote.length > SFTP_VIRTUAL_THRESHOLD) {
+                    setRemoteScrollTop(e.currentTarget.scrollTop);
+                  }
+                }}
+                className="flex-1 min-h-0 overflow-auto tabular-nums"
+              >
                 <table className="w-full text-[11.5px] border-collapse">
                   <thead className="sticky top-0 z-10 bg-[var(--bg-elevated)] border-b border-[var(--border-hairline)] text-[10.5px] text-[var(--text-secondary)]">
                     <tr>
@@ -2174,12 +2298,19 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-hairline)]/60">
-                    {visibleRemote.map((entry, idx) => {
+                    {remoteWindow.topPad > 0 && (
+                      <tr aria-hidden="true" style={{ height: remoteWindow.topPad }}>
+                        <td colSpan={6} style={{ padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {visibleRemote.slice(remoteWindow.start, remoteWindow.end).map((entry, offset) => {
+                      const idx = remoteWindow.start + offset;
                       const selected = remoteSelectedSet.has(entry.path);
                       const diff = remoteDiffMap.get(entry.path);
                       return (
                         <tr
                           key={entry.path}
+                          style={{ height: SFTP_ROW_HEIGHT }}
                           data-sftp-remote-drop-dir={entry.isDir ? entry.path : parentPosix(entry.path)}
                           draggable
                           onDragStart={(e) => {
@@ -2291,6 +2422,11 @@ export const SftpWorkspace: React.FC<SftpWorkspaceProps> = ({
                         </tr>
                       );
                     })}
+                    {remoteWindow.bottomPad > 0 && (
+                      <tr aria-hidden="true" style={{ height: remoteWindow.bottomPad }}>
+                        <td colSpan={6} style={{ padding: 0, border: 0 }} />
+                      </tr>
+                    )}
                     {visibleRemote.length === 0 && (
                       <tr>
                         <td colSpan={6} className="py-10 text-center text-[var(--text-muted)]">

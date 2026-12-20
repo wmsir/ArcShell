@@ -1446,6 +1446,9 @@ export const bridge = {
   },
 
   // Window controls
+  async showWindow(): Promise<void> {
+    if (isTauriRuntime()) await getCurrentWindow().show();
+  },
   async minimizeWindow(): Promise<void> {
     if (isTauriRuntime()) await getCurrentWindow().minimize();
   },
@@ -2126,25 +2129,57 @@ export const bridge = {
 
   async aiChatStream(
     req: AiChatRequest,
-    onChunk: (delta: string) => void
+    onChunk: (delta: string) => void,
+    signal?: AbortSignal
   ): Promise<AiChatResponse> {
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     if (isTauriRuntime()) {
       const streamId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      let cancelled = false;
       const unlisten = await listen<{ streamId: string; delta: string }>(
         "ai-stream-chunk",
         (e) => {
-          if (e.payload?.streamId === streamId && e.payload.delta) {
+          if (!cancelled && e.payload?.streamId === streamId && e.payload.delta) {
             onChunk(e.payload.delta);
           }
         }
       );
+      let onAbort: (() => void) | null = null;
+      const abortPromise = signal
+        ? new Promise<never>((_, reject) => {
+            onAbort = () => {
+              cancelled = true;
+              unlisten();
+              reject(new DOMException("Aborted", "AbortError"));
+            };
+            if (signal.aborted) {
+              onAbort();
+            } else {
+              signal.addEventListener("abort", onAbort, { once: true });
+            }
+          })
+        : null;
       try {
-        return await callBackend<AiChatResponse>("ai_chat_stream", { req, streamId });
+        const reqPromise = callBackend<AiChatResponse>("ai_chat_stream", { req, streamId });
+        if (abortPromise) {
+          void reqPromise.catch(() => {});
+          return await Promise.race([reqPromise, abortPromise]);
+        }
+        return await reqPromise;
       } finally {
+        cancelled = true;
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
         unlisten();
       }
     }
     const res = await bridge.aiChat(req);
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     if (res.reply) onChunk(res.reply);
     return res;
   },
@@ -2179,7 +2214,7 @@ export const bridge = {
       ];
     } else {
       reply =
-        "【Demo 离线模式】桌面端将通过 Rust 安全代理直连 DeepSeek / 通义千问 / OpenAI / 本地 Ollama，并自动脱敏终端凭据。下面是一条常用系统健康检查命令：\n\n```bash\nuptime && free -h && df -h /\n```";
+        "【Demo 离线模式】桌面端将通过本地安全代理直连 DeepSeek / 通义千问 / OpenAI / 本地 Ollama，并自动脱敏终端凭据。下面是一条常用系统健康检查命令：\n\n```bash\nuptime && free -h && df -h /\n```";
       commands = [
         { command: "uptime && free -h && df -h /", riskLevel: "low", riskReasons: [] },
       ];

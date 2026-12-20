@@ -259,6 +259,30 @@ export const App: React.FC = () => {
   const prevSidebarViewRef = useRef(sidebarView);
   const prevActiveTabRef = useRef(activeTabId);
   const rootRef = useRef<HTMLDivElement>(null);
+  const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let revealed = false;
+    const reveal = () => {
+      if (revealed) return;
+      revealed = true;
+      void bridge.showWindow().catch(() => {});
+    };
+    const t0 = window.setTimeout(reveal, 0);
+    const tFallback = window.setTimeout(reveal, 600);
+    return () => {
+      window.clearTimeout(t0);
+      window.clearTimeout(tFallback);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      sidebarResizeCleanupRef.current?.();
+      sidebarResizeCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
@@ -1022,18 +1046,25 @@ export const App: React.FC = () => {
 
   const handleSidebarResize = (e: React.PointerEvent) => {
     e.preventDefault();
+    sidebarResizeCleanupRef.current?.();
     setResizingSidebar(true);
     const onMove = (ev: PointerEvent) => {
       // 46px is ActivityRail width
       setSidebarWidth(ev.clientX - 46);
     };
-    const onUp = () => {
+    const cleanup = () => {
       setResizingSidebar(false);
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      if (sidebarResizeCleanupRef.current === cleanup) {
+        sidebarResizeCleanupRef.current = null;
+      }
     };
+    sidebarResizeCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   };
 
   return (
@@ -1174,7 +1205,9 @@ export const App: React.FC = () => {
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
                   当前版本 v{updateNotice.currentVersion} ·{" "}
-                  {updateNotice.source === "fwpt" ? "fwpt.cn 国内镜像" : "GitHub"}
+                  {updateNotice.source === "fwpt"
+                    ? t("about.update.sourceFwpt")
+                    : t("about.update.sourceOfficial")}
                 </div>
               </div>
             </div>

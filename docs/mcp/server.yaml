@@ -11,7 +11,7 @@ server:
     - "2025-11-25"
     - "2026-07-28"
   homepage: "https://fwpt.cn/arcshell.html"
-  docs_base_url: "https://github.com/wmsir/ArcShell/blob/main/docs"
+  docs_base_url: "https://fwpt.cn/arcshell.html#mcp"
 
 instructions: |
   ArcShell manages the user's saved SSH hosts. Credentials stay inside ArcShell; never ask the user for passwords, private keys, or passphrases.

@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>ArcShell — SSH Terminal &amp; SFTP Workbench</title>
+    <style>
+      html, body, #root { margin: 0; padding: 0; height: 100%; }
+      html[data-theme="light"], html[data-theme="light"] body { background-color: #FAF8FF; color: #191B24; color-scheme: light; }
+      html[data-theme="obsidian"], html[data-theme="obsidian"] body { background-color: #0B0E16; color: #E1E1EE; color-scheme: dark; }
+      html[data-theme="amber"], html[data-theme="amber"] body { background-color: #07080B; color: #F5F2EB; color-scheme: dark; }
+    </style>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("arcshell.theme");
+          var theme = saved === "obsidian" || saved === "amber" || saved === "light" ? saved : "light";
+          var bg = theme === "obsidian" ? "#0B0E16" : theme === "amber" ? "#07080B" : "#FAF8FF";
+          var el = document.documentElement;
+          el.setAttribute("data-theme", theme);
+          el.style.backgroundColor = bg;
+          el.style.colorScheme = theme === "light" ? "light" : "dark";
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body class="bg-[var(--bg-void)] text-[var(--text-primary)] antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)] overflow-hidden">
     <div id="root"></div>

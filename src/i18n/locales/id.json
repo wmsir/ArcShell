@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Kesalahan jam sistem: waktu perangkat lebih dari 24 jam lebih awal dari waktu penerbitan lisensi. Harap sinkronkan jam sistem dan coba lagi.",
     "license.err.expired": "Lisensi komersial ini telah kedaluwarsa. Hubungi admin@fwpt.cn untuk memperpanjang.",
     "license.err.pubkeyConfig": "Kesalahan konfigurasi kunci publik lisensi.",
-    "license.err.localFileInvalid": "Verifikasi file lisensi lokal gagal: {detail}"
+    "license.err.localFileInvalid": "Verifikasi file lisensi lokal gagal: {detail}",
+    "about.update.sourceOfficial": "Sumber Resmi",
+    "about.license.confirmRemove": "Konfirmasi Hapus",
+    "about.license.removing": "Menghapus...",
+    "about.license.cancel": "Batal",
+    "about.license.confirmRemoveHint": "Hapus lisensi lokal dan kembali ke Edisi Pribadi Non-Komersial?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# Laporan Inspeksi Massal Klaster ArcShell",

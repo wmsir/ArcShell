@@ -237,7 +237,12 @@
     "license.err.clockSkew": "सिस्टम घड़ी त्रुटि: डिवाइस का समय लाइसेंस जारी होने के समय से 24 घंटे से अधिक पीछे है। कृपया सिस्टम घड़ी सिंक करें और पुनः प्रयास करें।",
     "license.err.expired": "यह वाणिज्यिक लाइसेंस समाप्त हो गया है। नवीनीकरण के लिए admin@fwpt.cn से संपर्क करें।",
     "license.err.pubkeyConfig": "लाइसेंस पब्लिक कुंजी कॉन्फ़िगरेशन त्रुटि।",
-    "license.err.localFileInvalid": "लोकल लाइसेंस फ़ाइल सत्यापन विफल: {detail}"
+    "license.err.localFileInvalid": "लोकल लाइसेंस फ़ाइल सत्यापन विफल: {detail}",
+    "about.update.sourceOfficial": "आधिकारिक स्रोत",
+    "about.license.confirmRemove": "हटाने की पुष्टि करें",
+    "about.license.removing": "हटाया जा रहा है...",
+    "about.license.cancel": "रद्द करें",
+    "about.license.confirmRemoveHint": "स्थानीय लाइसेंस हटाकर व्यक्तिगत गैर-व्यावसायिक संस्करण पर वापस जाएँ?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell क्लस्टर बैच निरीक्षण रिपोर्ट",

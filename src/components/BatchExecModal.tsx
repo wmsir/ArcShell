@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
   Play,
   Search,
   Server,
+  Square,
   X,
   XCircle,
 } from "lucide-react";
@@ -66,6 +67,12 @@ export const BatchExecModal: React.FC = () => {
   const [summary, setSummary] = useState<BatchExecSummary | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | "ok" | "fail">("all");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const runningRef = useRef(false);
+  const runSeqRef = useRef(0);
+
+  useEffect(() => {
+    runningRef.current = running;
+  }, [running]);
 
   const connectedHostIds = useMemo(() => {
     const s = new Set<string>();
@@ -90,7 +97,7 @@ export const BatchExecModal: React.FC = () => {
     let unsub: (() => void) | undefined;
     void bridge
       .subscribeBatchProgress((evt) => {
-        if (disposed) return;
+        if (disposed || !runningRef.current) return;
         setLiveResults((prev) => {
           const idx = prev.findIndex((x) => x.hostId === evt.hostId);
           if (idx >= 0) {
@@ -111,6 +118,7 @@ export const BatchExecModal: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
+        if (runningRef.current) return;
         e.preventDefault();
         setBatchModalOpen(false);
       }
@@ -185,6 +193,8 @@ export const BatchExecModal: React.FC = () => {
       toast.warning("检测到高危指令将在多台主机并发执行，请点击确认按钮继续");
       return;
     }
+    const seq = ++runSeqRef.current;
+    runningRef.current = true;
     setConfirmDangerous(false);
     setRunning(true);
     setSummary(null);
@@ -198,6 +208,7 @@ export const BatchExecModal: React.FC = () => {
         concurrency,
         timeoutSec,
       });
+      if (runSeqRef.current !== seq) return;
       setSummary(res);
       setLiveResults(res.results);
       // Auto-expand first 5 or failed hosts for immediate review
@@ -208,10 +219,22 @@ export const BatchExecModal: React.FC = () => {
       setExpandedIds(autoExp);
       toast.success(`批量巡检完成：成功 ${res.succeeded}/${res.total} 台`);
     } catch (err) {
+      if (runSeqRef.current !== seq) return;
       toast.error(`批量执行失败: ${String(err)}`);
     } finally {
-      setRunning(false);
+      if (runSeqRef.current === seq) {
+        runningRef.current = false;
+        setRunning(false);
+      }
     }
+  };
+
+  const handleCancelRun = () => {
+    if (!runningRef.current) return;
+    runSeqRef.current += 1;
+    runningRef.current = false;
+    setRunning(false);
+    toast.info("已取消本次批量执行（已完成的主机结果已保留）");
   };
 
   const handleExportReport = async (fmt: "md" | "csv") => {
@@ -495,6 +518,16 @@ export const BatchExecModal: React.FC = () => {
                     >
                       <AlertTriangle className="w-3.5 h-3.5" />
                       <span>确认执行高危命令 ({chosenIds.length}台)</span>
+                    </button>
+                  )}
+                  {running && (
+                    <button
+                      type="button"
+                      onClick={handleCancelRun}
+                      className="h-7 px-3 rounded-[5px] bg-[var(--sig-crimson)]/15 border border-[var(--sig-crimson)]/45 text-[var(--sig-crimson)] hover:bg-[var(--sig-crimson)]/25 text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>取消执行</span>
                     </button>
                   )}
                   <button

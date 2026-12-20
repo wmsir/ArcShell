@@ -237,7 +237,12 @@
     "license.err.clockSkew": "システム時刻エラー：端末時刻がライセンス発行日時より 24 時間以上前になっています。システム時刻を同期して再試行してください。",
     "license.err.expired": "商用ライセンスの有効期限が切れています。更新は admin@fwpt.cn までご連絡ください。",
     "license.err.pubkeyConfig": "ライセンス公開鍵の設定エラーです。",
-    "license.err.localFileInvalid": "ローカルライセンスファイルの検証に失敗しました：{detail}"
+    "license.err.localFileInvalid": "ローカルライセンスファイルの検証に失敗しました：{detail}",
+    "about.update.sourceOfficial": "公式ソース",
+    "about.license.confirmRemove": "削除を確定",
+    "about.license.removing": "削除中...",
+    "about.license.cancel": "キャンセル",
+    "about.license.confirmRemoveHint": "ローカルライセンスを削除し、個人向け非商用版に戻しますか？"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell クラスター一括点検レポート",

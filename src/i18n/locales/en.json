@@ -237,7 +237,12 @@
     "license.err.clockSkew": "System clock error: device time is more than 24 hours earlier than the license issue time. Please sync your system clock and retry.",
     "license.err.expired": "This commercial license has expired. Contact admin@fwpt.cn to renew.",
     "license.err.pubkeyConfig": "License public key configuration error.",
-    "license.err.localFileInvalid": "Local license file verification failed: {detail}"
+    "license.err.localFileInvalid": "Local license file verification failed: {detail}",
+    "about.update.sourceOfficial": "Official Source",
+    "about.license.confirmRemove": "Confirm Remove",
+    "about.license.removing": "Removing...",
+    "about.license.cancel": "Cancel",
+    "about.license.confirmRemoveHint": "Remove local license and revert to Personal Non-Commercial Edition?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell Cluster Batch Inspection Report",

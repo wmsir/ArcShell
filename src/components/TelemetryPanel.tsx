@@ -156,6 +156,8 @@ export const TelemetryPanel: React.FC = () => {
   const [procFilter, setProcFilter] = useState("");
   const [rightTab, setRightTab] = useState<"processes" | "ports" | "docker" | "services" | "cron">("processes");
   const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
+  const [pendingConfirmKey, setPendingConfirmKey] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({});
   const [containers, setContainers] = useState<DockerContainerInfo[]>([]);
   const [dockerLoading, setDockerLoading] = useState(false);
   const [dockerError, setDockerError] = useState<string | null>(null);
@@ -183,13 +185,23 @@ export const TelemetryPanel: React.FC = () => {
     }
   }, [kind, sessionId, isConnected]);
 
-  const persistCronJobs = async (next: CrontabJob[], msg: string) => {
+  const persistCronJobs = async (next: CrontabJob[], msg: string, lockKey?: string) => {
+    if (lockKey && busyKeys[lockKey]) return;
+    if (lockKey) setBusyKeys((prev) => ({ ...prev, [lockKey]: true }));
     try {
       const saved = await bridge.saveCrontabJobs(kind, sessionId, next);
       setCronJobs(saved);
       toast.success(msg);
     } catch (err) {
       toast.error(`写入 crontab 失败: ${String(err)}`);
+    } finally {
+      if (lockKey) {
+        setBusyKeys((prev) => {
+          const copy = { ...prev };
+          delete copy[lockKey];
+          return copy;
+        });
+      }
     }
   };
 
@@ -231,6 +243,8 @@ export const TelemetryPanel: React.FC = () => {
     setCronJobs([]);
     setCronAdding(false);
     setConfirmKillPid(null);
+    setPendingConfirmKey(null);
+    setBusyKeys({});
   }, [sessionId]);
 
   useEffect(() => {
@@ -306,12 +320,21 @@ export const TelemetryPanel: React.FC = () => {
     c: DockerContainerInfo,
     action: "start" | "stop" | "restart"
   ) => {
+    const lockKey = `docker:${c.id}`;
+    if (busyKeys[lockKey]) return;
+    setBusyKeys((prev) => ({ ...prev, [lockKey]: true }));
     try {
       await bridge.dockerContainerAction(kind, sessionId, c.id, action);
       toast.success(`容器 ${c.name} 已执行 ${action}`);
       void loadDocker();
     } catch (err) {
       toast.error(`Docker 操作失败: ${String(err)}`);
+    } finally {
+      setBusyKeys((prev) => {
+        const copy = { ...prev };
+        delete copy[lockKey];
+        return copy;
+      });
     }
   };
 
@@ -319,12 +342,21 @@ export const TelemetryPanel: React.FC = () => {
     s: SystemdServiceInfo,
     action: "start" | "stop" | "restart" | "reload"
   ) => {
+    const lockKey = `svc:${s.unit}`;
+    if (busyKeys[lockKey]) return;
+    setBusyKeys((prev) => ({ ...prev, [lockKey]: true }));
     try {
       await bridge.systemdServiceAction(kind, sessionId, s.unit, action);
       toast.success(`服务 ${s.unit} 已执行 ${action}`);
       void loadServices();
     } catch (err) {
       toast.error(`服务操作失败: ${String(err)}`);
+    } finally {
+      setBusyKeys((prev) => {
+        const copy = { ...prev };
+        delete copy[lockKey];
+        return copy;
+      });
     }
   };
 
@@ -839,49 +871,86 @@ export const TelemetryPanel: React.FC = () => {
                             </div>
                           </div>
                           <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void persistCronJobs(
-                                  cronJobs.map((x) =>
-                                    x.id === j.id ? { ...x, enabled: !x.enabled } : x
-                                  ),
-                                  j.enabled ? "已暂停该定时任务" : "已恢复启用该定时任务"
-                                )
+                            {(() => {
+                              const lockKey = `cron:${j.id}`;
+                              const delConfirmKey = `cron:delete:${j.id}`;
+                              const isBusy = Boolean(busyKeys[lockKey]);
+                              if (pendingConfirmKey === delConfirmKey) {
+                                return (
+                                  <span className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        setPendingConfirmKey(null);
+                                        void persistCronJobs(
+                                          cronJobs.filter((x) => x.id !== j.id),
+                                          "已删除该定时任务",
+                                          lockKey
+                                        );
+                                      }}
+                                      className="px-1.5 py-0.5 rounded bg-[var(--sig-crimson)] text-white text-[9.5px] font-semibold disabled:opacity-50 cursor-pointer"
+                                    >
+                                      确认删除
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => setPendingConfirmKey(null)}
+                                      className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-muted)] text-[9.5px] disabled:opacity-50 cursor-pointer"
+                                    >
+                                      取消
+                                    </button>
+                                  </span>
+                                );
                               }
-                              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
-                              title={j.enabled ? "暂停此定时任务" : "启用此定时任务"}
-                            >
-                              {j.enabled ? (
-                                <Square className="w-3 h-3" />
-                              ) : (
-                                <Play className="w-3 h-3" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void sendCommandToScope(j.command, "pane", true);
-                                toast.success("已在当前终端立即试跑该任务命令");
-                              }}
-                              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
-                              title="在终端立即执行一次"
-                            >
-                              <Terminal className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void persistCronJobs(
-                                  cronJobs.filter((x) => x.id !== j.id),
-                                  "已删除该定时任务"
-                                )
-                              }
-                              className="p-1 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
-                              title="删除定时任务"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void persistCronJobs(
+                                        cronJobs.map((x) =>
+                                          x.id === j.id ? { ...x, enabled: !x.enabled } : x
+                                        ),
+                                        j.enabled ? "已暂停该定时任务" : "已恢复启用该定时任务",
+                                        lockKey
+                                      )
+                                    }
+                                    className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] disabled:opacity-45 cursor-pointer"
+                                    title={j.enabled ? "暂停此定时任务" : "启用此定时任务"}
+                                  >
+                                    {j.enabled ? (
+                                      <Square className="w-3 h-3" />
+                                    ) : (
+                                      <Play className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      void sendCommandToScope(j.command, "pane", true);
+                                      toast.success("已在当前终端立即试跑该任务命令");
+                                    }}
+                                    className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] disabled:opacity-45 cursor-pointer"
+                                    title="在终端立即执行一次"
+                                  >
+                                    <Terminal className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setPendingConfirmKey(delConfirmKey)}
+                                    className="p-1 rounded hover:bg-[var(--sig-crimson)]/15 text-[var(--text-muted)] hover:text-[var(--sig-crimson)] disabled:opacity-45 cursor-pointer"
+                                    title="删除定时任务"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </>
+                              );
+                            })()}
                           </div>
                         </div>
                       ))
@@ -935,54 +1004,110 @@ export const TelemetryPanel: React.FC = () => {
                               </div>
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => void handleDockerAction(c, isUp ? "stop" : "start")}
-                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
-                                title={isUp ? "停止容器" : "启动容器"}
-                              >
-                                {isUp ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDockerAction(c, "restart")}
-                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-amber)] cursor-pointer"
-                                title="重启容器"
-                              >
-                                <RotateCw className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void sendCommandToScope(
-                                    `docker logs -f --tail 100 ${c.name}`,
-                                    "pane",
-                                    true
+                              {(() => {
+                                const lockKey = `docker:${c.id}`;
+                                const isBusy = Boolean(busyKeys[lockKey]);
+                                const stopKey = `docker:stop:${c.id}`;
+                                const restartKey = `docker:restart:${c.id}`;
+                                const confirmingStop = pendingConfirmKey === stopKey;
+                                const confirmingRestart = pendingConfirmKey === restartKey;
+                                if (confirmingStop || confirmingRestart) {
+                                  const action = confirmingStop ? "stop" : "restart";
+                                  return (
+                                    <span className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => {
+                                          setPendingConfirmKey(null);
+                                          void handleDockerAction(c, action);
+                                        }}
+                                        className={`px-1.5 py-0.5 rounded text-white text-[9.5px] font-semibold disabled:opacity-50 cursor-pointer ${
+                                          confirmingStop
+                                            ? "bg-[var(--sig-crimson)]"
+                                            : "bg-[var(--sig-amber)]"
+                                        }`}
+                                      >
+                                        {confirmingStop ? "确认停止" : "确认重启"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => setPendingConfirmKey(null)}
+                                        className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-muted)] text-[9.5px] disabled:opacity-50 cursor-pointer"
+                                      >
+                                        取消
+                                      </button>
+                                    </span>
                                   );
-                                  toast.success(`已在终端追踪容器 ${c.name} 日志`);
-                                }}
-                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
-                                title="在终端实时追踪日志"
-                              >
-                                <FileText className="w-3 h-3" />
-                              </button>
-                              {isUp && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    void sendCommandToScope(
-                                      `docker exec -it ${c.name} sh -c 'command -v bash >/dev/null && exec bash || exec sh'`,
-                                      "pane",
-                                      true
-                                    );
-                                    toast.success(`正在进入容器 ${c.name} 终端`);
-                                  }}
-                                  className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-violet)] cursor-pointer"
-                                  title="进入容器交互终端 (docker exec -it)"
-                                >
-                                  <Terminal className="w-3 h-3" />
-                                </button>
-                              )}
+                                }
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        if (isUp) {
+                                          setPendingConfirmKey(stopKey);
+                                        } else {
+                                          void handleDockerAction(c, "start");
+                                        }
+                                      }}
+                                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] disabled:opacity-45 cursor-pointer"
+                                      title={isUp ? "停止容器" : "启动容器"}
+                                    >
+                                      {isUp ? (
+                                        <Square className="w-3 h-3" />
+                                      ) : (
+                                        <Play className="w-3 h-3" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => setPendingConfirmKey(restartKey)}
+                                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-amber)] disabled:opacity-45 cursor-pointer"
+                                      title="重启容器"
+                                    >
+                                      <RotateCw
+                                        className={`w-3 h-3 ${isBusy ? "animate-spin" : ""}`}
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void sendCommandToScope(
+                                          `docker logs -f --tail 100 ${c.name}`,
+                                          "pane",
+                                          true
+                                        );
+                                        toast.success(`已在终端追踪容器 ${c.name} 日志`);
+                                      }}
+                                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
+                                      title="在终端实时追踪日志"
+                                    >
+                                      <FileText className="w-3 h-3" />
+                                    </button>
+                                    {isUp && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          void sendCommandToScope(
+                                            `docker exec -it ${c.name} sh -c 'command -v bash >/dev/null && exec bash || exec sh'`,
+                                            "pane",
+                                            true
+                                          );
+                                          toast.success(`正在进入容器 ${c.name} 终端`);
+                                        }}
+                                        className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-violet)] cursor-pointer"
+                                        title="进入容器交互终端 (docker exec -it)"
+                                      >
+                                        <Terminal className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
                         );
@@ -1043,43 +1168,93 @@ export const TelemetryPanel: React.FC = () => {
                               )}
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => void handleServiceAction(s, "restart")}
-                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-amber)] cursor-pointer"
-                                title={`重启 ${s.unit}`}
-                              >
-                                <RotateCw className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleServiceAction(s, isActive ? "stop" : "start")
-                                }
-                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
-                                title={isActive ? `停止 ${s.unit}` : `启动 ${s.unit}`}
-                              >
-                                {isActive ? (
-                                  <Square className="w-3 h-3" />
-                                ) : (
-                                  <Play className="w-3 h-3" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void sendCommandToScope(
-                                    `journalctl -u ${s.unit} -n 100 -f`,
-                                    "pane",
-                                    true
+                              {(() => {
+                                const lockKey = `svc:${s.unit}`;
+                                const isBusy = Boolean(busyKeys[lockKey]);
+                                const stopKey = `svc:stop:${s.unit}`;
+                                const restartKey = `svc:restart:${s.unit}`;
+                                const confirmingStop = pendingConfirmKey === stopKey;
+                                const confirmingRestart = pendingConfirmKey === restartKey;
+                                if (confirmingStop || confirmingRestart) {
+                                  const action = confirmingStop ? "stop" : "restart";
+                                  return (
+                                    <span className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => {
+                                          setPendingConfirmKey(null);
+                                          void handleServiceAction(s, action);
+                                        }}
+                                        className={`px-1.5 py-0.5 rounded text-white text-[9.5px] font-semibold disabled:opacity-50 cursor-pointer ${
+                                          confirmingStop
+                                            ? "bg-[var(--sig-crimson)]"
+                                            : "bg-[var(--sig-amber)]"
+                                        }`}
+                                      >
+                                        {confirmingStop ? "确认停止" : "确认重启"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => setPendingConfirmKey(null)}
+                                        className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-muted)] text-[9.5px] disabled:opacity-50 cursor-pointer"
+                                      >
+                                        取消
+                                      </button>
+                                    </span>
                                   );
-                                  toast.success(`已在终端追踪 ${s.unit} 日志`);
-                                }}
-                                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
-                                title="在终端实时追踪 journalctl 日志"
-                              >
-                                <FileText className="w-3 h-3" />
-                              </button>
+                                }
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => setPendingConfirmKey(restartKey)}
+                                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-amber)] disabled:opacity-45 cursor-pointer"
+                                      title={`重启 ${s.unit}`}
+                                    >
+                                      <RotateCw
+                                        className={`w-3 h-3 ${isBusy ? "animate-spin" : ""}`}
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        if (isActive) {
+                                          setPendingConfirmKey(stopKey);
+                                        } else {
+                                          void handleServiceAction(s, "start");
+                                        }
+                                      }}
+                                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] disabled:opacity-45 cursor-pointer"
+                                      title={isActive ? `停止 ${s.unit}` : `启动 ${s.unit}`}
+                                    >
+                                      {isActive ? (
+                                        <Square className="w-3 h-3" />
+                                      ) : (
+                                        <Play className="w-3 h-3" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void sendCommandToScope(
+                                          `journalctl -u ${s.unit} -n 100 -f`,
+                                          "pane",
+                                          true
+                                        );
+                                        toast.success(`已在终端追踪 ${s.unit} 日志`);
+                                      }}
+                                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--sig-emerald)] cursor-pointer"
+                                      title="在终端实时追踪 journalctl 日志"
+                                    >
+                                      <FileText className="w-3 h-3" />
+                                    </button>
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
                         );

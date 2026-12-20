@@ -40,10 +40,15 @@ import { LegalDocModal } from "./LegalDocModal";
 const THIRD_PARTY_NOTICES_URL = "https://fwpt.cn/arcshell-terms.html";
 const COMMERCIAL_LICENSE_URL = "https://fwpt.cn/arcshell.html#pricing";
 
-export const AboutModal: React.FC = () => {
+export interface AboutModalProps {
+  initialExpandLicense?: boolean;
+}
+
+export const AboutModal: React.FC<AboutModalProps> = ({ initialExpandLicense = false }) => {
   const { locale, t } = useI18n();
   const {
     aboutOpen,
+    aboutExpandLicense,
     setAboutOpen,
     setFeedbackModalOpen,
     settings,
@@ -51,6 +56,7 @@ export const AboutModal: React.FC = () => {
   } = useAppStore(
     useShallow((s) => ({
       aboutOpen: s.aboutOpen,
+      aboutExpandLicense: s.aboutExpandLicense,
       setAboutOpen: s.setAboutOpen,
       setFeedbackModalOpen: s.setFeedbackModalOpen,
       settings: s.settings,
@@ -61,8 +67,11 @@ export const AboutModal: React.FC = () => {
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [licenseDraft, setLicenseDraft] = useState("");
   const [activatingLic, setActivatingLic] = useState(false);
+  const [removingLic, setRemovingLic] = useState(false);
+  const [confirmRemoveLic, setConfirmRemoveLic] = useState(false);
   const [showLicBox, setShowLicBox] = useState(false);
   const licFileRef = useRef<HTMLInputElement>(null);
+  const licTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [checking, setChecking] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(() =>
     getCachedUpdateResult()
@@ -86,9 +95,24 @@ export const AboutModal: React.FC = () => {
   useEffect(() => {
     if (!aboutOpen) {
       setLegalDocTab(null);
+      setConfirmRemoveLic(false);
+      setShowLicBox(false);
       return;
     }
+    const shouldExpand = Boolean(initialExpandLicense || aboutExpandLicense);
+    if (shouldExpand) {
+      setShowLicBox(true);
+    }
     let disposed = false;
+    let focusTimer: number | null = null;
+    if (shouldExpand) {
+      focusTimer = window.setTimeout(() => {
+        if (!disposed) {
+          licTextareaRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          licTextareaRef.current?.focus();
+        }
+      }, 60);
+    }
     let unsubLicense: (() => void) | null = null;
     void bridge
       .getAppMeta()
@@ -113,9 +137,10 @@ export const AboutModal: React.FC = () => {
       .catch(() => {});
     return () => {
       disposed = true;
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
       unsubLicense?.();
     };
-  }, [aboutOpen]);
+  }, [aboutOpen, aboutExpandLicense, initialExpandLicense]);
 
   useEffect(() => {
     if (!aboutOpen) return;
@@ -197,12 +222,17 @@ export const AboutModal: React.FC = () => {
   };
 
   const handleRemoveLicense = async () => {
+    if (removingLic) return;
+    setRemovingLic(true);
     try {
       const next = await bridge.removeLicense();
       setLicenseStatus(next);
+      setConfirmRemoveLic(false);
       toast.info(t("about.license.removedToast"));
     } catch (err) {
       toast.error(t("about.license.removeFailed", { error: localizeLicenseError(err, locale) }));
+    } finally {
+      setRemovingLic(false);
     }
   };
 
@@ -398,15 +428,40 @@ export const AboutModal: React.FC = () => {
                       : t("about.license.daysRemaining", { days: licenseStatus.daysRemaining })}
                   </span>
                 </div>
-                <div className="sm:col-span-2 pt-1 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => void handleRemoveLicense()}
-                    className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--sig-crimson)] cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>{t("about.license.removeBtn")}</span>
-                  </button>
+                <div className="sm:col-span-2 pt-1 flex flex-wrap items-center justify-end gap-2">
+                  {confirmRemoveLic ? (
+                    <>
+                      <span className="text-[10.5px] text-[var(--sig-crimson)]">
+                        {t("about.license.confirmRemoveHint")}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={removingLic}
+                        onClick={() => void handleRemoveLicense()}
+                        className="h-6 px-2 rounded bg-[var(--sig-crimson)] text-white hover:brightness-110 disabled:opacity-50 text-[10.5px] font-medium cursor-pointer"
+                      >
+                        {removingLic ? t("about.license.removing") : t("about.license.confirmRemove")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={removingLic}
+                        onClick={() => setConfirmRemoveLic(false)}
+                        className="h-6 px-2 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 text-[10.5px] cursor-pointer"
+                      >
+                        {t("about.license.cancel")}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={removingLic}
+                      onClick={() => setConfirmRemoveLic(true)}
+                      className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--sig-crimson)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{t("about.license.removeBtn")}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -439,6 +494,7 @@ export const AboutModal: React.FC = () => {
                   {t("about.license.formatsHint")}
                 </p>
                 <textarea
+                  ref={licTextareaRef}
                   rows={3}
                   value={licenseDraft}
                   onChange={(e) => setLicenseDraft(e.target.value)}

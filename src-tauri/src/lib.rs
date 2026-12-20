@@ -1955,6 +1955,15 @@ pub fn run() {
                 let _ = main_win.set_decorations(true);
                 let _ = main_win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
             }
+            if let Some(main_win) = app.get_webview_window("main") {
+                let win_reveal = main_win.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    if !win_reveal.is_visible().unwrap_or(true) {
+                        let _ = win_reveal.show();
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

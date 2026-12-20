@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Cpu, FileCode2, FolderUp, Plus, Rocket, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { bridge, isOhosRuntime, isTauriRuntime } from "../lib/bridge";
@@ -40,11 +40,24 @@ export const OnboardingModal: React.FC = () => {
     !settings.onboardingCompleted &&
     realHostCount === 0;
 
-  if (!shouldShow) return null;
-
-  const complete = async () => {
+  const complete = useCallback(async () => {
     await updateSettings({ onboardingCompleted: true });
-  };
+  }, [updateSettings]);
+
+  useEffect(() => {
+    if (!shouldShow) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        void complete();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shouldShow, busy, complete]);
+
+  if (!shouldShow) return null;
 
   const handleImportSsh = async () => {
     setBusy(true);
@@ -75,7 +88,14 @@ export const OnboardingModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[55] bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) {
+          void complete();
+        }
+      }}
+      className="fixed inset-0 z-[55] bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
       <div className="w-full max-w-[600px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[12px] shadow-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] flex items-start justify-between gap-3">
           <div className="space-y-1">

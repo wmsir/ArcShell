@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Erreur d'horloge système : l'heure de l'appareil est antérieure de plus de 24 heures à l'émission de la licence. Synchronisez l'horloge et réessayez.",
     "license.err.expired": "Cette licence commerciale a expiré. Contactez admin@fwpt.cn pour la renouveler.",
     "license.err.pubkeyConfig": "Erreur de configuration de la clé publique de licence.",
-    "license.err.localFileInvalid": "Échec de la vérification du fichier de licence local : {detail}"
+    "license.err.localFileInvalid": "Échec de la vérification du fichier de licence local : {detail}",
+    "about.update.sourceOfficial": "Source officielle",
+    "about.license.confirmRemove": "Confirmer la suppression",
+    "about.license.removing": "Suppression...",
+    "about.license.cancel": "Annuler",
+    "about.license.confirmRemoveHint": "Supprimer la licence locale et revenir à l'édition personnelle non commerciale ?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# Rapport d'inspection par lots du cluster ArcShell",

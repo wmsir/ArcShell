@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -64,9 +64,39 @@ export const McpApprovalModal: React.FC = () => {
   const [remainingSec, setRemainingSec] = useState(120);
   const [submitting, setSubmitting] = useState(false);
   const [showRawPreview, setShowRawPreview] = useState(true);
+  const resolvedPromptIdRef = useRef<string | null>(null);
+
+  const respond = useCallback(
+    async (scope: McpApprovalScope) => {
+      if (!mcpApprovalPrompt || submitting) return;
+      const promptId = mcpApprovalPrompt.promptId;
+      if (resolvedPromptIdRef.current === promptId) return;
+      resolvedPromptIdRef.current = promptId;
+      setSubmitting(true);
+      try {
+        await bridge.mcpResolveApproval(promptId, scope);
+        shiftMcpApprovalPrompt(promptId);
+        if (scope === "command_pattern") {
+          void refreshSettingsFromBackend();
+          toast.success("已批准并记住同类安全操作规则");
+        } else if (scope === "deny") {
+          toast.info("已拒绝本次 AI 操作请求");
+        }
+      } catch (err) {
+        if (resolvedPromptIdRef.current === promptId) {
+          resolvedPromptIdRef.current = null;
+        }
+        toast.error(`提交审批结果失败：${String(err)}`);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [mcpApprovalPrompt, refreshSettingsFromBackend, shiftMcpApprovalPrompt, submitting]
+  );
 
   useEffect(() => {
     if (!mcpApprovalPrompt) return;
+    const promptId = mcpApprovalPrompt.promptId;
     setShowRawPreview(
       mcpApprovalPrompt.riskLevel === "high" || mcpApprovalPrompt.riskLevel === "critical"
     );
@@ -79,11 +109,29 @@ export const McpApprovalModal: React.FC = () => {
       const next = calc();
       setRemainingSec(next);
       if (next <= 0) {
-        shiftMcpApprovalPrompt(mcpApprovalPrompt.promptId);
+        window.clearInterval(timer);
+        if (resolvedPromptIdRef.current !== promptId) {
+          resolvedPromptIdRef.current = promptId;
+          void bridge.mcpResolveApproval(promptId, "deny").catch(() => {});
+          shiftMcpApprovalPrompt(promptId);
+        }
       }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [mcpApprovalPrompt, shiftMcpApprovalPrompt]);
+
+  useEffect(() => {
+    if (!mcpApprovalPrompt) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void respond("deny");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mcpApprovalPrompt, respond]);
 
   if (!mcpApprovalPrompt) return null;
 
@@ -94,32 +142,15 @@ export const McpApprovalModal: React.FC = () => {
     .trim();
   const compactSummary =
     previewOneLine.length > 88 ? `${previewOneLine.slice(0, 88)}...` : previewOneLine;
+  const catalogLang: "zh" | "en" =
+    locale === "zh-CN" || locale === "zh-TW" ? "zh" : "en";
   const plainHeadline = formatApprovalHeadline(
     mcpApprovalPrompt.tool,
-    mcpApprovalPrompt.clientName || "AI 客户端",
-    mcpApprovalPrompt.hostLabel || "目标主机",
+    mcpApprovalPrompt.clientName || (catalogLang === "zh" ? "AI 客户端" : "AI Client"),
+    mcpApprovalPrompt.hostLabel || (catalogLang === "zh" ? "目标主机" : "Target Host"),
     compactSummary,
-    "zh"
+    catalogLang
   );
-
-  const respond = async (scope: McpApprovalScope) => {
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      await bridge.mcpResolveApproval(mcpApprovalPrompt.promptId, scope);
-      shiftMcpApprovalPrompt(mcpApprovalPrompt.promptId);
-      if (scope === "command_pattern") {
-        void refreshSettingsFromBackend();
-        toast.success("已批准并记住同类安全操作规则");
-      } else if (scope === "deny") {
-        toast.info("已拒绝本次 AI 操作请求");
-      }
-    } catch (err) {
-      toast.error(`提交审批结果失败：${String(err)}`);
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">

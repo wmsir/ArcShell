@@ -256,6 +256,65 @@ function patchDialogs(): void {
   }
 }
 
+const XTERM_ROOT_SELECTOR = ".xterm, .xterm-screen, .xterm-rows, .xterm-viewport";
+const pendingTextNodes = new Set<Text>();
+const pendingAttrEls = new Set<Element>();
+const pendingAddedRoots = new Set<Node>();
+let pendingFlushTimer: number | null = null;
+
+function isInsideXtermRoot(node: Node | null): boolean {
+  if (!node) return false;
+  const el =
+    node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element)
+      : node.parentElement;
+  if (!el) return false;
+  if (el.matches?.(XTERM_ROOT_SELECTOR)) return true;
+  return Boolean(el.closest?.(".xterm"));
+}
+
+function clearPendingMutations(): void {
+  if (pendingFlushTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(pendingFlushTimer);
+  }
+  pendingFlushTimer = null;
+  pendingTextNodes.clear();
+  pendingAttrEls.clear();
+  pendingAddedRoots.clear();
+}
+
+function flushPendingMutations(): void {
+  pendingFlushTimer = null;
+  if (activeLangCode === "zh-CN" || !activeDict) {
+    pendingTextNodes.clear();
+    pendingAttrEls.clear();
+    pendingAddedRoots.clear();
+    return;
+  }
+  const roots = Array.from(pendingAddedRoots);
+  const attrs = Array.from(pendingAttrEls);
+  const texts = Array.from(pendingTextNodes);
+  pendingAddedRoots.clear();
+  pendingAttrEls.clear();
+  pendingTextNodes.clear();
+
+  for (const n of roots) {
+    if (n.isConnected && !isInsideXtermRoot(n)) {
+      walkDom(n);
+    }
+  }
+  for (const el of attrs) {
+    if (el.isConnected && !isInsideXtermRoot(el)) {
+      processElementAttrs(el);
+    }
+  }
+  for (const txt of texts) {
+    if (txt.isConnected && !isInsideXtermRoot(txt)) {
+      processTextNode(txt);
+    }
+  }
+}
+
 export function initArcDomObserver(): void {
   if (observer || typeof document === "undefined" || typeof MutationObserver === "undefined") return;
   patchDialogs();
@@ -263,14 +322,26 @@ export function initArcDomObserver(): void {
     if (observer || !document.body) return;
     observer = new MutationObserver((records) => {
       if (activeLangCode === "zh-CN" || !activeDict) return;
+      let enqueued = false;
       for (const rec of records) {
+        if (isInsideXtermRoot(rec.target)) continue;
         if (rec.type === "characterData") {
-          processTextNode(rec.target as Text);
+          pendingTextNodes.add(rec.target as Text);
+          enqueued = true;
         } else if (rec.type === "attributes" && rec.target.nodeType === Node.ELEMENT_NODE) {
-          processElementAttrs(rec.target as Element);
+          pendingAttrEls.add(rec.target as Element);
+          enqueued = true;
         } else if (rec.type === "childList") {
-          rec.addedNodes.forEach((n) => walkDom(n));
+          rec.addedNodes.forEach((n) => {
+            if (!isInsideXtermRoot(n)) {
+              pendingAddedRoots.add(n);
+              enqueued = true;
+            }
+          });
         }
+      }
+      if (enqueued && pendingFlushTimer === null && typeof window !== "undefined") {
+        pendingFlushTimer = window.setTimeout(flushPendingMutations, 32);
       }
     });
     observer.observe(document.body, {
@@ -293,6 +364,7 @@ export function applyArcDomTranslation(
   primary: CompiledArcDict | null,
   fallback: CompiledArcDict | null
 ): void {
+  clearPendingMutations();
   activeLangCode = code;
   activeDict = primary;
   fallbackDict = fallback;

@@ -21,8 +21,9 @@
         "decorations": false,
         "resizable": true,
         "center": true,
+        "visible": false,
         "dragDropEnabled": true,
-        "backgroundColor": "#F1F5F9"
+        "backgroundColor": "#FAF8FF"
       }
     ],
     "security": {

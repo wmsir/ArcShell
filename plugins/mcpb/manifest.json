@@ -10,7 +10,7 @@
     "url": "https://fwpt.cn/arcshell.html"
   },
   "homepage": "https://fwpt.cn/arcshell.html",
-  "documentation": "https://github.com/wmsir/ArcShell/blob/main/docs/mcp-reference.md",
+  "documentation": "https://fwpt.cn/arcshell.html#mcp-reference",
   "license": "PolyForm-Noncommercial-1.0.0",
   "server": {
     "type": "binary",

@@ -230,6 +230,7 @@ interface AppState {
   // Workbench UX states
   commandHistory: string[];
   lockedPanes: Record<string, boolean>;
+  connectingHostIds: Record<string, boolean>;
   pendingMultilinePaste: PendingMultilinePaste | null;
 
   // Modals & prompts
@@ -239,6 +240,7 @@ interface AppState {
   settingsOpen: boolean;
   shortcutsOpen: boolean;
   aboutOpen: boolean;
+  aboutExpandLicense: boolean;
   feedbackModalOpen: boolean;
   feedbackUnreadCount: number;
   replayModalOpen: boolean;
@@ -383,7 +385,7 @@ interface AppState {
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
-  setAboutOpen: (open: boolean) => void;
+  setAboutOpen: (open: boolean, opts?: { expandLicense?: boolean }) => void;
   setFeedbackModalOpen: (open: boolean) => void;
   setFeedbackUnreadCount: (count: number) => void;
   setReplayModalOpen: (open: boolean) => void;
@@ -403,8 +405,41 @@ interface AppState {
   setSnippetVarPrompt: (v: { snippet: Snippet; scope: "pane" | "tab" | "all" } | null) => void;
 }
 
+const THEME_CACHE_KEY = "arcshell.theme";
+const inflightHostConnects = new Set<string>();
+
+function readCachedThemePreference(): AppSettings["theme"] {
+  try {
+    const saved =
+      typeof localStorage !== "undefined" ? localStorage.getItem(THEME_CACHE_KEY) : null;
+    if (saved === "light" || saved === "obsidian" || saved === "amber") {
+      return saved;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return "light";
+}
+
+function applyAndCacheTheme(theme: AppSettings["theme"]): void {
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.style.colorScheme = theme === "light" ? "light" : "dark";
+    document.documentElement.style.backgroundColor =
+      theme === "obsidian" ? "#0B0E16" : theme === "amber" ? "#07080B" : "#FAF8FF";
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(THEME_CACHE_KEY, theme);
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  bridge.setWindowTheme(theme);
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
-  theme: "light",
+  theme: readCachedThemePreference(),
   terminalTheme: "nord-light",
   fontFamily: '"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace',
   fontSize: 13,
@@ -478,6 +513,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   commandHistory: loadCommandHistory(),
   lockedPanes: {},
+  connectingHostIds: {},
   pendingMultilinePaste: null,
 
   hostModalOpen: false,
@@ -486,6 +522,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   settingsOpen: false,
   shortcutsOpen: false,
   aboutOpen: false,
+  aboutExpandLicense: false,
   feedbackModalOpen: false,
   feedbackUnreadCount: 0,
   replayModalOpen: false,
@@ -525,8 +562,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : DEFAULT_HIGHLIGHT_RULES,
       };
       const theme = settings.theme || "light";
-      document.documentElement.setAttribute("data-theme", theme);
-      bridge.setWindowTheme(theme);
+      applyAndCacheTheme(theme);
       set({ initialized: true, hosts, snippets, settings, knownHosts, tunnels });
       await Promise.all([
         get().loadLocalDir(settings.defaultDownloadDir || undefined),
@@ -590,8 +626,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : DEFAULT_HIGHLIGHT_RULES,
       };
       const theme = merged.theme || "light";
-      document.documentElement.setAttribute("data-theme", theme);
-      bridge.setWindowTheme(theme);
+      applyAndCacheTheme(theme);
       set({ settings: merged });
       await get().refreshMcpState();
     } catch {
@@ -716,8 +751,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { ...(prev.mcp ?? DEFAULT_WEB_MCP_SETTINGS), ...partial.mcp }
         : prev.mcp ?? DEFAULT_WEB_MCP_SETTINGS,
     };
-    document.documentElement.setAttribute("data-theme", merged.theme);
-    bridge.setWindowTheme(merged.theme);
+    applyAndCacheTheme(merged.theme);
     const saved = await bridge.saveSettings(merged);
     set({ settings: saved });
     if (partial.mcp) {
@@ -939,6 +973,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       return;
     }
+    if (inflightHostConnects.has(host.id)) {
+      return;
+    }
+    inflightHostConnects.add(host.id);
+    set((s) => ({ connectingHostIds: { ...s.connectingHostIds, [host.id]: true } }));
     const protocol: HostProtocol =
       host.protocol === "telnet"
         ? "telnet"
@@ -1014,6 +1053,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch (err) {
       toast.error(`连接失败: ${String(err)}`, { id: toastId });
+    } finally {
+      inflightHostConnects.delete(host.id);
+      set((s) => {
+        if (!s.connectingHostIds[host.id]) return s;
+        const next = { ...s.connectingHostIds };
+        delete next[host.id];
+        return { connectingHostIds: next };
+      });
     }
   },
 
@@ -2085,7 +2132,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       settingsInitialTab: open ? s.settingsInitialTab : "general",
     })),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
-  setAboutOpen: (open) => set({ aboutOpen: open }),
+  setAboutOpen: (open, opts) =>
+    set({
+      aboutOpen: open,
+      aboutExpandLicense: open ? Boolean(opts?.expandLicense) : false,
+    }),
   setFeedbackModalOpen: (open) => set({ feedbackModalOpen: open }),
   setFeedbackUnreadCount: (count) => set({ feedbackUnreadCount: Math.max(0, count) }),
   setReplayModalOpen: (open) => set({ replayModalOpen: open }),

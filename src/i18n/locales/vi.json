@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Lỗi đồng hồ hệ thống: thời gian thiết bị sớm hơn thời điểm cấp phép quá 24 giờ. Vui lòng đồng bộ đồng hồ hệ thống và thử lại.",
     "license.err.expired": "Giấy phép thương mại này đã hết hạn. Liên hệ admin@fwpt.cn để gia hạn.",
     "license.err.pubkeyConfig": "Lỗi cấu hình khóa công khai bản quyền.",
-    "license.err.localFileInvalid": "Xác minh tệp bản quyền cục bộ thất bại: {detail}"
+    "license.err.localFileInvalid": "Xác minh tệp bản quyền cục bộ thất bại: {detail}",
+    "about.update.sourceOfficial": "Nguồn chính thức",
+    "about.license.confirmRemove": "Xác nhận gỡ",
+    "about.license.removing": "Đang gỡ...",
+    "about.license.cancel": "Hủy",
+    "about.license.confirmRemoveHint": "Gỡ giấy phép cục bộ và quay lại bản Cá nhân Phi thương mại?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# Báo cáo kiểm tra hàng loạt cụm ArcShell",

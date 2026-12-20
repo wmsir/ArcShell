@@ -237,7 +237,12 @@
     "license.err.clockSkew": "Sistem saati hatası: cihaz saati lisans düzenleme tarihinden 24 saatten fazla geride. Lütfen sistem saatini eşitleyip tekrar deneyin.",
     "license.err.expired": "Bu ticari lisansın süresi doldu. Yenilemek için admin@fwpt.cn ile iletişime geçin.",
     "license.err.pubkeyConfig": "Lisans genel anahtar yapılandırma hatası.",
-    "license.err.localFileInvalid": "Yerel lisans dosyası doğrulaması başarısız: {detail}"
+    "license.err.localFileInvalid": "Yerel lisans dosyası doğrulaması başarısız: {detail}",
+    "about.update.sourceOfficial": "Resmi Kaynak",
+    "about.license.confirmRemove": "Kaldırmayı Onayla",
+    "about.license.removing": "Kaldırılıyor...",
+    "about.license.cancel": "İptal",
+    "about.license.confirmRemoveHint": "Yerel lisansı kaldırıp kişisel ticari olmayan sürüme dönülsün mü?"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell Küme Toplu Denetim Raporu",

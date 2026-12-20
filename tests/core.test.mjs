@@ -15,7 +15,7 @@ async function loadTsModule(relPath) {
     platform: "neutral",
   });
   try {
-    const { output } = await bundle.generate({ format: "esm" });
+    const { output } = await bundle.generate({ format: "esm", codeSplitting: false });
     const code = output[0].code;
     const dataUrl = `data:text/javascript;base64,${Buffer.from(code, "utf-8").toString("base64")}`;
     return import(dataUrl);
@@ -317,7 +317,7 @@ test("themes: includes 8 classic terminal themes including Dracula, One Dark, Gr
   }
 });
 
-test("i18n: all 17 canonical locales have 100% key parity, RTL Arabic, Intl formatters & English fallback", () => {
+test("i18n: all 17 canonical locales have 100% key parity, lazy loading, RTL Arabic, Intl formatters & English fallback", async () => {
   const expectedLocales = [
     "en", "zh-CN", "zh-TW", "de", "ja", "hi", "fr", "ru",
     "it", "pt", "ko", "es", "tr", "id", "nl", "ar", "vi",
@@ -326,6 +326,14 @@ test("i18n: all 17 canonical locales have 100% key parity, RTL Arabic, Intl form
     i18nLib.SUPPORTED_LOCALES.map((l) => l.code),
     expectedLocales
   );
+  // Only default fallback locales are statically bundled; the other 15 load lazily on demand
+  assert.equal(i18nLib.isLocaleLoaded("en"), true);
+  assert.equal(i18nLib.isLocaleLoaded("zh-CN"), true);
+  assert.equal(i18nLib.isLocaleLoaded("de"), false);
+  for (const loc of expectedLocales) {
+    await i18nLib.loadLocalePack(loc);
+    assert.equal(i18nLib.isLocaleLoaded(loc), true, `${loc} should be loaded after loadLocalePack`);
+  }
   const enKeys = Object.keys(i18nLib.MESSAGES.en).sort();
   assert.ok(enKeys.length >= 60);
   for (const loc of expectedLocales) {
@@ -385,7 +393,8 @@ test("i18n: all 17 canonical locales have 100% key parity, RTL Arabic, Intl form
   assert.equal(i18nLib.formatLocaleNumber(1234567, "de"), "1.234.567");
 });
 
-test("updater: localizeUpdaterError translates structured Rust/JS updater error codes", () => {
+test("updater: localizeUpdaterError translates structured Rust/JS updater error codes", async () => {
+  await i18nLib.loadLocalePack("de");
   assert.equal(
     updater.localizeUpdaterError(new Error("UPDATE_ERR_RATE_LIMITED"), "en"),
     "Too many update checks; please try again later"
@@ -639,7 +648,8 @@ test("terminal flow control: resetPaneParserState clears pause on reconnect and 
   }
 });
 
-test("themes i18n: UI themes, terminal schemes, and cursor labels localize cleanly across zh-CN, zh-TW, and en", () => {
+test("themes i18n: UI themes, terminal schemes, and cursor labels localize cleanly across zh-CN, zh-TW, and en", async () => {
+  await i18nLib.loadLocalePack("zh-TW");
   assert.deepEqual(
     themesLib.UI_THEMES.map((t) => t.id),
     ["light", "obsidian", "amber"]
@@ -682,7 +692,8 @@ test("themes i18n: UI themes, terminal schemes, and cursor labels localize clean
   assert.equal(i18nLib.translate("settings.cursor.underline", "en"), "Underline");
 });
 
-test("legalDocs i18n & licenseErrors: localized privacy/EULA documents and structured license error mapping", () => {
+test("legalDocs i18n & licenseErrors: localized privacy/EULA documents and structured license error mapping", async () => {
+  await i18nLib.loadLocalePack("zh-TW");
   const hanRe = /[\u3400-\u9fff]/;
 
   const privCn = legalDocs.getArcShellLegalDoc("privacy", "zh-CN");

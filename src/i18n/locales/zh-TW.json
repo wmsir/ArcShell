@@ -237,7 +237,12 @@
     "license.err.clockSkew": "系統時間異常：目前裝置時間早於授權簽發時間超過 24 小時，請校正系統時鐘後重試",
     "license.err.expired": "商業授權已到期，繼續商用請聯絡 admin@fwpt.cn 續期。",
     "license.err.pubkeyConfig": "授權公鑰設定異常",
-    "license.err.localFileInvalid": "本機授權檔驗證未通過：{detail}"
+    "license.err.localFileInvalid": "本機授權檔驗證未通過：{detail}",
+    "about.update.sourceOfficial": "官方來源",
+    "about.license.confirmRemove": "確認移除",
+    "about.license.removing": "移除中...",
+    "about.license.cancel": "取消",
+    "about.license.confirmRemoveHint": "確定移除本機授權並恢復為個人非商業版？"
   },
   "phrases": {
     "# ArcShell 集群批量巡检报告": "# ArcShell 叢集批次巡檢報告",

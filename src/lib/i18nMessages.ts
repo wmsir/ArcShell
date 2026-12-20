@@ -1,20 +1,5 @@
 import enPkg from "../i18n/locales/en.json";
 import zhCnPkg from "../i18n/locales/zh-CN.json";
-import zhTwPkg from "../i18n/locales/zh-TW.json";
-import dePkg from "../i18n/locales/de.json";
-import jaPkg from "../i18n/locales/ja.json";
-import hiPkg from "../i18n/locales/hi.json";
-import frPkg from "../i18n/locales/fr.json";
-import ruPkg from "../i18n/locales/ru.json";
-import itPkg from "../i18n/locales/it.json";
-import ptPkg from "../i18n/locales/pt.json";
-import koPkg from "../i18n/locales/ko.json";
-import esPkg from "../i18n/locales/es.json";
-import trPkg from "../i18n/locales/tr.json";
-import idPkg from "../i18n/locales/id.json";
-import nlPkg from "../i18n/locales/nl.json";
-import arPkg from "../i18n/locales/ar.json";
-import viPkg from "../i18n/locales/vi.json";
 
 export type LocaleId =
   | "en"
@@ -69,45 +54,90 @@ interface LocalePack {
   phrases: Record<string, string>;
 }
 
-const PACKS: Record<LocaleId, LocalePack> = {
-  en: enPkg,
-  "zh-CN": zhCnPkg,
-  "zh-TW": zhTwPkg,
-  de: dePkg,
-  ja: jaPkg,
-  hi: hiPkg,
-  fr: frPkg,
-  ru: ruPkg,
-  it: itPkg,
-  pt: ptPkg,
-  ko: koPkg,
-  es: esPkg,
-  tr: trPkg,
-  id: idPkg,
-  nl: nlPkg,
-  ar: arPkg,
-  vi: viPkg,
+const LOCALE_LOADERS: Partial<Record<LocaleId, () => Promise<{ default: LocalePack }>>> = {
+  "zh-TW": () => import("../i18n/locales/zh-TW.json"),
+  de: () => import("../i18n/locales/de.json"),
+  ja: () => import("../i18n/locales/ja.json"),
+  hi: () => import("../i18n/locales/hi.json"),
+  fr: () => import("../i18n/locales/fr.json"),
+  ru: () => import("../i18n/locales/ru.json"),
+  it: () => import("../i18n/locales/it.json"),
+  pt: () => import("../i18n/locales/pt.json"),
+  ko: () => import("../i18n/locales/ko.json"),
+  es: () => import("../i18n/locales/es.json"),
+  tr: () => import("../i18n/locales/tr.json"),
+  id: () => import("../i18n/locales/id.json"),
+  nl: () => import("../i18n/locales/nl.json"),
+  ar: () => import("../i18n/locales/ar.json"),
+  vi: () => import("../i18n/locales/vi.json"),
 };
 
-export const MESSAGES: Record<LocaleId, Record<string, string>> = {
+type LoadedPacksMap = Partial<Record<LocaleId, LocalePack>> & {
+  en: LocalePack;
+  "zh-CN": LocalePack;
+};
+
+const globalI18nHolder = globalThis as { __ARCSHELL_I18N_PACKS__?: LoadedPacksMap };
+const PACKS: LoadedPacksMap =
+  globalI18nHolder.__ARCSHELL_I18N_PACKS__ ??
+  (globalI18nHolder.__ARCSHELL_I18N_PACKS__ = {
+    en: enPkg,
+    "zh-CN": zhCnPkg,
+  });
+
+export const MESSAGES: Partial<Record<LocaleId, Record<string, string>>> & {
+  en: Record<string, string>;
+  "zh-CN": Record<string, string>;
+} = {
   en: enPkg.messages,
   "zh-CN": zhCnPkg.messages,
-  "zh-TW": zhTwPkg.messages,
-  de: dePkg.messages,
-  ja: jaPkg.messages,
-  hi: hiPkg.messages,
-  fr: frPkg.messages,
-  ru: ruPkg.messages,
-  it: itPkg.messages,
-  pt: ptPkg.messages,
-  ko: koPkg.messages,
-  es: esPkg.messages,
-  tr: trPkg.messages,
-  id: idPkg.messages,
-  nl: nlPkg.messages,
-  ar: arPkg.messages,
-  vi: viPkg.messages,
 };
+
+const inflightPackLoads = new Map<LocaleId, Promise<LocalePack>>();
+const packListeners = new Set<() => void>();
+let localePackVersion = 0;
+
+export function isLocaleLoaded(locale: LocaleId): boolean {
+  return Boolean(PACKS[locale]);
+}
+
+export function getLocalePackVersion(): number {
+  return localePackVersion;
+}
+
+export function subscribeLocaleLoaded(listener: () => void): () => void {
+  packListeners.add(listener);
+  return () => {
+    packListeners.delete(listener);
+  };
+}
+
+export async function loadLocalePack(raw?: string | null): Promise<LocaleId> {
+  const loc = normalizeLocale(raw);
+  if (PACKS[loc]) return loc;
+  const loader = LOCALE_LOADERS[loc];
+  if (!loader) return loc;
+  let pending = inflightPackLoads.get(loc);
+  if (!pending) {
+    pending = loader()
+      .then((mod) => {
+        const pack = mod.default;
+        PACKS[loc] = pack;
+        MESSAGES[loc] = pack.messages;
+        localePackVersion += 1;
+        packListeners.forEach((fn) => fn());
+        return pack;
+      })
+      .finally(() => {
+        inflightPackLoads.delete(loc);
+      });
+    inflightPackLoads.set(loc, pending);
+  }
+  await pending;
+  return loc;
+}
+
+export const ensureLocaleLoaded = loadLocalePack;
 
 export type MessageKey = keyof typeof enPkg.messages;
 
@@ -227,7 +257,7 @@ export function translate(
   params?: Record<string, string | number>
 ): string {
   const loc = normalizeLocale(locale);
-  const template = MESSAGES[loc]?.[key] ?? MESSAGES.en[key] ?? key;
+  const template = PACKS[loc]?.messages[key] ?? MESSAGES[loc]?.[key] ?? PACKS.en.messages[key] ?? key;
   if (!params) return template;
   return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name: string) =>
     Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match
