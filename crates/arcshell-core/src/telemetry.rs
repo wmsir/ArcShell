@@ -369,7 +369,7 @@ pub fn parse_telemetry_output(
         let pct_str = cols[4].trim_end_matches('%');
         let use_percent = pct_str
             .parse::<f32>()
-            .unwrap_or_else(|_| (used_kb as f32 / total_kb as f32) * 100.0);
+            .unwrap_or((used_kb as f32 / total_kb as f32) * 100.0);
         let mount_point = cols[5..].join(" ");
         disks.push(DiskMetric {
             filesystem: fs.to_string(),
