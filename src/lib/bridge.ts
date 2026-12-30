@@ -1773,15 +1773,66 @@ export const bridge = {
   async openUrl(url: string): Promise<void> {
     const clean = url.trim();
     if (!/^https?:\/\//i.test(clean)) return;
+    let target = clean;
+    try {
+      const parsed = new URL(clean);
+      if (
+        (parsed.hostname === "fwpt.cn" || parsed.hostname === "www.fwpt.cn") &&
+        parsed.pathname.startsWith("/downloads/arcshell/") &&
+        !parsed.pathname.endsWith("/latest.json") &&
+        !parsed.pathname.endsWith("/SHA256SUMS.txt")
+      ) {
+        const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+        const platform = isOhosRuntime()
+          ? "harmonyos"
+          : /Macintosh|Mac OS X/i.test(ua)
+            ? "macos"
+            : /Linux/i.test(ua)
+              ? "linux"
+              : "windows";
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5000);
+        try {
+          const resp = await fetch("https://fwpt.cn/api/v1/downloads/client-update-ticket", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-FWPT-Client-App": "arcshell",
+              "X-FWPT-Client-Version": APP_VERSION,
+              "X-FWPT-Client-Platform": platform,
+              "X-FWPT-Client-Intent": "self-update",
+            },
+            body: JSON.stringify({
+              app: "arcshell",
+              version: APP_VERSION,
+              platform,
+              path: parsed.pathname,
+            }),
+            signal: ctrl.signal,
+          });
+          if (resp.ok) {
+            const payload = (await resp.json()) as { data?: { download_url?: string } };
+            const dl = payload?.data?.download_url;
+            if (typeof dl === "string" && dl.startsWith("https://fwpt.cn/")) {
+              target = dl;
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    } catch {
+      // Offline fallback to original URL
+    }
     if (isTauriRuntime()) {
-      await openerOpenUrl(clean);
+      await openerOpenUrl(target);
       return;
     }
     if (isOhosRuntime() && window.__ARCSHELL_OHOS__?.openUrl) {
-      window.__ARCSHELL_OHOS__.openUrl(clean);
+      window.__ARCSHELL_OHOS__.openUrl(target);
       return;
     }
-    window.open(clean, "_blank", "noopener,noreferrer");
+    window.open(target, "_blank", "noopener,noreferrer");
   },
 
   async exportSshConfig(opts?: {

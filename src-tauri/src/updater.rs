@@ -429,6 +429,11 @@ fn fetch_json_text(
         .set("Accept", accept)
         .set("Cache-Control", "no-cache")
         .set("Pragma", "no-cache")
+        .set("X-FWPT-Client-App", "arcshell")
+        .set("X-FWPT-Client-Version", current)
+        .set("X-FWPT-Client-Platform", std::env::consts::OS)
+        .set("X-FWPT-Client-Arch", std::env::consts::ARCH)
+        .set("X-FWPT-Client-Intent", "self-update")
         .call();
 
     match resp {
